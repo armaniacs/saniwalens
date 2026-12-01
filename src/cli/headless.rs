@@ -134,8 +134,14 @@ impl HeadlessRun {
 
     /// Wait for the child and hand back its status. The child stays in the
     /// guard until the wait succeeds, so a failed wait still leaves it for
-    /// `Drop` to kill and reap; only a waited child is taken out.
-    fn wait_for_status(&mut self, deadline: Option<Instant>) -> Result<ExitStatus> {
+    /// `Drop` to kill and reap; only a waited child is taken out. With `stop`
+    /// set (the web server shutting down), the wait bails promptly so the
+    /// guard drops — and kills — without waiting out the deadline.
+    fn wait_for_status(
+        &mut self,
+        deadline: Option<Instant>,
+        stop: Option<&AtomicBool>,
+    ) -> Result<ExitStatus> {
         let Some(deadline) = deadline else {
             let status = {
                 let child = self
@@ -161,6 +167,9 @@ impl HeadlessRun {
             if let Some(status) = status {
                 self.child = None;
                 return Ok(status);
+            }
+            if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                anyhow::bail!("the server shut down while the advisor was running");
             }
             if Instant::now() >= deadline {
                 anyhow::bail!("the advisor did not exit before the timeout");
@@ -191,7 +200,7 @@ impl Drop for HeadlessRun {
 /// The headless wait when `--timeout` is absent: a hung advisor is an error,
 /// not an indefinite wait. An explicit `--timeout 0` opts back into no
 /// deadline, with a warning on stderr.
-pub(crate) const DEFAULT_BRIEFING_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const DEFAULT_BRIEFING_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Parse `--timeout`: a positive number with an optional `ms`, `s`, or `m`
 /// suffix; a bare number is seconds. Zero (any unit) disables the deadline —
@@ -303,6 +312,44 @@ pub(crate) fn run_headless(
         beat,
         timeout,
         keep_log,
+        None,
+        None,
+    )
+}
+
+/// `run_headless` for a server-owned run: identical transport, except the
+/// child wait also watches `stop` (the shared server shutdown flag) and bails
+/// when it fires, so dropping the guard kills and reaps the child instead of
+/// waiting out the deadline. The kill itself stays in `HeadlessRun`'s `Drop` —
+/// this only shortens the wait, so normal completion is byte-for-byte the
+/// same path.
+/// `run_headless_abortable_with_progress`: the server-owned run whose child
+/// wait also watches `stop`, plus a progress tap: every rendered progress line
+/// (the same short text the terminal shows) is handed to `emit` as it
+/// streams, so a server-owned run can forward advisor activity to SSE without
+/// touching the CLI's stderr rendering. The tap runs on the worker thread.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_headless_abortable_with_progress(
+    binary: &str,
+    leading: &[&str],
+    prompt: &str,
+    render_line: Option<RunLineRenderer>,
+    beat: Beat,
+    timeout: Option<Duration>,
+    keep_log: bool,
+    stop: &AtomicBool,
+    progress: Option<&dyn Fn(&str)>,
+) -> Result<(ExitStatus, PathBuf)> {
+    run_logged(
+        binary,
+        leading,
+        prompt,
+        RawSink::Render(render_line),
+        beat,
+        timeout,
+        keep_log,
+        Some(stop),
+        progress,
     )
 }
 
@@ -330,6 +377,8 @@ pub(crate) fn run_headless_streaming(
         beat,
         timeout,
         keep_log,
+        None,
+        None,
     )
 }
 
@@ -346,6 +395,7 @@ enum RawSink<'a> {
 
 /// The shared skeleton of both logged runs: start the guard, bound the wait,
 /// drive the chosen sink, then apply the run-log lifecycle.
+#[allow(clippy::too_many_arguments)]
 fn run_logged(
     binary: &str,
     leading: &[&str],
@@ -354,15 +404,26 @@ fn run_logged(
     beat: Beat,
     timeout: Option<Duration>,
     keep_log: bool,
+    stop: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(&str)>,
 ) -> Result<(ExitStatus, PathBuf)> {
     let mut run = HeadlessRun::start(beat)?;
     let log_path = run.log_path().to_path_buf();
     let deadline = timeout.map(|limit| Instant::now() + limit);
     let driven = match sink {
-        RawSink::Render(render_line) => {
-            drive_render(&mut run, binary, leading, prompt, render_line, deadline)
+        RawSink::Render(render_line) => drive_render(
+            &mut run,
+            binary,
+            leading,
+            prompt,
+            render_line,
+            deadline,
+            stop,
+            progress,
+        ),
+        RawSink::Stream(relay) => {
+            drive_stream(&mut run, binary, leading, prompt, relay, deadline, stop)
         }
-        RawSink::Stream(relay) => drive_stream(&mut run, binary, leading, prompt, relay, deadline),
     };
     let (status, readable) = match driven {
         Ok(driven) => driven,
@@ -423,6 +484,7 @@ fn spawn_piped(
 /// The I/O half of the quiet run: spawn, adopt, stream, render, and wait.
 /// Every `?` here returns to `run_logged`, whose guard does the teardown on
 /// the way out.
+#[allow(clippy::too_many_arguments)]
 fn drive_render(
     run: &mut HeadlessRun,
     binary: &str,
@@ -430,6 +492,8 @@ fn drive_render(
     prompt: &str,
     render_line: Option<RunLineRenderer>,
     deadline: Option<Instant>,
+    stop: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(&str)>,
 ) -> Result<(ExitStatus, bool)> {
     let stdout = spawn_piped(run, binary, leading, prompt)?;
 
@@ -447,7 +511,7 @@ fn drive_render(
 
     let mut readable = false;
     loop {
-        let line = match next_line(&line_rx, deadline) {
+        let line = match next_line(&line_rx, deadline, stop) {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(err) => {
@@ -471,11 +535,14 @@ fn drive_render(
             }
             RunLine::Progress(tool) => {
                 eprintln!("{}", Style::stderr().dim(&format!("  → {tool}")));
+                if let Some(emit) = progress {
+                    emit(&format!("→ {tool}"));
+                }
             }
             RunLine::Silent => {}
         }
     }
-    let status = run.wait_for_status(deadline)?;
+    let status = run.wait_for_status(deadline, stop)?;
     Ok((status, readable))
 }
 
@@ -490,6 +557,7 @@ fn drive_stream(
     prompt: &str,
     relay: &mut dyn Write,
     deadline: Option<Instant>,
+    stop: Option<&AtomicBool>,
 ) -> Result<(ExitStatus, bool)> {
     let stdout = spawn_piped(run, binary, leading, prompt)?;
 
@@ -516,7 +584,7 @@ fn drive_stream(
 
     let mut readable = false;
     loop {
-        let chunk = match next_line(&chunk_rx, deadline) {
+        let chunk = match next_line(&chunk_rx, deadline, stop) {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(err) => {
@@ -539,34 +607,47 @@ fn drive_stream(
         relay.flush().context("relay the advisor's raw output")?;
         readable = true;
     }
-    let status = run.wait_for_status(deadline)?;
+    let status = run.wait_for_status(deadline, stop)?;
     Ok((status, readable))
 }
 
+/// How often the reader wait re-checks the deadline and the server stop flag:
+/// a quiet child is noticed within one tick instead of only at the deadline.
+/// Mirrors the SSE `SSE_RECV_TIMEOUT` tick in `web::server` — the same
+/// shutdown-within-one-tick contract, one layer down.
+const STOP_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
 /// The next item from the reader, or `None` when the reader disconnected.
 /// With a deadline, a silent child becomes a timeout instead of an indefinite
-/// wait. Generic over the item the reader sends — rendered runs send lines,
+/// wait; with `stop` set, a server shutdown bails promptly so the guard drops
+/// — and reaps — instead of waiting out the deadline. Generic over the item the reader sends — rendered runs send lines,
 /// the verbose stream sends raw chunks.
 fn next_line<T>(
     lines: &Receiver<std::io::Result<T>>,
     deadline: Option<Instant>,
+    stop: Option<&AtomicBool>,
 ) -> Result<Option<std::io::Result<T>>> {
-    let Some(deadline) = deadline else {
+    if deadline.is_none() && stop.is_none() {
         return match lines.recv() {
             Ok(line) => Ok(Some(line)),
             Err(_) => Ok(None),
         };
-    };
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        anyhow::bail!("the advisor did not finish before the timeout");
     }
-    match lines.recv_timeout(remaining) {
-        Ok(line) => Ok(Some(line)),
-        Err(RecvTimeoutError::Timeout) => {
-            anyhow::bail!("the advisor did not finish before the timeout")
+    loop {
+        if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            anyhow::bail!("the server shut down while the advisor was running");
         }
-        Err(RecvTimeoutError::Disconnected) => Ok(None),
+        let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+        if remaining.is_some_and(|left| left.is_zero()) {
+            anyhow::bail!("the advisor did not finish before the timeout");
+        }
+        let wait = remaining.map_or(STOP_POLL_INTERVAL, |left| left.min(STOP_POLL_INTERVAL));
+        match lines.recv_timeout(wait) {
+            Ok(line) => return Ok(Some(line)),
+            // A quiet stretch: loop back and re-check the deadline and flag.
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+        }
     }
 }
 
@@ -722,6 +803,7 @@ mod tests {
             &["-c", "printf 'a\\r\\nb'"],
             "ignored",
             &mut relayed,
+            None,
             None,
         )
         .expect("the child completes");

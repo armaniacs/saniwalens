@@ -24,6 +24,7 @@ exclude = [
   "AGENTS.md",
   "cliff.toml",
   "deny.toml",
+  "e2e/",
   "flake.lock",
   "flake.nix",
   "justfile",
@@ -43,10 +44,13 @@ clap = { version = "4.6.1", features = ["derive"] }
 # Pinned to 0.32: newer rusqlite pulls libsqlite3-sys >= 0.38, whose build
 # script uses the still-unstable `cfg_select` feature and so fails on stable
 # Rust (confirmed on 1.93). Revisit once libsqlite3-sys drops it / it stabilizes.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "0.8"
+tiny_http = "0.12"
+getrandom = "0.4"
+ctrlc = { version = "3", features = ["termination"] }
 
 [dev-dependencies]
 # Property-based tests for the pure-core invariants (sanitize/truncate

@@ -1,0 +1,1257 @@
+/**
+ * Dashboard entrypoint & client state orchestration for saniwalens web.
+ */
+
+import {
+  ApiError,
+  exchangeCode,
+  extractAndScrubExchangeCode,
+  fetchCleanup,
+  fetchConfig,
+  fetchDoctor,
+  fetchFailures,
+  fetchInventory,
+  fetchMeta,
+  fetchModels,
+  fetchOverhead,
+  fetchPrompts,
+  fetchSessions,
+  fetchSqlSchema,
+  fetchStuck,
+  fetchTrend,
+  fetchUsage,
+  fetchWaste,
+  hasSessionToken,
+  parseExchangeInput,
+  postCleanup,
+  runSqlQuery,
+  saveConfig,
+} from "/assets/api.js";
+import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
+import { t } from "/assets/i18n.js";
+import {
+  fetchPlanResult,
+  postApply,
+  postBriefing,
+  postRollback,
+  startPlan,
+  subscribePlanEvents,
+} from "/assets/optimize.js";
+import { SQL_PRESETS } from "/assets/views_extra.js";
+import {
+  closeGlossaryPopover,
+  renderAuthGate,
+  renderDashboard,
+} from "/assets/views.js";
+
+const root = document.getElementById("app");
+
+const state = {
+  lang: inferBrowserLanguage(),
+  meta: null,
+  doctor: null,
+  overhead: null,
+  waste: null,
+  inventory: null,
+  tab: "overview",
+  tabData: {},
+  usageMode: "skills",
+  usageBy: "day",
+  usageMetric: "count",
+  sessionSort: "tokens",
+  navFocus: null,
+  exporting: false,
+  sql: {
+    query: "",
+    limit: 200,
+    running: false,
+    result: null,
+    error: null,
+    schemaOpen: true,
+    sortCol: null,
+    sortDir: "desc",
+  },
+  loading: false,
+  bootPhase: null,
+  bootStart: 0,
+  bootLog: [],
+  bootFailed: false,
+  errorMsg: null,
+  authError: null,
+  selectedKey: null,
+  explorerTab: "waste",
+  filter: {
+    harness: "",
+    scope: "",
+    windowPreset: "all",
+    since: "",
+    until: "",
+  },
+  tableFilter: {
+    search: "",
+    kind: "",
+    status: "",
+    sortBy: null,
+    sortDir: "desc",
+  },
+  settingsOpen: false,
+  settingsLoading: false,
+  settingsSaving: false,
+  settingsConfig: null,
+  settingsError: null,
+  settingsStatus: null,
+  settingsDraft: null,
+  langSaveMsg: null,
+  cleanupOpen: false,
+  cleanup: null,
+  optimize: {
+    draft: null,
+    briefing: null,
+    briefingLoading: false,
+    briefingError: null,
+    plan: null,
+    planLoading: false,
+    result: null,
+    resultLoading: false,
+    resultError: null,
+    selected: [],
+    preview: null,
+    previewLoading: false,
+    confirmOpen: false,
+    applying: false,
+    applyError: null,
+    lastApplied: null,
+    history: [],
+    armRollback: null,
+    rollbackBusy: null,
+    rollbackError: null,
+  },
+};
+
+let activeController = null;
+let requestSeq = 0;
+let planStreamController = null;
+
+function apiDetail(err) {
+  if (err && err.message) return err.message;
+  return String(err);
+}
+
+/// One tail line for the boot banner: what just happened and how long since
+/// boot started. Capped so the banner never sprawls; the newest line wins.
+function bootLog(key, params) {
+  const at = state.bootStart > 0 ? (performance.now() - state.bootStart) / 1000 : 0;
+  state.bootLog.push({ key, params: params || {}, at });
+  if (state.bootLog.length > 12) {
+    state.bootLog.splice(0, state.bootLog.length - 12);
+  }
+}
+
+/// Tap a boot fetch so its completion lands in the tail as it happens.
+function tapBoot(promise, name) {
+  return promise.then((value) => {
+    bootLog("boot.log_view_done", { name });
+    rerender();
+    return value;
+  });
+}
+
+function optimizeDraft() {
+  const saved = state.optimize.draft;
+  if (saved) {
+    if (!Array.isArray(saved.directives)) saved.directives = [];
+    if (typeof saved.directiveInput !== "string") saved.directiveInput = "";
+    return saved;
+  }
+  return {
+    harness: (state.filter && state.filter.harness) || "",
+    scope: (state.filter && state.filter.scope) || "",
+    language: state.lang,
+    directives: [],
+    directiveInput: "",
+  };
+}
+
+function optimizeTarget() {
+  const draft = optimizeDraft();
+  const harness = draft.harness || (state.filter && state.filter.harness) || undefined;
+  const scope = draft.scope || undefined;
+  const directives = Array.isArray(draft.directives)
+    ? draft.directives.map((d) => String(d).trim()).filter(Boolean).slice(0, 20)
+    : [];
+  const target = { harness, scope, language: draft.language || state.lang };
+  if (directives.length > 0) target.directives = directives;
+  return target;
+}
+
+function optimizeItemsFor(selectedPaths) {
+  const applicable = (state.optimize.result && state.optimize.result.applicable) || [];
+  return applicable
+    .filter((change) => selectedPaths.includes(change.path))
+    .map((change) => {
+      const item = { path: change.path, expected_sha256: change.expected_sha256 };
+      if (change.after_text) {
+        item.new_body = change.after_text;
+      }
+      return item;
+    });
+}
+
+async function runOptimizeBriefing() {
+  const opt = state.optimize;
+  if (opt.briefingLoading) return;
+  opt.briefingLoading = true;
+  opt.briefingError = null;
+  rerender();
+  try {
+    const target = optimizeTarget();
+    opt.briefing = await postBriefing(target);
+    opt.briefingLoading = false;
+  } catch (err) {
+    opt.briefingLoading = false;
+    if (err instanceof ApiError && err.status === 401) {
+      handleError(err);
+      return;
+    }
+    opt.briefingError = apiDetail(err);
+  }
+  rerender();
+}
+
+async function finishPlanStream(jobId, startedAt) {
+  const opt = state.optimize;
+  try {
+    const result = await fetchPlanResult(jobId);
+    opt.result = result;
+    opt.resultError = null;
+    opt.plan = {
+      jobId,
+      status: "done",
+      events: (opt.plan && opt.plan.events) || 0,
+      startedAt,
+      elapsedMs: Date.now() - startedAt,
+      error: null,
+    };
+    const applicable = (result && result.applicable) || [];
+    opt.selected = applicable.map((change) => change.path);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      handleError(err);
+      return;
+    }
+    opt.result = null;
+    opt.resultError = apiDetail(err);
+    if (opt.plan && opt.plan.jobId === jobId) {
+      opt.plan.status = "waiting";
+    }
+  }
+  rerender();
+}
+
+function inferBrowserLanguage() {
+  const nav = (navigator.language || "").toLowerCase();
+  return nav.startsWith("ja") ? "ja" : "en";
+}
+
+function rerender() {
+  document.documentElement.lang = state.lang;
+  if (!hasSessionToken()) {
+    renderAuthGate(root, {
+      lang: state.lang,
+      errorMsg: state.authError,
+      onSubmitCode: handleManualAuth,
+    });
+    return;
+  }
+  renderDashboard(root, state, actions);
+}
+
+async function handleManualAuth(rawInput) {
+  const code = parseExchangeInput(rawInput);
+  if (!code) {
+    state.authError = t(state.lang, "auth.invalid");
+    rerender();
+    return;
+  }
+  try {
+    await exchangeCode(code);
+    state.authError = null;
+    await initializeSession();
+  } catch (err) {
+    state.authError =
+      err instanceof ApiError && err.status === 401
+        ? t(state.lang, "auth.rejected")
+        : err.message;
+    rerender();
+  }
+}
+
+async function initializeSession() {
+  state.loading = true;
+  state.errorMsg = null;
+  rerender();
+  try {
+    bootLog("boot.log_meta");
+    const meta = await fetchMeta(state.filter.harness || undefined);
+    bootLog("boot.log_meta_done");
+    state.meta = meta;
+    state.filter.harness = meta.harness;
+    if (meta.language === "en" || meta.language === "ja") {
+      state.lang = meta.language;
+    }
+    await loadAllViews();
+  } catch (err) {
+    state.bootFailed = true;
+    handleError(err);
+  }
+}
+
+async function loadAllViews() {
+  if (activeController) {
+    activeController.abort();
+  }
+  const controller = new AbortController();
+  activeController = controller;
+  const seq = ++requestSeq;
+
+  state.loading = true;
+  state.errorMsg = null;
+  rerender();
+
+  try {
+    bootLog("boot.log_views");
+    const [meta, doctor, overhead, waste, inventory] = await Promise.all([
+      tapBoot(fetchMeta(state.filter.harness || undefined, controller.signal), "meta"),
+      tapBoot(fetchDoctor(state.filter, controller.signal), "doctor"),
+      tapBoot(fetchOverhead(state.filter, controller.signal), "overhead"),
+      tapBoot(fetchWaste(state.filter, controller.signal), "waste"),
+      tapBoot(fetchInventory(state.filter, controller.signal), "inventory"),
+    ]);
+    if (seq !== requestSeq) return;
+    state.meta = meta;
+    state.doctor = doctor;
+    state.overhead = overhead;
+    state.waste = waste;
+    state.inventory = inventory;
+    // Tab data is bound to harness / scope / window: never serve a stale cache.
+    state.tabData = {};
+    if (state.tab !== "overview") {
+      await ensureTabData(state.tab, controller.signal);
+      if (seq !== requestSeq) return;
+      bootLog("boot.log_tab");
+    }
+    state.loading = false;
+    state.errorMsg = null;
+    state.bootFailed = false;
+
+    if (waste && Array.isArray(waste.wedges) && waste.wedges.length === 0 && state.explorerTab === "waste") {
+      state.explorerTab = "inventory";
+    }
+    rerender();
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (seq !== requestSeq) return;
+    handleError(err);
+  }
+}
+
+/** Which tabData keys each tab needs, and how to fetch each one. */
+const TAB_KEYS = {
+  trend: ["trend"],
+  friction: ["failures", "stuck"],
+  usage: ["usage", "models", "sessions"],
+  prompts: ["prompts"],
+  sql: ["sqlSchema"],
+  optimize: [],
+};
+const SNAPSHOT_KEYS = ["trend", "failures", "stuck", "usage", "models", "sessions", "prompts"];
+
+function fetchTabKey(key, signal) {
+  const f = state.filter;
+  switch (key) {
+    case "trend":
+      // The server rejects an end date without a start date; the view warns instead.
+      if (f.windowPreset === "custom" && f.until && !f.since) return Promise.resolve(null);
+      return fetchTrend(f, signal);
+    case "failures":
+      return fetchFailures(f, signal);
+    case "stuck":
+      return fetchStuck(f, signal);
+    case "usage":
+      return fetchUsage(f, state.usageMode === "time" ? state.usageBy : "", signal);
+    case "models":
+      return fetchModels(f, signal);
+    case "sessions":
+      return fetchSessions(f, state.sessionSort, signal);
+    case "prompts":
+      return fetchPrompts(f, signal);
+    case "sqlSchema":
+      return fetchSqlSchema(f.harness || undefined, signal);
+    default:
+      return Promise.resolve(null);
+  }
+}
+
+async function ensureKeys(keys, signal) {
+  const missing = keys.filter((k) => state.tabData[k] === undefined);
+  const results = await Promise.all(missing.map((k) => fetchTabKey(k, signal)));
+  missing.forEach((k, i) => {
+    state.tabData[k] = results[i];
+  });
+}
+
+function ensureTabData(tab, signal) {
+  return ensureKeys(TAB_KEYS[tab] || [], signal);
+}
+
+async function loadTab(tab) {
+  const needed = TAB_KEYS[tab] || [];
+  if (needed.every((k) => state.tabData[k] !== undefined)) {
+    rerender();
+    return;
+  }
+  if (activeController) activeController.abort();
+  const controller = new AbortController();
+  activeController = controller;
+  const seq = ++requestSeq;
+  state.loading = true;
+  rerender();
+  try {
+    await ensureTabData(tab, controller.signal);
+    if (seq !== requestSeq) return;
+    state.loading = false;
+    state.errorMsg = null;
+    rerender();
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (seq !== requestSeq) return;
+    handleError(err);
+  }
+}
+
+function invalidateAndReload(keys) {
+  for (const k of keys) delete state.tabData[k];
+  loadTab(state.tab);
+}
+
+function todayStamp() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function exportSnapshot() {
+  const seq = requestSeq;
+  const snapMeta = state.meta;
+  const snapFilter = { ...state.filter };
+  const snapLang = state.lang;
+  const snapshotViews = {
+    doctor: state.doctor,
+    overhead: state.overhead,
+    waste: state.waste,
+    inventory: state.inventory,
+  };
+  const missing = [];
+  for (const k of SNAPSHOT_KEYS) {
+    if (state.tabData[k] !== undefined) {
+      snapshotViews[k] = state.tabData[k];
+    } else {
+      missing.push(k);
+    }
+  }
+  state.exporting = true;
+  rerender();
+  try {
+    const settled = await Promise.all(
+      missing.map((k) =>
+        fetchTabKey(k, undefined).then(
+          (data) => ({ key: k, ok: true, data }),
+          () => ({ key: k, ok: false, data: null }),
+        ),
+      ),
+    );
+    for (const { key, ok, data } of settled) {
+      if (ok && data !== null && data !== undefined) {
+        snapshotViews[key] = data;
+        if (seq === requestSeq) {
+          state.tabData[key] = data;
+        }
+      }
+    }
+    const html = buildHtmlSnapshot({
+      meta: snapMeta,
+      views: snapshotViews,
+      filter: snapFilter,
+      lang: snapLang,
+    });
+    downloadText(snapshotFileName(snapFilter.harness), html, "text/html;charset=utf-8");
+  } catch (err) {
+    state.errorMsg = err && err.message ? err.message : String(err);
+  }
+  state.exporting = false;
+  rerender();
+}
+
+async function runSql(text) {
+  const sql = state.sql;
+  sql.query = text;
+  if (!text.trim() || sql.running) return;
+  sql.running = true;
+  sql.error = null;
+  rerender();
+  try {
+    sql.result = await runSqlQuery({
+      query: text,
+      harness: state.filter.harness || undefined,
+      limit: sql.limit,
+    });
+    sql.sortCol = null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      sql.running = false;
+      handleError(err);
+      return;
+    }
+    sql.result = null;
+    sql.error = err && err.message ? err.message : String(err);
+  }
+  sql.running = false;
+  rerender();
+}
+
+function handleError(err) {
+  state.loading = false;
+  if (err instanceof ApiError && err.status === 401) {
+    state.authError = t(state.lang, "auth.rejected");
+    rerender();
+    return;
+  }
+  if (err instanceof ApiError && err.status === 409) {
+    state.errorMsg = t(state.lang, "error.conflict");
+  } else {
+    state.errorMsg = err && err.message ? err.message : String(err);
+  }
+  rerender();
+}
+
+function draftFromConfig(config, lang) {
+  const rawProfiles = config && config.profiles && typeof config.profiles === "object"
+    ? config.profiles
+    : {};
+  const profiles = Object.entries(rawProfiles).map(([name, p]) => ({
+    name,
+    harness: (p && p.harness) || "claude",
+  }));
+  profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return {
+    defaultHarness:
+      (config && config.default_harness) || (config && config.resolved_default_harness) || "claude",
+    language: (config && config.language) || lang,
+    profiles,
+    newName: "",
+    newHarness: "claude",
+  };
+}
+
+async function loadSettings() {
+  state.settingsLoading = true;
+  state.settingsError = null;
+  state.settingsStatus = null;
+  rerender();
+  try {
+    const config = await fetchConfig();
+    state.settingsConfig = config;
+    state.settingsDraft = draftFromConfig(config, state.lang);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      state.settingsOpen = false;
+      handleError(err);
+      return;
+    }
+    state.settingsError = err && err.message ? err.message : String(err);
+  }
+  state.settingsLoading = false;
+  rerender();
+}
+
+async function loadCleanup() {
+  if (!state.cleanup) {
+    state.cleanup = { keepRaw: "2" };
+  }
+  state.cleanup.loading = true;
+  state.cleanup.error = null;
+  rerender();
+  try {
+    const data = await fetchCleanup();
+    state.cleanup.loading = false;
+    state.cleanup.data = data;
+    state.cleanup.error = null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      state.cleanupOpen = false;
+      state.cleanup = null;
+      handleError(err);
+      return;
+    }
+    state.cleanup.loading = false;
+    state.cleanup.error = err && err.message ? err.message : String(err);
+  }
+  rerender();
+}
+
+function parseKeepRaw(raw) {
+  const text = (raw !== undefined && raw !== null ? String(raw) : "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const num = Number(text);
+  if (!Number.isSafeInteger(num)) return null;
+  return num;
+}
+
+const actions = {
+  onHarnessChange(harness) {
+    state.filter.harness = harness;
+    state.filter.scope = "";
+    state.tableFilter.kind = "";
+    state.selectedKey = null;
+    state.sql.result = null;
+    state.sql.error = null;
+    loadAllViews();
+  },
+  onScopeChange(scope) {
+    state.filter.scope = scope;
+    state.selectedKey = null;
+    loadAllViews();
+  },
+  onWindowPresetChange(preset) {
+    state.filter.windowPreset = preset;
+    if (preset !== "custom" || state.filter.since || state.filter.until) {
+      loadAllViews();
+    } else {
+      rerender();
+    }
+  },
+  onCustomDatesChange(since, until) {
+    state.filter.since = since;
+    state.filter.until = until;
+    if (since && until && since > until) {
+      state.filter.until = since;
+    }
+    loadAllViews();
+  },
+  onLanguageChange(lang) {
+    if (state.lang === lang) return;
+    state.lang = lang;
+    state.langSaveMsg = null;
+    rerender();
+  },
+  async onSaveDefaultLanguage() {
+    state.langSaveMsg = null;
+    rerender();
+    try {
+      await saveConfig({ language: state.lang });
+      state.langSaveMsg = t(state.lang, "controls.lang_saved", { lang: state.lang });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      const detail = err && err.message ? `: ${err.message}` : "";
+      state.langSaveMsg = `${t(state.lang, "controls.lang_save_failed")}${detail}`;
+    }
+    rerender();
+  },
+  onSettingsToggle() {
+    state.settingsOpen = !state.settingsOpen;
+    state.settingsStatus = null;
+    if (state.settingsOpen && !state.settingsConfig && !state.settingsLoading) {
+      loadSettings();
+      return;
+    }
+    rerender();
+  },
+  onCleanupToggle() {
+    state.cleanupOpen = !state.cleanupOpen;
+    if (state.cleanupOpen && (!state.cleanup || !state.cleanup.data) && !state.cleanup?.loading) {
+      loadCleanup();
+      return;
+    }
+    rerender();
+  },
+  onCleanupRefresh() {
+    state.cleanup = {
+      keepRaw: (state.cleanup && state.cleanup.keepRaw) || "2",
+      preview: null,
+      armed: false,
+      status: null,
+    };
+    loadCleanup();
+  },
+  onCleanupKeepInput(value) {
+    if (!state.cleanup) {
+      state.cleanup = {};
+    }
+    state.cleanup.keepRaw = value;
+    state.cleanup.armed = false;
+  },
+  async onCleanupPreview() {
+    if (!state.cleanup || state.cleanup.previewing) return;
+    const keep = parseKeepRaw(state.cleanup.keepRaw);
+    if (keep === null) {
+      state.cleanup.preview = null;
+      state.cleanup.armed = false;
+      state.cleanup.status = { ok: false, text: t(state.lang, "cleanup.invalid_keep") };
+      rerender();
+      return;
+    }
+    state.cleanup.previewing = true;
+    state.cleanup.armed = false;
+    state.cleanup.status = null;
+    rerender();
+    try {
+      const preview = await postCleanup(keep, true);
+      state.cleanup.previewing = false;
+      state.cleanup.preview = preview;
+    } catch (err) {
+      state.cleanup.previewing = false;
+      if (err instanceof ApiError && err.status === 401) {
+        state.cleanupOpen = false;
+        state.cleanup = null;
+        handleError(err);
+        return;
+      }
+      const detail = err && err.message ? `: ${err.message}` : "";
+      state.cleanup.status = {
+        ok: false,
+        text: `${t(state.lang, "cleanup.failed")}${detail}`,
+      };
+    }
+    rerender();
+  },
+  async onCleanupApply() {
+    if (!state.cleanup || !state.cleanup.preview || state.cleanup.applying) return;
+    if (!state.cleanup.armed) {
+      state.cleanup.armed = true;
+      rerender();
+      return;
+    }
+    const keep = parseKeepRaw(state.cleanup.keepRaw);
+    if (keep === null) {
+      state.cleanup.armed = false;
+      state.cleanup.status = { ok: false, text: t(state.lang, "cleanup.invalid_keep") };
+      rerender();
+      return;
+    }
+    state.cleanup.applying = true;
+    rerender();
+    try {
+      const result = await postCleanup(keep, false);
+      state.cleanup.applying = false;
+      state.cleanup.armed = false;
+      const skipped = (result.areas || []).reduce(
+        (sum, area) => sum + (area.skipped ? area.skipped.length : 0),
+        0,
+      );
+      let text = t(state.lang, "cleanup.result", {
+        count: result.victim_count,
+        size: result.freed_display,
+      });
+      if (skipped > 0) {
+        text += ` ${t(state.lang, "cleanup.skipped", { count: skipped })}`;
+      }
+      state.cleanup.status = { ok: true, text };
+      state.cleanup.preview = null;
+      const data = await fetchCleanup();
+      state.cleanup.data = data;
+    } catch (err) {
+      state.cleanup.applying = false;
+      if (err instanceof ApiError && err.status === 401) {
+        state.cleanupOpen = false;
+        state.cleanup = null;
+        handleError(err);
+        return;
+      }
+      const detail = err && err.message ? `: ${err.message}` : "";
+      state.cleanup.status = {
+        ok: false,
+        text: `${t(state.lang, "cleanup.failed")}${detail}`,
+      };
+    }
+    rerender();
+  },  onSettingsDraftChange(field, value) {
+    if (!state.settingsDraft) return;
+    state.settingsDraft[field] = value;
+    rerender();
+  },
+  onSettingsNameInput(value) {
+    if (!state.settingsDraft) return;
+    state.settingsDraft.newName = value;
+  },
+  onSettingsAddProfile() {
+    const draft = state.settingsDraft;
+    if (!draft) return;
+    const name = (draft.newName || "").trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+      state.settingsStatus = { ok: false, text: t(state.lang, "settings.invalid_name") };
+      rerender();
+      return;
+    }
+    const harness = draft.newHarness || "claude";
+    const existing = draft.profiles.find((p) => p.name === name);
+    if (existing) {
+      existing.harness = harness;
+    } else {
+      draft.profiles.push({ name, harness });
+      draft.profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    }
+    draft.newName = "";
+    state.settingsStatus = null;
+    rerender();
+  },
+  async onSettingsSave() {
+    const draft = state.settingsDraft;
+    if (!draft || state.settingsSaving) return;
+    state.settingsSaving = true;
+    state.settingsStatus = null;
+    rerender();
+    try {
+      const profiles = {};
+      for (const p of draft.profiles) {
+        profiles[p.name] = p.harness;
+      }
+      const config = await saveConfig({
+        default_harness: draft.defaultHarness,
+        language: draft.language,
+        profiles,
+      });
+      state.settingsConfig = config;
+      state.settingsSaving = false;
+      const path = (config && config.path) || "";
+      state.settingsStatus = { ok: true, text: t(state.lang, "settings.saved", { path }) };
+      try {
+        state.meta = await fetchMeta(state.filter.harness || undefined);
+      } catch {
+        // Keep the saved config visible even if the meta refresh fails.
+      }
+    } catch (err) {
+      state.settingsSaving = false;
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      const detail = err && err.message ? `: ${err.message}` : "";
+      state.settingsStatus = {
+        ok: false,
+        text: `${t(state.lang, "settings.save_failed")}${detail}`,
+      };
+    }
+    rerender();
+  },
+  onTabChange(tab) {
+    state.explorerTab = tab;
+    rerender();
+  },
+  onReload() {
+    loadAllViews();
+  },
+  async onRetryBoot() {
+    // The one-time exchange code is already spent: retry only works when the
+    // session survived (failure after exchange). Otherwise reload the tab for
+    // a fresh launch URL.
+    if (!hasSessionToken()) {
+      window.location.reload();
+      return;
+    }
+    state.bootFailed = false;
+    state.errorMsg = null;
+    state.bootPhase = "views";
+    bootLog("boot.log_retry");
+    rerender();
+    await initializeSession();
+    if (!state.errorMsg) {
+      state.bootPhase = null;
+      rerender();
+    }
+  },
+  onNavChange(tab, opts = {}) {
+    state.navFocus = opts.focus ? tab : null;
+    if (state.tab === tab) {
+      rerender();
+      state.navFocus = null;
+      return;
+    }
+    state.tab = tab;
+    state.errorMsg = null;
+    loadTab(tab);
+    state.navFocus = null;
+  },
+  onUsageModeChange(mode) {
+    state.usageMode = mode;
+    invalidateAndReload(["usage"]);
+  },
+  onUsageByChange(by) {
+    state.usageBy = by;
+    invalidateAndReload(["usage"]);
+  },
+  onUsageMetricChange(metric) {
+    state.usageMetric = metric;
+    rerender();
+  },
+  onSessionSortChange(sort) {
+    state.sessionSort = sort;
+    invalidateAndReload(["sessions"]);
+  },
+  onSqlQueryInput(text) {
+    state.sql.query = text;
+  },
+  onSqlLimitChange(limit) {
+    state.sql.limit = limit;
+    rerender();
+  },
+  onSqlPreset(id) {
+    const preset = SQL_PRESETS.find((p) => p.id === id);
+    if (preset) {
+      state.sql.query = preset.query;
+      rerender();
+    }
+  },
+  onSqlSchemaToggle() {
+    state.sql.schemaOpen = !state.sql.schemaOpen;
+    rerender();
+  },
+  onSqlSort(col) {
+    const sql = state.sql;
+    if (sql.sortCol === col) {
+      sql.sortDir = sql.sortDir === "asc" ? "desc" : "asc";
+    } else {
+      sql.sortCol = col;
+      sql.sortDir = "asc";
+    }
+    rerender();
+  },
+  onSqlRun(text) {
+    runSql(text);
+  },
+  onSqlDownload(fmt) {
+    const res = state.sql.result;
+    if (!res) return;
+    const stamp = `saniwalens-query-${todayStamp()}`;
+    if (fmt === "csv") {
+      downloadText(`${stamp}.csv`, buildCsv(res.columns, res.rows), "text/csv;charset=utf-8");
+    } else {
+      downloadText(`${stamp}.json`, buildJson(res.columns, res.rows), "application/json;charset=utf-8");
+    }
+  },
+  onExport() {
+    exportSnapshot();
+  },
+  onOptimizeOpen(ctx) {
+    const scope = (ctx && ctx.scope) || (state.filter && state.filter.scope) || "";
+    state.optimize.draft = {
+      harness: (state.filter && state.filter.harness) || "",
+      scope,
+      language: state.lang,
+      directives: [],
+      directiveInput: "",
+    };
+    state.optimize.briefing = null;
+    state.optimize.briefingError = null;
+    state.optimize.plan = null;
+    state.optimize.result = null;
+    state.optimize.resultError = null;
+    state.optimize.selected = [];
+    state.optimize.preview = null;
+    state.optimize.applyError = null;
+    state.optimize.lastApplied = null;
+    state.tab = "optimize";
+    state.errorMsg = null;
+    loadTab("optimize");
+    runOptimizeBriefing();
+  },
+  onOptimizeDraftChange(field, value) {
+    if (!state.optimize.draft) {
+      state.optimize.draft = {
+        harness: (state.filter && state.filter.harness) || "",
+        scope: (state.filter && state.filter.scope) || "",
+        language: state.lang,
+        directives: [],
+        directiveInput: "",
+      };
+    }
+    state.optimize.draft[field] = value;
+    state.optimize.briefingError = null;
+    rerender();
+  },
+  onOptimizeAddDirective() {
+    const draft = optimizeDraft();
+    const text = String(draft.directiveInput || "").trim();
+    if (!text) return;
+    const list = Array.isArray(draft.directives) ? draft.directives : [];
+    if (list.length >= 20) return;
+    state.optimize.draft = { ...draft, directives: [...list, text], directiveInput: "" };
+    state.optimize.briefingError = null;
+    rerender();
+    runOptimizeBriefing();
+  },
+  onOptimizeRemoveDirective(idx) {
+    const draft = optimizeDraft();
+    const list = Array.isArray(draft.directives) ? draft.directives.slice() : [];
+    if (idx < 0 || idx >= list.length) return;
+    list.splice(idx, 1);
+    state.optimize.draft = { ...draft, directives: list };
+    state.optimize.briefingError = null;
+    rerender();
+    runOptimizeBriefing();
+  },
+  onOptimizeBriefing() {
+    runOptimizeBriefing();
+  },
+  async onOptimizePlan() {
+    const opt = state.optimize;
+    if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
+    if (planStreamController) {
+      planStreamController.abort();
+      planStreamController = null;
+    }
+    opt.planLoading = true;
+    opt.resultError = null;
+    rerender();
+    let accepted = null;
+    try {
+      accepted = await startPlan(optimizeTarget());
+    } catch (err) {
+      opt.planLoading = false;
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      opt.plan = { jobId: null, status: "error", events: 0, error: apiDetail(err) };
+      rerender();
+      return;
+    }
+    opt.planLoading = false;
+    const jobId = accepted && accepted.job_id;
+    const startedAt = Date.now();
+    opt.plan = { jobId, status: "running", events: 0, liveLog: [], startedAt, elapsedMs: 0, error: null };
+    opt.result = null;
+    opt.selected = [];
+    rerender();
+    const controller = new AbortController();
+    planStreamController = controller;
+    try {
+      await subscribePlanEvents(jobId, {
+        signal: controller.signal,
+        onEvent: (frame) => {
+          if (opt.plan && opt.plan.jobId === jobId && opt.plan.status === "running") {
+            opt.plan.events += 1;
+            opt.plan.elapsedMs = Date.now() - startedAt;
+            const text = frame && frame.data && typeof frame.data.text === "string" ? frame.data.text : "";
+            if (frame && frame.event === "progress" && text) {
+              if (!Array.isArray(opt.plan.liveLog)) opt.plan.liveLog = [];
+              opt.plan.liveLog.push(text);
+              if (opt.plan.liveLog.length > 30) {
+                opt.plan.liveLog.splice(0, opt.plan.liveLog.length - 30);
+              }
+            }
+            rerender();
+          }
+        },
+      });
+      if (planStreamController === controller) planStreamController = null;
+      await finishPlanStream(jobId, startedAt);
+    } catch (err) {
+      if (planStreamController === controller) planStreamController = null;
+      if (err && err.name === "AbortError") {
+        if (opt.plan && opt.plan.jobId === jobId) opt.plan.status = "waiting";
+        rerender();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      if (opt.plan && opt.plan.jobId === jobId) {
+        opt.plan.status = "error";
+        opt.plan.error = apiDetail(err);
+      }
+      rerender();
+    }
+  },
+  onOptimizeCancel() {
+    if (planStreamController) {
+      planStreamController.abort();
+      planStreamController = null;
+    }
+    if (state.optimize.plan && state.optimize.plan.status === "running") {
+      state.optimize.plan.status = "waiting";
+    }
+    rerender();
+  },
+  async onOptimizeFetchResult() {
+    const opt = state.optimize;
+    const jobId = opt.plan && opt.plan.jobId;
+    if (!jobId || opt.resultLoading) return;
+    opt.resultLoading = true;
+    opt.resultError = null;
+    rerender();
+    try {
+      const result = await fetchPlanResult(jobId);
+      opt.result = result;
+      opt.resultError = null;
+      opt.plan.status = "done";
+      opt.selected = ((result && result.applicable) || []).map((change) => change.path);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        opt.resultLoading = false;
+        handleError(err);
+        return;
+      }
+      opt.result = null;
+      opt.resultError = apiDetail(err);
+    }
+    opt.resultLoading = false;
+    rerender();
+  },
+  onOptimizeSelectAll() {
+    const applicable = (state.optimize.result && state.optimize.result.applicable) || [];
+    state.optimize.selected = applicable.map((change) => change.path);
+    rerender();
+  },
+  onOptimizeToggle(path) {
+    const selected = state.optimize.selected || [];
+    state.optimize.selected = selected.includes(path)
+      ? selected.filter((p) => p !== path)
+      : [...selected, path];
+    rerender();
+  },
+  async onOptimizeApplyPreview() {
+    const opt = state.optimize;
+    const items = optimizeItemsFor(opt.selected || []);
+    if (items.length === 0 || opt.previewLoading) return;
+    opt.previewLoading = true;
+    opt.applyError = null;
+    rerender();
+    try {
+      const preview = await postApply({ harness: optimizeTarget().harness, items, dryRun: true });
+      opt.preview = preview;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        opt.previewLoading = false;
+        handleError(err);
+        return;
+      }
+      opt.applyError = apiDetail(err);
+    }
+    opt.previewLoading = false;
+    rerender();
+  },
+  async onOptimizeApplyConfirm() {
+    const opt = state.optimize;
+    const items = optimizeItemsFor(opt.selected || []);
+    if (items.length === 0 || opt.applying) return;
+    opt.applying = true;
+    opt.applyError = null;
+    rerender();
+    try {
+      const outcome = await postApply({ harness: optimizeTarget().harness, items, dryRun: false });
+      opt.applying = false;
+      opt.preview = null;
+      opt.lastApplied = outcome;
+      opt.history = [...(opt.history || []), {
+        generation: outcome.generation,
+        applied: outcome.applied,
+        at: new Date().toISOString(),
+        restored: null,
+      }];
+      opt.selected = [];
+    } catch (err) {
+      opt.applying = false;
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      opt.applyError = apiDetail(err);
+    }
+    rerender();
+  },
+  onOptimizeModalClose() {
+    state.optimize.preview = null;
+    rerender();
+  },
+  async onOptimizeRollback(generation) {
+    const opt = state.optimize;
+    if (opt.armRollback !== generation) {
+      opt.armRollback = generation;
+      opt.rollbackError = null;
+      rerender();
+      return;
+    }
+    if (opt.rollbackBusy) return;
+    opt.rollbackBusy = generation;
+    opt.rollbackError = null;
+    rerender();
+    try {
+      const outcome = await postRollback({
+        harness: optimizeTarget().harness,
+        generation,
+        confirmExternal: false,
+      });
+      opt.rollbackBusy = null;
+      opt.armRollback = null;
+      opt.history = (opt.history || []).map((entry) => (
+        entry.generation === generation
+          ? { ...entry, restored: outcome.restored }
+          : entry
+      ));
+    } catch (err) {
+      opt.rollbackBusy = null;
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+        return;
+      }
+      opt.rollbackError = apiDetail(err);
+    }
+    rerender();
+  },
+};
+
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".glossary-popover") && !ev.target.closest(".glossary-btn")) {
+    closeGlossaryPopover();
+  }
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    closeGlossaryPopover();
+  }
+});
+
+async function boot() {
+  state.bootStart = performance.now();
+  const code = extractAndScrubExchangeCode();
+  if (code) {
+    state.bootPhase = "exchange";
+    bootLog("boot.log_exchange");
+    rerender();
+    try {
+      await exchangeCode(code);
+      bootLog("boot.log_exchanged");
+      state.bootPhase = "views";
+      rerender();
+      await initializeSession();
+      bootLog("boot.log_done", {
+        seconds: ((performance.now() - state.bootStart) / 1000).toFixed(1),
+      });
+      state.bootPhase = null;
+      rerender();
+      return;
+    } catch (err) {
+      state.bootPhase = null;
+      state.authError =
+        err instanceof ApiError && err.status === 401
+          ? t(state.lang, "auth.rejected")
+          : err.message;
+    }
+  }
+  rerender();
+}
+
+boot();
