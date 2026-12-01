@@ -41,13 +41,10 @@ anyhow = "1.0.104"
 # fell back to UTC where chrono honored it (see `src/time.rs`).
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 clap = { version = "4.6.1", features = ["derive"] }
-# Pinned to 0.32: newer rusqlite pulls libsqlite3-sys >= 0.38, whose build
-# script uses the still-unstable `cfg_select` feature and so fails on stable
-# Rust (confirmed on 1.93). Revisit once libsqlite3-sys drops it / it stabilizes.
-rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-toml = "0.8"
+toml = "1"
 tiny_http = "0.12"
 getrandom = "0.4"
 ctrlc = { version = "3", features = ["termination"] }
@@ -57,7 +54,7 @@ ctrlc = { version = "3", features = ["termination"] }
 # idempotence, glob budget determinism, time round-trips): the boundary
 # values these fixtures hand-write are exactly what a generator produces.
 proptest = "1"
-criterion = { version = "0.5", default-features = false }
+criterion = { version = "0.8", default-features = false }
 
 [[bench]]
 name = "hot_paths"

@@ -5,7 +5,7 @@
 //! stays isolated in a thin adapter (`docs/specs/web.md`).
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -19,10 +19,12 @@ use crate::session_env::{EnvRoots, LanguageSource, SessionEnv};
 pub mod api;
 pub mod assets;
 pub mod auth;
+pub mod failure;
 pub mod http;
 pub mod jobs;
 pub mod optimize;
 pub mod optimize_transact;
+pub mod progress;
 pub mod query;
 pub mod server;
 
@@ -35,7 +37,7 @@ pub use http::{
     apply_security_headers,
 };
 pub use jobs::{AnalyzeHook, JobManager, default_analyze_hook};
-pub use server::{ServerHandle, WebArgs, run_web};
+pub use server::{ServerHandle, WebArgs, WebTimeouts, run_web};
 
 /// Startup configuration used to construct [`WebState`] once the HTTP listener
 /// binds its local port.
@@ -51,6 +53,9 @@ pub struct WebStateConfig {
     pub dev_assets_dir: Option<PathBuf>,
     pub analyze: AnalyzeHook,
     pub now: fn() -> Instant,
+    /// Wait budgets for the HTTP adapter (body read, SSE write hand-off).
+    /// Defaults are production values; tests inject shorter ones.
+    pub timeouts: WebTimeouts,
 }
 
 impl WebStateConfig {
@@ -76,8 +81,23 @@ impl WebStateConfig {
             plan_threads: Arc::new(Mutex::new(Vec::new())),
             dev_assets_dir: self.dev_assets_dir,
             now: self.now,
+            timeouts: self.timeouts,
         })
     }
+}
+
+/// Which `config.toml` `db` a harness's store resolution may apply: only the
+/// default harness's. A configured `db` names ONE harness's store file, so a
+/// switched harness must never resolve to it — its analyze would open (and
+/// `ReadWrite` materialize) the wrong store. Pure over its inputs, and the
+/// single gate every store-resolving route (open / readonly / analyze / plan)
+/// goes through; `--db` precedence is resolved by the caller, not here.
+pub(crate) fn config_db_for_harness(
+    harness: Harness,
+    default_harness: Harness,
+    config_db: Option<&Path>,
+) -> Option<&Path> {
+    (harness == default_harness).then_some(config_db).flatten()
 }
 
 /// Shared read-only configuration and transient auth state for the Web server.
@@ -108,6 +128,9 @@ pub struct WebState {
     pub plan_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
     pub dev_assets_dir: Option<PathBuf>,
     pub now: fn() -> Instant,
+    /// Wait budgets bounding every blocking wait in the HTTP adapter
+    /// (`src/web/server.rs`); injected through `WebStateConfig`.
+    pub timeouts: crate::web::server::WebTimeouts,
 }
 
 impl fmt::Debug for WebState {
@@ -299,6 +322,7 @@ mod tests {
             dev_assets_dir: None,
             analyze: default_analyze_hook(),
             now: Instant::now,
+            timeouts: Default::default(),
         }
         .into_state(4567)
         .unwrap();

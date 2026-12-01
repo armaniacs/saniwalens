@@ -12,6 +12,8 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use saniwalens::adapter::harness::Harness;
@@ -19,7 +21,8 @@ use saniwalens::core::optimize::AdvisorLanguage;
 use saniwalens::core::optimize_apply::sha256_hex;
 use saniwalens::session_env::{EnvRoots, LanguageSource};
 use saniwalens::store::{IngestBatch, OpenMode, SessionMeta, Store};
-use saniwalens::web::{ServerHandle, WebStateConfig, default_analyze_hook};
+use saniwalens::web::jobs::{JobEvent, JobKind, MAX_SSE_CONNECTIONS};
+use saniwalens::web::{ServerHandle, WebStateConfig, WebTimeouts, default_analyze_hook};
 
 mod common;
 use common::ScratchDir;
@@ -234,6 +237,7 @@ fn test_config(
         dev_assets_dir: None,
         analyze: default_analyze_hook(),
         now: Instant::now,
+        timeouts: Default::default(),
     }
 }
 
@@ -242,6 +246,55 @@ fn extract_exchange_code(url: &str) -> String {
         .split_once("#exchange=")
         .unwrap_or_else(|| panic!("missing #exchange= fragment in launch URL: {url}"));
     code.trim().to_string()
+}
+
+/// Bounded, non-panicking GET used to probe a server that may be stalled or
+/// hold an open SSE stream: returns the response status parsed from whatever
+/// arrived before the read timeout (`None` when nothing arrived).
+fn try_get_status(
+    addr: SocketAddr,
+    target: &str,
+    extra_headers: &[(&str, &str)],
+    read_timeout: Duration,
+) -> Option<u16> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(read_timeout)).ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .ok()?;
+    let mut req = format!(
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n",
+        addr.port()
+    );
+    for (name, value) in extra_headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw = Vec::new();
+    // An open SSE stream only ends in a read timeout; the bytes read so far
+    // still carry the status line.
+    let _ = stream.read_to_end(&mut raw);
+    let head = std::str::from_utf8(&raw).ok()?;
+    let status_line = head.split("\r\n").next()?;
+    status_line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Open one SSE stream and never read a byte of it: the raw subscriber that
+/// stalls the server-side stream writer once frames flow.
+fn open_sse_no_read(addr: SocketAddr, token: &str, job_id: &str) -> TcpStream {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .expect("connect stalled SSE reader");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .expect("set write timeout");
+    let req = format!(
+        "GET /api/jobs/{job_id}/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Saniwalens-Token: {token}\r\n\r\n",
+        addr.port()
+    );
+    stream.write_all(req.as_bytes()).expect("write SSE request");
+    let _ = stream.flush();
+    stream
 }
 
 fn exchange_token(addr: SocketAddr, launch_url: &str) -> String {
@@ -312,7 +365,7 @@ fn read_sse_terminal(addr: SocketAddr, token: &str, job_id: &str) -> (String, se
         }
         if let (Some(event), Some(data)) = (event, data) {
             assert!(
-                event == "started" || event == "done" || event == "error",
+                event == "started" || event == "progress" || event == "done" || event == "error",
                 "unexpected SSE event: {event}"
             );
             if event == "done" || event == "error" {
@@ -384,6 +437,28 @@ fn strict_block(path: &Path, before: &str, after: &str) -> String {
         before,
         after
     )
+}
+
+/// A stub advisor that streams only tool-use lines and exits 0 — the real
+/// shape of the 2026-11-30 incident: the advisor ran tools and never spoke,
+/// so the plan run ends `empty_plan` with events but no text.
+#[cfg(unix)]
+fn write_tool_only_stub(dir: &Path, name: &str, tools: &[&str], pid_file: &Path) -> PathBuf {
+    let path = dir.join(name);
+    let mut script = format!("#!/bin/sh\necho $$ > \"{}\"\n", pid_file.display());
+    for tool in tools {
+        script.push_str(&format!(
+            "printf '{{\"type\":\"tool_use\",\"part\":{{\"type\":\"tool\",\"tool\":\"{tool}\"}}}}\\n'\n"
+        ));
+    }
+    std::fs::write(&path, script).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
+    path
 }
 
 /// A stub advisor that first emits two tool-use lines (the terminal's
@@ -556,6 +631,87 @@ fn interactive_plan_is_409_with_reason_and_alternatives() {
             .unwrap()
             .contains("saniwalens optimize"),
         "{body}"
+    );
+
+    handle.shutdown();
+}
+
+#[test]
+fn briefing_cli_command_quotes_a_metachar_scope() {
+    // The clipboard is the one route a rendered command takes into the
+    // user's shell: a transcript-sourced project slug may carry shell
+    // metacharacters, so the server's repro command quotes the scope the
+    // same way it quotes the directives — and leaves a plain slug bare.
+    let dir = ScratchDir::new("saniwalens-web-opt", "briefing-scope-quote");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &project);
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(handle.addr(), &launch_url);
+
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "scope": "project:x;y" }),
+    );
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    let cmd = resp.json()["cli_command"].as_str().unwrap().to_string();
+    assert!(
+        cmd.contains("--scope 'project:x;y'"),
+        "a metachar scope must be single-quoted: {cmd}"
+    );
+
+    let plain = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "scope": "project:my-repo" }),
+    );
+    assert_eq!(plain.status, 200);
+    let plain_cmd = plain.json()["cli_command"].as_str().unwrap().to_string();
+    assert!(
+        plain_cmd.contains("--scope project:my-repo"),
+        "a plain scope stays bare: {plain_cmd}"
+    );
+    assert!(!plain_cmd.contains('\''), "no stray quotes: {plain_cmd}");
+
+    handle.shutdown();
+}
+
+#[test]
+fn interactive_refusal_quotes_a_metachar_scope_in_its_alternatives() {
+    // The 409's CLI alternative is the same paste-safe command, so the
+    // interactive route quotes the scope through the same rule.
+    let dir = ScratchDir::new("saniwalens-web-opt", "interactive-scope-quote");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project_as(&db, &project, "claude");
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Claude), 0).unwrap();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(handle.addr(), &launch_url);
+
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "claude", "scope": "project:x;y" }),
+    );
+    assert_eq!(resp.status, 409, "{}", String::from_utf8_lossy(&resp.body));
+    let cmd = resp.json()["alternatives"]["cli_command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        cmd.contains("--scope 'project:x;y'"),
+        "the alternative command must quote the scope: {cmd}"
     );
 
     handle.shutdown();
@@ -817,6 +973,63 @@ fn full_flow_briefing_plan_sse_apply_rollback() {
     handle.shutdown();
 }
 
+/// A successful web plan run is hygienic: the raw run log (which may echo
+/// secrets) is gone from temp once the plan file carries the content, and the
+/// run never rewrites the process environment — the keep decision travels as
+/// a run parameter, not a global env write racing concurrent readers.
+#[cfg(unix)]
+#[test]
+fn a_successful_web_plan_run_leaves_no_raw_log_and_no_env_write() {
+    let _stub_guard = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = ScratchDir::new("saniwalens-web-opt", "log-hygiene");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &project);
+
+    let target = dir.join("config").join("opencode").join("opencode.json");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, "before\n").unwrap();
+
+    let plan_text = strict_block(&target, "before\n", "after\n");
+    let pid_file = dir.join("stub.pid");
+    let stub = write_success_stub(&dir, "stub-advisor.sh", &plan_text, &pid_file);
+    let _stub_env = StubEnvGuard::set(&stub);
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let plan = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "opencode" }),
+    );
+    assert_eq!(plan.status, 202, "{}", String::from_utf8_lossy(&plan.body));
+    let job_id = plan.json()["job_id"].as_str().unwrap().to_string();
+    let (event, _data) = read_sse_terminal(addr, &token, &job_id);
+    assert_eq!(event, "done");
+
+    let prefix = format!("saniwalens-run-{}-", std::process::id());
+    let leftover: Vec<String> = std::env::temp_dir()
+        .read_dir()
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    assert!(leftover.is_empty(), "raw run logs survived: {leftover:?}");
+    assert!(
+        std::env::var_os("SANIWALENS_KEEP_RUN_LOG").is_none(),
+        "the plan worker rewrote the process environment"
+    );
+
+    handle.shutdown();
+}
+
 #[cfg(unix)]
 #[test]
 fn plan_streams_progress_lines_before_done() {
@@ -854,6 +1067,13 @@ fn plan_streams_progress_lines_before_done() {
     let frames = read_sse_all(addr, &token, &job_id);
     assert_eq!(frames[0].0, "started");
     assert_eq!(frames.last().expect("frames").0, "done");
+    // The plan terminal names its kind: a plan `done` is not an analyze
+    // result, so no consumer may render its zeroed stats as "N sessions
+    // analyzed".
+    let (terminal_event, terminal_data) = frames.last().expect("frames");
+    let terminal: serde_json::Value = serde_json::from_str(terminal_data).unwrap();
+    assert_eq!(terminal_event, "done");
+    assert_eq!(terminal["kind"], "plan");
     let progress: Vec<&(String, String)> = frames
         .iter()
         .filter(|(event, _)| event == "progress")
@@ -896,6 +1116,72 @@ fn plan_streams_progress_lines_before_done() {
 
 #[cfg(unix)]
 #[test]
+fn an_empty_plan_error_frame_carries_event_stats() {
+    let _stub_guard = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = ScratchDir::new("saniwalens-web-opt", "empty-plan-stats");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &project);
+
+    let pid_file = dir.join("stub.pid");
+    let stub = write_tool_only_stub(
+        &dir,
+        "silent-advisor.sh",
+        &["read", "shell", "read"],
+        &pid_file,
+    );
+    let _stub_env = StubEnvGuard::set(&stub);
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let plan = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "opencode" }),
+    );
+    assert_eq!(plan.status, 202, "{}", String::from_utf8_lossy(&plan.body));
+    let job_id = plan.json()["job_id"].as_str().unwrap().to_string();
+    // The tool-only stub streams progress frames, so read them all and take
+    // the terminal one.
+    let frames = read_sse_all(addr, &token, &job_id);
+    let (event, data) = frames.last().expect("frames").clone();
+    let data: serde_json::Value = serde_json::from_str(&data).expect("terminal data is JSON");
+    assert_eq!(event, "error");
+    assert_eq!(data["code"], "empty_plan");
+    assert_eq!(data["kind"], "plan");
+    // The incident's diagnostic, on the frame: 3 streamed events, all
+    // progress, zero text — "the advisor ran tools and never spoke", not
+    // "the pipe was empty".
+    assert_eq!(data["stats"]["events"], 3);
+    assert_eq!(data["stats"]["text_events"], 0);
+    assert_eq!(data["stats"]["by_kind"]["progress"], 3);
+    assert_eq!(data["stats"]["by_kind"]["text"], 0);
+    assert_eq!(data["stats"]["by_kind"]["silent"], 0);
+    // The stats are counts only: no scratch path may ride the frame.
+    let raw = data.to_string();
+    assert!(!raw.contains('/') && !raw.contains('\\'), "{raw}");
+
+    // No plan file was written for the failed run.
+    let got = send_http(
+        addr,
+        "GET",
+        &format!("/api/optimize/plans/{job_id}"),
+        &[("X-Saniwalens-Token", &token)],
+        &[],
+    );
+    assert_eq!(got.status, 404);
+
+    handle.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
 fn advisor_failure_is_a_structured_sse_error_and_no_plan() {
     let _stub_guard = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let dir = ScratchDir::new("saniwalens-web-opt", "advisor-fail");
@@ -925,6 +1211,9 @@ fn advisor_failure_is_a_structured_sse_error_and_no_plan() {
     let (event, data) = read_sse_terminal(addr, &token, &job_id);
     assert_eq!(event, "error");
     assert_eq!(data["code"], "advisor_failed");
+    // Only `empty_plan` carries event stats; every other failure keeps the
+    // plain shape.
+    assert!(data.get("stats").is_none(), "{data}");
     assert!(pid_is_dead(&pid_file), "failed stub child was not reaped");
 
     let got = send_http(
@@ -1258,5 +1547,273 @@ fn briefing_carries_user_directives_and_rejects_overflow() {
     );
     assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
 
+    // The one directive limit is core's DIRECTIVE_MAX_CHARS, and the error
+    // names the true limit: exactly 500 characters is accepted, one over is
+    // refused with "500" — never the old 2000 facade, under which a note was
+    // accepted and then silently cut.
+    let at_limit = "x".repeat(500);
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "directives": [at_limit] }),
+    );
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    assert!(
+        resp.json()["briefing"]
+            .as_str()
+            .unwrap()
+            .contains(&at_limit)
+    );
+
+    let over_limit = "y".repeat(501);
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "directives": [over_limit] }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    let body = String::from_utf8_lossy(&resp.body);
+    assert!(body.contains("directive_too_long"), "{body}");
+    assert!(body.contains("500"), "{body}");
+
+    // The limit binds the whitespace-collapsed form: a long raw input whose
+    // words fold under 500 characters is accepted and travels uncut.
+    let padded = "word ".repeat(100); // 500 raw chars, 499 collapsed
+    let expected = "word".to_string() + &" word".repeat(99);
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "directives": [padded] }),
+    );
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    let briefing = resp.json()["briefing"].as_str().unwrap().to_string();
+    assert!(
+        briefing.contains(&expected),
+        "the folded note arrives whole: {briefing}"
+    );
+
     handle.shutdown();
+}
+
+/// PBI 11: headers-only clients must not pin the worker pool. All four
+/// workers stall on declared-but-unsent large bodies (a Content-Length above
+/// 1024 is read by the worker, smaller ones are buffered inside tiny_http)
+/// while the queue fills, and with the old unbounded read the accept loop
+/// itself then blocks on the full queue. A normal request must still be
+/// answered within a bounded time once the injected read deadline frees the
+/// workers.
+#[test]
+fn stalled_body_clients_do_not_starve_other_requests() {
+    let dir = ScratchDir::new("saniwalens-web-opt", "stall-body");
+    std::fs::create_dir_all(dir.join(".claude").join("projects")).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &dir.join("work").join("repo"));
+
+    let mut config = test_config(&dir, Some(db), false, Harness::Opencode);
+    config.timeouts = WebTimeouts {
+        body_read: Duration::from_millis(200),
+        ..Default::default()
+    };
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+
+    // Fill every worker and the whole queue with headers-only clients.
+    let mut stalled = Vec::new();
+    for _ in 0..(4 + 16) {
+        let mut stream =
+            TcpStream::connect_timeout(&addr, Duration::from_secs(5)).expect("connect staller");
+        let head = format!(
+            "POST /api/auth/exchange HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 65536\r\n\r\n",
+            addr.port()
+        );
+        stream.write_all(head.as_bytes()).expect("write head");
+        let _ = stream.flush();
+        stalled.push(stream);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let started = Instant::now();
+    let mut answered = None;
+    while started.elapsed() < Duration::from_secs(10) {
+        if let Some(status) = try_get_status(addr, "/", &[], Duration::from_secs(2)) {
+            answered = Some(status);
+            break;
+        }
+    }
+    assert_eq!(
+        answered,
+        Some(200),
+        "server never answered a normal request while stalled clients existed"
+    );
+    handle.shutdown();
+}
+
+/// PBI 11: SSE readers that never drain must not hold stream slots forever
+/// once frames flow: the per-write handoff deadline abandons the stalled
+/// streams and frees the slots for the next subscriber.
+#[test]
+fn stalled_sse_readers_release_stream_slots() {
+    let dir = ScratchDir::new("saniwalens-web-opt", "stall-sse");
+    std::fs::create_dir_all(dir.join(".claude").join("projects")).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &dir.join("work").join("repo"));
+
+    let mut config = test_config(&dir, Some(db), false, Harness::Opencode);
+    config.timeouts = WebTimeouts {
+        sse_write: Duration::from_millis(150),
+        ..Default::default()
+    };
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+    let state = Arc::clone(handle.state());
+    let job_id = "job-stall-test".to_string();
+    assert!(
+        state
+            .jobs
+            .try_start(&job_id, Harness::Opencode, JobKind::Plan)
+    );
+
+    // Four subscribers that never read a byte take every slot.
+    let mut stalled = Vec::new();
+    for _ in 0..MAX_SSE_CONNECTIONS {
+        stalled.push(open_sse_no_read(addr, &token, &job_id));
+    }
+    let started = Instant::now();
+    while state.jobs.sse_in_use() < MAX_SSE_CONNECTIONS {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the stalled readers never took all {} stream slots",
+            MAX_SSE_CONNECTIONS
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Drive frames until the writers back up, the per-write deadline fires,
+    // and the slots free up; then a new subscriber must get 200 instead of
+    // the 429 the old code returned forever.
+    let frame = bulk_progress(&job_id, 80);
+    let started = Instant::now();
+    let mut freed = None;
+    while started.elapsed() < Duration::from_secs(15) {
+        for _ in 0..1000 {
+            state.jobs.push_event(&job_id, frame.clone());
+        }
+        // A 429 means the stalled readers still hold every slot: keep
+        // storming until the per-write deadline abandons their streams and
+        // a subscription succeeds again.
+        if try_get_status(
+            addr,
+            &format!("/api/jobs/{job_id}/events"),
+            &[("X-Saniwalens-Token", &token)],
+            Duration::from_secs(2),
+        ) == Some(200)
+        {
+            freed = Some(200);
+            break;
+        }
+    }
+    assert_eq!(
+        freed,
+        Some(200),
+        "a new SSE subscription stayed locked out behind stalled readers"
+    );
+    handle.shutdown();
+}
+
+/// A non-heartbeat advisor frame whose tool marker is `bytes` long: live
+/// subscribers receive every push of it, which is what the stall tests need
+/// to back the stream writers up.
+fn bulk_progress(job_id: &str, bytes: usize) -> JobEvent {
+    use saniwalens::core::progress::{DigestFrame, ProgressUpdate, Stage};
+    JobEvent::progress(
+        job_id,
+        Harness::Opencode,
+        &DigestFrame {
+            update: ProgressUpdate::tally(Stage::Advisor, 1).with_detail("x".repeat(bytes)),
+            stage_elapsed: Duration::ZERO,
+            heartbeat: false,
+            folded: 1,
+            details: vec!["x".repeat(bytes)],
+        },
+    )
+}
+
+/// PBI 11: shutdown must complete with a stalled SSE reader whose writer is
+/// blocked mid-frame and a job that never finishes: the per-write deadline
+/// (or the shutdown flag) ends the stream instead of hanging the join.
+#[test]
+fn shutdown_completes_with_stalled_sse_and_running_job() {
+    let dir = ScratchDir::new("saniwalens-web-opt", "stall-shutdown");
+    std::fs::create_dir_all(dir.join(".claude").join("projects")).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &dir.join("work").join("repo"));
+
+    let mut config = test_config(&dir, Some(db), false, Harness::Opencode);
+    config.timeouts = WebTimeouts {
+        sse_write: Duration::from_millis(150),
+        ..Default::default()
+    };
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+    let state = Arc::clone(handle.state());
+    let job_id = "job-stall-shutdown".to_string();
+    assert!(
+        state
+            .jobs
+            .try_start(&job_id, Harness::Opencode, JobKind::Plan)
+    );
+    let stalled = open_sse_no_read(addr, &token, &job_id);
+    let started = Instant::now();
+    while state.jobs.sse_in_use() < 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the stalled reader never took its stream slot"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Saturate the stalled stream's socket path: 100 x 32 KiB frames per tick
+    // (~3.2 MB / 20 ms) dwarfs every OS socket buffer, so the stream writer is
+    // genuinely blocked mid-write — not idling on a quiet stream — by the time
+    // shutdown runs. The storm stops first; the backlog it queued keeps the
+    // writer blocked for the whole assertion.
+    let stop = Arc::new(AtomicBool::new(false));
+    let storm = {
+        let stop = Arc::clone(&stop);
+        let state = Arc::clone(&state);
+        let job_id = job_id.clone();
+        std::thread::spawn(move || {
+            let frame = bulk_progress(&job_id, 32 * 1024);
+            while !stop.load(Ordering::Relaxed) {
+                for _ in 0..100 {
+                    state.jobs.push_event(&job_id, frame.clone());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+    };
+    std::thread::sleep(Duration::from_millis(400));
+    stop.store(true, Ordering::Relaxed);
+    storm.join().unwrap();
+
+    // Bounded shutdown: run it on a thread so a regression fails the test
+    // instead of hanging the whole suite.
+    let shutdowner = std::thread::spawn(move || handle.shutdown());
+    let started = Instant::now();
+    while !shutdowner.is_finished() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "shutdown hung on a stalled SSE stream with a running job"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shutdowner.join().unwrap();
+    drop(stalled);
 }

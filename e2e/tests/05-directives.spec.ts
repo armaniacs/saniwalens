@@ -131,3 +131,51 @@ test("directive edges: empty ignored, long passes through, twenty is the ceiling
   const last = briefingRequests[briefingRequests.length - 1];
   expect(Array.isArray(last.directives) && (last.directives as string[]).length).toBe(20);
 });
+
+test("typing an order keeps focus and every character lands", async ({ page }) => {
+  const briefingRequests: { directives?: unknown }[] = [];
+  await stubBriefing(page, briefingRequests);
+  await openOptimize(page);
+  const input = page.locator(".directive-input");
+  const add = page.getByRole("button", { name: "Add and rebuild" });
+  await input.click();
+  await input.pressSequentially("keep skills on");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("keep skills on");
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(page.locator(".directives-list .directive-text")).toHaveText("keep skills on");
+  // The settle of the briefing the add queued must not strand typing:
+  // focus is back in the emptied field, ready for the next order.
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+});
+
+test("an IME confirm Enter never adds the order, a plain Enter does", async ({ page }) => {
+  const briefingRequests: { directives?: unknown }[] = [];
+  await stubBriefing(page, briefingRequests);
+  await openOptimize(page);
+  const input = page.locator(".directive-input");
+  const rows = page.locator(".directives-list .directive-row");
+  await input.click();
+  await input.fill("skills stay enabled");
+  // Chrome/Firefox style: the commit keydown still reports the composition.
+  await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart"));
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", cancelable: true, isComposing: true }),
+    );
+  });
+  await expect(rows).toHaveCount(0);
+  // Some browsers report the composition as already ended when the commit
+  // keydown lands; the tracked flag must still hold it.
+  await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionend"));
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  });
+  await expect(rows).toHaveCount(0);
+  // The composition is over: a plain Enter adds the order.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await input.press("Enter");
+  await expect(page.locator(".directives-list .directive-text")).toHaveText("skills stay enabled");
+});

@@ -32,7 +32,7 @@ async function parseJsonSafe(res) {
 
 function throwApiError(res, payload) {
   const errObj = payload && payload.error ? payload.error : {};
-  throw new ApiError(res.status, errObj.code, errObj.message);
+  throw new ApiError(res.status, errObj.code, errObj.message, null, errObj.failure);
 }
 
 /* ---- API client (token header only, never the query string) ---- */
@@ -90,6 +90,87 @@ export function parseSseFrame(raw) {
 }
 
 /**
+ * One line of a job's progress digest (a `progress` SSE frame's structured
+ * fields): the stage copy, its counts, and the seconds spent in the stage.
+ * The seconds run on from the frame's `elapsed_ms` by the client clock since
+ * the frame arrived (`receivedAt`), so the line keeps moving between the
+ * server's frames; the stage and counts change only when the server says so.
+ * Pure: `nowMs` is injected.
+ */
+export function formatProgressDigest(lang, digest, nowMs) {
+  if (!digest || typeof digest.stage !== "string") return "";
+  if (!digest.harness) {
+    // Every job frame names its harness; a frame without one is a server
+    // contract break, so say so instead of guessing the unit silently.
+    console.warn("saniwalens progress: frame carries no harness; unit copy falls back to claude");
+  }
+  const label = t(lang, `progress.stage_${digest.stage}`, {
+    unit: t(lang, `progress.unit_${digest.harness || "claude"}`),
+  });
+  let counts = "";
+  if (Number.isFinite(digest.done) && Number.isFinite(digest.total)) {
+    counts = ` ${digest.done}/${digest.total}`;
+  } else if (Number.isFinite(digest.done)) {
+    counts = t(lang, "progress.tally", { count: digest.done });
+  }
+  const sinceFrame = Math.max(0, (nowMs ?? 0) - (digest.receivedAt ?? nowMs ?? 0));
+  const seconds = Math.floor(((digest.elapsed_ms || 0) + sinceFrame) / 1000);
+  return t(lang, "progress.line", { label, counts, seconds });
+}
+
+/**
+ * Progress-log shape: the compressed live log holds at most
+ * `PROGRESS_LOG_MAX` entries, and the last `PROGRESS_LOG_RAW_TAIL` of them
+ * stay raw so the newest lines keep reading as the advisor emitted them.
+ */
+export const PROGRESS_LOG_MAX = 30;
+export const PROGRESS_LOG_RAW_TAIL = 3;
+
+/**
+ * One live-log entry's display text: a run of consecutive identical labels
+ * renders as `label ×N`, a single occurrence as the bare label. The label is
+ * advisor output, so the result still goes through `textContent` at render.
+ */
+export function formatProgressLine(entry) {
+  return entry.count === 1 ? entry.label : `${entry.label} ×${entry.count}`;
+}
+
+/**
+ * Push one progress line into the live log, run-length compressing
+ * *consecutive* identical labels: 38 identical `→ shell` lines collapse to
+ * one `→ shell ×38` entry (plus the raw tail), while alternating kinds stay
+ * as separate entries so no flow information is dropped. Pure: returns a new
+ * array, never mutating the input.
+ *
+ * The definition, pinned by the contract tests: an entry whose right
+ * neighbour is the same label merges into it only once it has left the raw
+ * tail, so the newest `PROGRESS_LOG_RAW_TAIL` entries always read raw; a
+ * run's count survives the front trim at `PROGRESS_LOG_MAX` because the
+ * compression pass leaves no same-label pair outside the raw tail for the
+ * trim to cut through.
+ */
+export function pushProgressLine(
+  list,
+  text,
+  { max = PROGRESS_LOG_MAX, tail = PROGRESS_LOG_RAW_TAIL } = {},
+) {
+  const next = list.map((entry) => ({ ...entry }));
+  next.push({ label: text, count: 1 });
+  for (let i = 0; i + 1 < next.length; ) {
+    if (i + 1 < next.length - tail && next[i].label === next[i + 1].label) {
+      next[i + 1].count += next[i].count;
+      next.splice(i, 1);
+    } else {
+      i += 1;
+    }
+  }
+  while (next.length > max) {
+    next.shift();
+  }
+  return next;
+}
+
+/**
  * Stream `GET /api/jobs/:id/events` (the shared Slice 3 job route) until a
  * terminal `done` / `error` frame. Resolves with the terminal frame; rejects
  * with `ApiError` on transport failure or with the stream's `error` payload.
@@ -122,7 +203,16 @@ export async function subscribePlanEvents(jobId, { signal, onEvent }) {
       if (frame.event === "error") {
         const detail =
           frame.data && frame.data.message ? frame.data.message : "plan_failed";
-        throw new ApiError(500, frame.data && frame.data.code, detail);
+        // A failure may carry the run's event statistics (today: only
+        // `empty_plan`); `ApiError` forwards them so the plan state can show
+        // "tools ran, text never did" versus "nothing streamed".
+        throw new ApiError(
+          500,
+          frame.data && frame.data.code,
+          detail,
+          frame.data && frame.data.stats,
+          frame.data && frame.data.failure,
+        );
       }
     }
   }
@@ -175,6 +265,21 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toast.remove(), 2200);
 }
 
+/**
+ * Copy a command and say how it went. On failure the toast shows the command
+ * itself so it can be copied by hand (same guidance as views.js
+ * copyCommand); never a success toast.
+ */
+export async function copyWithToast(cmd, lang) {
+  const ok = await copyText(cmd);
+  if (ok) {
+    showToast(t(lang, "health.copy_toast"));
+  } else {
+    showToast(cmd);
+  }
+  return ok;
+}
+
 function cliBox(cmd, lang) {
   const box = el("div", "cli-box");
   const code = el("code", "cli-code", cmd);
@@ -183,12 +288,12 @@ function cliBox(cmd, lang) {
   btn.type = "button";
   btn.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    const ok = await copyText(cmd);
-    btn.textContent = ok ? t(lang, "health.copied") : cmd;
-    showToast(t(lang, "health.copy_toast"));
-    setTimeout(() => {
-      btn.textContent = copyLabel;
-    }, 1500);
+    if (await copyWithToast(cmd, lang)) {
+      btn.textContent = t(lang, "health.copied");
+      setTimeout(() => {
+        btn.textContent = copyLabel;
+      }, 1500);
+    }
   });
   box.append(code, btn);
   return box;
@@ -278,23 +383,53 @@ function renderDirectivesEditor(state, actions) {
   input.setAttribute("placeholder", t(lang, "optimize.directives_placeholder"));
   input.setAttribute("aria-label", t(lang, "optimize.directives_title"));
   input.setAttribute("maxlength", "2000");
-  input.addEventListener("input", () => actions.onOptimizeDraftChange("directiveInput", input.value));
+  // The composition session the Enter guard below reads: set when the IME
+  // opens, cleared one frame after it closes (the commit keydown can land
+  // after compositionend in some browsers).
+  let composing = false;
+  input.addEventListener("compositionstart", () => {
+    composing = true;
+  });
+  input.addEventListener("compositionend", () => {
+    requestAnimationFrame(() => {
+      composing = false;
+    });
+  });
+  const add = el("button", "btn-secondary", t(lang, "optimize.directives_add"));
+  add.type = "button";
+  // The typed text lives in the field until it is added, so the button's
+  // enabled state must follow the field in place: repainting on every
+  // keystroke would destroy the field under the user's cursor and drop
+  // their focus (the input event handler below keeps state in sync).
+  const syncAddEnabled = () => {
+    add.disabled = !input.value.trim() || list.length >= 20;
+  };
+  syncAddEnabled();
+  input.addEventListener("input", () => {
+    actions.onOptimizeDraftChange("directiveInput", input.value);
+    syncAddEnabled();
+  });
   input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
+      // A Japanese IME spends Enter to confirm the kana-to-kanji
+      // conversion; that Enter belongs to the composition and must add
+      // nothing. Browsers mark the commit keydown inconsistently: Chrome
+      // and Firefox still flag the event (isComposing / keyCode 229),
+      // some browsers report the composition as already ended, so the
+      // tracked flag clears one frame late and covers whatever order the
+      // browser picked.
+      if (ev.isComposing || ev.keyCode === 229 || composing) return;
       ev.preventDefault();
       actions.onOptimizeAddDirective();
     }
   });
-  const add = el("button", "btn-secondary", t(lang, "optimize.directives_add"));
-  add.type = "button";
-  add.disabled = !(draft.directiveInput || "").trim() || list.length >= 20;
   add.addEventListener("click", () => actions.onOptimizeAddDirective());
   row.append(input, add);
   box.append(row);
   return box;
 }
 
-function renderBriefingCard(state, actions) {
+function renderBriefingCard(state, actions, next) {
   const { lang } = state;
   const opt = state.optimize;
   const sec = el("section", "panel-section");
@@ -310,14 +445,16 @@ function renderBriefingCard(state, actions) {
 
   sec.append(renderDirectivesEditor(state, actions));
 
+  // Quiet unless it is the next step: the plan run is this tab's main action.
   const run = el(
     "button",
-    "btn-primary",
+    next && next.id === "preview_briefing" ? "btn-primary" : "btn-secondary",
     opt.briefingLoading ? t(lang, "optimize.briefing_running") : t(lang, "optimize.briefing_run"),
   );
   run.type = "button";
   run.disabled = Boolean(opt.briefingLoading);
   run.addEventListener("click", () => actions.onOptimizeBriefing());
+  markNextStep(run, next, "preview_briefing");
   sec.append(run);
 
   if (opt.briefingError) {
@@ -369,7 +506,12 @@ function diffLineRow(line, lang) {
   return row;
 }
 
-function renderPlanCard(state, actions) {
+/** Mark the in-page control that is the page's next step (guide.js `inline`). */
+function markNextStep(button, next, id) {
+  if (next && next.kind === "inline" && next.id === id) button.classList.add("workflow-cta");
+}
+
+function renderPlanCard(state, actions, next) {
   const { lang } = state;
   const opt = state.optimize;
   const frozen = Boolean(state.meta && state.meta.frozen);
@@ -388,6 +530,7 @@ function renderPlanCard(state, actions) {
   run.type = "button";
   run.disabled = Boolean(opt.planLoading || running || frozen);
   run.addEventListener("click", () => actions.onOptimizePlan());
+  markNextStep(run, next, "generate_plan");
   row.append(run);
 
   if (running) {
@@ -422,11 +565,16 @@ function renderPlanCard(state, actions) {
           : t(lang, "optimize.plan_elapsed", { seconds: elapsed, events: plan.events || 0 }),
       ),
     );
+    if (running && plan.digest) {
+      sec.append(el("p", "section-desc mono plan-digest", formatProgressDigest(lang, plan.digest, Date.now())));
+    }
     if (Array.isArray(plan.liveLog) && plan.liveLog.length > 0) {
       const tail = el("ul", "mono plan-live-log");
       tail.setAttribute("aria-label", t(lang, "optimize.plan_live_label"));
-      for (const line of plan.liveLog) {
-        tail.append(el("li", "", line));
+      for (const entry of plan.liveLog) {
+        // The raw label is advisor output: the formatted string still lands
+        // in `textContent`, never HTML.
+        tail.append(el("li", "", formatProgressLine(entry)));
       }
       sec.append(tail);
     }
@@ -437,6 +585,18 @@ function renderPlanCard(state, actions) {
     err.setAttribute("role", "alert");
     err.textContent = t(lang, "optimize.plan_failed", { detail: plan.error || "plan_failed" });
     sec.append(err);
+    // Only a failure that carried its run's event statistics shows the line
+    // (today: `empty_plan`) — the shape stays absent for every other code.
+    if (plan.stats && typeof plan.stats.events === "number") {
+      sec.append(
+        el("p", "mono section-desc", t(lang, "optimize.plan_stats", {
+          events: plan.stats.events,
+          text: plan.stats.by_kind?.text ?? 0,
+          progress: plan.stats.by_kind?.progress ?? 0,
+          silent: plan.stats.by_kind?.silent ?? 0,
+        })),
+      );
+    }
   }
 
   if (opt.resultError) {
@@ -489,16 +649,21 @@ function renderPlanCard(state, actions) {
   }
 
   const applyRow = el("div", "filter-row");
+  const selectedCount = (opt.selected || []).length;
   const applyBtn = el(
     "button",
     "btn-primary",
-    opt.applying ? t(lang, "optimize.apply_running") : t(lang, "optimize.apply", { count: (opt.selected || []).length }),
+    opt.applying ? t(lang, "optimize.apply_running") : t(lang, "optimize.apply", { count: selectedCount }),
   );
   applyBtn.type = "button";
-  applyBtn.disabled = Boolean(opt.applying || frozen || (opt.selected || []).length === 0);
+  applyBtn.disabled = Boolean(opt.applying || frozen || selectedCount === 0);
   applyBtn.addEventListener("click", () => actions.onOptimizeApplyPreview());
+  // A disabled Apply is never the CTA: with nothing selected the guide's next
+  // step is `select_changes`, so marking this button would add a second
+  // emphasized control next to the one the guide renders.
+  if (selectedCount > 0) markNextStep(applyBtn, next, "apply_plan");
   applyRow.append(applyBtn);
-  if ((opt.selected || []).length === 0) {
+  if (selectedCount === 0) {
     applyRow.append(el("span", "section-desc", t(lang, "optimize.apply_none")));
   }
   sec.append(applyRow);
@@ -630,7 +795,7 @@ function renderHistoryCard(state, actions) {
   return sec;
 }
 
-export function renderOptimizeTab(state, actions) {
+export function renderOptimizeTab(state, actions, next = null) {
   const { lang } = state;
   const opt = state.optimize;
   const sec = el("section", "panel-section");
@@ -676,8 +841,8 @@ export function renderOptimizeTab(state, actions) {
     ),
   );
 
-  sec.append(renderBriefingCard(state, actions));
-  sec.append(renderPlanCard(state, actions));
+  sec.append(renderBriefingCard(state, actions, next));
+  sec.append(renderPlanCard(state, actions, next));
   sec.append(renderHistoryCard(state, actions));
   return sec;
 }

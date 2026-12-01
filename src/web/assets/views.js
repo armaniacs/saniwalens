@@ -7,7 +7,11 @@
 
 import { renderConfigUsageMap, renderOverheadChart } from "/assets/charts.js";
 import { renderExtraTab } from "/assets/views_extra.js";
+import { renderEmptyAction, renderWorkflowBand, renderWorkflowLocator } from "/assets/workflow.js";
 import {
+  failureCopy,
+  formatAnalyzedTime,
+  formatElapsed,
   formatTokens,
   glossaryEntry,
   harnessCopyMeta,
@@ -124,6 +128,21 @@ function showToast(msg) {
 
 const copyResetTimers = new WeakMap();
 
+// The clipboard is the one route a rendered command takes into the user's
+// shell, so every interpolated argument must survive a paste. This mirrors
+// the server's `shell_quote` (src/web/optimize.rs): a non-empty run of ASCII
+// alphanumerics and `_-./:` needs no quoting; anything else goes out in
+// single quotes with inner quotes doubled, so the shell peels the quoting
+// back off and one intact argument reaches the command.
+const SHELL_SAFE = /^[A-Za-z0-9_.:/-]+$/;
+
+export function shellQuoteArg(value) {
+  const s = String(value ?? "");
+  if (s === "") return "''";
+  if (SHELL_SAFE.test(s)) return s;
+  return `'${s.split("'").join(`'\\''`)}'`;
+}
+
 async function copyCommand(cmd, btn, lang) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -170,14 +189,33 @@ function makeCliBox(cmd, lang) {
 
 /* ---- Auth Gate View ---- */
 
-export function renderAuthGate(root, { lang, errorMsg, onSubmitCode }) {
+export function renderAuthGate(root, { lang, errorMsg, onSubmitCode, reconnect, onRetryConnection }) {
   closeGlossaryPopover();
   root.replaceChildren();
 
-  const card = el("div", "auth-card");
-  const title = el("h1", "section-title", t(lang, "auth.title"));
-  const body = el("p", "section-desc", t(lang, "auth.body"));
-  const hint = el("p", "section-desc", t(lang, "auth.hint"));
+  // The reconnect screen is the auth gate plus the reason the session was
+  // lost: a restarted server (refused token) or a stopped one (unreachable).
+  const unreachable = Boolean(reconnect) && reconnect.reason === "unreachable";
+  const card = el("div", reconnect ? "auth-card reconnect-card" : "auth-card");
+  const title = el(
+    "h1",
+    "section-title",
+    t(lang, reconnect ? "reconnect.title" : "auth.title"),
+  );
+  const body = el(
+    "p",
+    "section-desc",
+    reconnect
+      ? t(lang, unreachable ? "reconnect.unreachable" : "reconnect.refused")
+      : t(lang, "auth.body"),
+  );
+  const hint = el(
+    "p",
+    "section-desc",
+    reconnect
+      ? t(lang, unreachable ? "reconnect.unreachable_next" : "reconnect.refused_next")
+      : t(lang, "auth.hint"),
+  );
   hint.style.marginTop = "0.6rem";
 
   const form = el("form", "auth-form");
@@ -196,6 +234,13 @@ export function renderAuthGate(root, { lang, errorMsg, onSubmitCode }) {
   });
 
   card.append(title, body, hint);
+  if (unreachable && onRetryConnection) {
+    const retry = el("button", "btn-secondary reconnect-retry", t(lang, "reconnect.retry"));
+    retry.type = "button";
+    retry.style.marginTop = "0.6rem";
+    retry.addEventListener("click", () => onRetryConnection());
+    card.append(retry);
+  }
   if (errorMsg) {
     const err = el("div", "banner banner-danger");
     err.style.marginTop = "0.75rem";
@@ -767,16 +812,6 @@ function renderCleanupPanel(state, actions) {
   return section;
 }
 
-function formatAnalyzedTime(iso) {
-  if (!iso) return "";
-  const trimmed = String(iso).trim();
-  const utc = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)?$/i.exec(trimmed);
-  if (utc) {
-    return `${utc[1]} ${utc[2]} UTC`;
-  }
-  return trimmed.replace("T", " ");
-}
-
 /* ---- Primary navigation (ARIA tablist) ---- */
 
 export const NAV_TABS = ["overview", "trend", "friction", "usage", "prompts", "sql", "optimize"];
@@ -824,6 +859,11 @@ export function renderDashboard(root, state, actions) {
 
   root.append(renderTopBar(state, actions));
   root.append(renderNav(state, actions));
+  // The one-line workflow position sits directly under the nav on every tab
+  // but Overview, where the full band takes over; the two never coexist.
+  if (state.meta && state.tab && state.tab !== "overview") {
+    root.append(renderWorkflowLocator(state, actions));
+  }
 
   const main = el("main", "dashboard-main");
   const { meta, doctor, overhead, waste, inventory, lang, loading, errorMsg } = state;
@@ -833,6 +873,8 @@ export function renderDashboard(root, state, actions) {
     bar.setAttribute("role", "status");
     if (state.bootPhase === "exchange") {
       bar.append(el("div", "boot-phase", t(lang, "boot.exchanging")));
+    } else if (state.bootPhase === "reconnect") {
+      bar.append(el("div", "boot-phase", t(lang, "boot.reconnecting")));
     } else if (state.bootPhase === "views") {
       bar.append(el("div", "boot-phase", t(lang, "boot.views")));
     } else if (state.bootPhase === "finishing") {
@@ -866,6 +908,37 @@ export function renderDashboard(root, state, actions) {
     main.append(err);
   }
 
+  // Failures outside any job: a config.toml the server could not read, and
+  // server-internal faults that would otherwise sit on stderr only.
+  if (meta && meta.config_error) {
+    const copy = failureCopy(lang, meta.config_error);
+    const b = el("div", "banner banner-warn config-error-banner");
+    b.setAttribute("role", "status");
+    b.append(
+      el("span", "", t(lang, "failure.config_banner", { cause: meta.config_error.cause || "" })),
+      el("span", "", ` ${copy ? copy.action : ""}`),
+    );
+    main.append(b);
+  }
+  if (meta && Array.isArray(meta.health) && meta.health.length > 0) {
+    const latest = meta.health[meta.health.length - 1];
+    const copy = failureCopy(lang, latest);
+    // The record time is a fact the server stamps (epoch ms); a payload
+    // without it (an older server) keeps the count/cause banner instead of
+    // guessing an age.
+    const recorded = Number(latest.recorded_at_ms);
+    const hasTime = Number.isFinite(recorded);
+    const key = hasTime ? "failure.health_banner_elapsed" : "failure.health_banner";
+    const params = { count: meta.health.length, cause: latest.cause || "" };
+    if (hasTime) {
+      params.elapsed = formatElapsed(lang, Date.now() - recorded);
+    }
+    const b = el("div", "banner banner-warn server-health-banner");
+    b.setAttribute("role", "status");
+    b.append(el("span", "", t(lang, key, params)), el("span", "", ` ${copy ? copy.action : ""}`));
+    main.append(b);
+  }
+
   // Degraded evidence banners from /api/views/waste
   if (waste && waste.unknown_load_modes && waste.unknown_load_modes.count > 0) {
     const b = el("div", "banner banner-warn");
@@ -893,18 +966,26 @@ export function renderDashboard(root, state, actions) {
   }
 
   if (meta && !meta.store_exists) {
+    // The band stays first even without a store: step 1 is the way out of
+    // this screen, and its analyze run replaces the terminal round-trip.
+    if (state.tab === "overview" || !state.tab) {
+      main.append(renderWorkflowBand(state, actions));
+    }
     const sec = el("section", "panel-section");
     const box = el("div", "empty-state");
     const reloadRow = el("div", "empty-state-actions");
     const reloadBtn = el(
       "button",
-      "btn-primary",
+      "btn-secondary",
       loading ? t(lang, "controls.reloading") : t(lang, "empty.reload_action"),
     );
     reloadBtn.type = "button";
     reloadBtn.disabled = Boolean(loading);
     reloadBtn.addEventListener("click", () => actions.onReload());
-    reloadRow.append(reloadBtn);
+    reloadRow.append(
+      renderEmptyAction("no_store", state, actions, { className: "empty-state-cta" }),
+      reloadBtn,
+    );
     box.append(
       el("h2", "empty-state-title", t(lang, "empty.no_store_title", { harness: state.filter.harness })),
       el("p", "empty-state-body", t(lang, "empty.no_store_body")),
@@ -916,6 +997,7 @@ export function renderDashboard(root, state, actions) {
   } else {
     if (!state.tab || state.tab === "overview") {
       main.append(
+        renderWorkflowBand(state, actions),
         renderHealthSection({ meta, doctor, overhead, waste, state, actions }),
         renderOverheadSection({ overhead, state }),
         renderConfigUsageSection({ waste, inventory, state, actions }),
@@ -941,6 +1023,8 @@ function renderHealthSection({ doctor, overhead, waste, state, actions }) {
   const { lang, filter, loading } = state;
   const hCopy = harnessCopyMeta(filter.harness);
   const sec = el("section", "panel-section");
+  // Anchor target for the workflow band's step 2 ("read the health check").
+  sec.id = "health-section";
 
   const header = el("div", "section-header");
   const titleWrap = el("div");
@@ -955,13 +1039,16 @@ function renderHealthSection({ doctor, overhead, waste, state, actions }) {
     const reloadRow = el("div", "empty-state-actions");
     const reloadBtn = el(
       "button",
-      "btn-primary",
+      "btn-secondary",
       loading ? t(lang, "controls.reloading") : t(lang, "empty.reload_action"),
     );
     reloadBtn.type = "button";
     reloadBtn.disabled = Boolean(loading);
     reloadBtn.addEventListener("click", () => actions.onReload());
-    reloadRow.append(reloadBtn);
+    reloadRow.append(
+      renderEmptyAction("no_sessions", state, actions, { className: "empty-state-cta" }),
+      reloadBtn,
+    );
     box.append(
       el("h3", "empty-state-title", t(lang, "empty.no_sessions_title")),
       el("p", "empty-state-body", t(lang, "empty.no_sessions_body")),
@@ -1211,7 +1298,7 @@ function buildStoryCards({ doctor, filter, hCopy, lang }) {
           suggestion,
         }),
         examples,
-        command: `${prefix} failures --scope project:${proj.project}`,
+        command: `${prefix} failures --scope ${shellQuoteArg(`project:${proj.project}`)}`,
       });
     }
 
@@ -1233,7 +1320,7 @@ function buildStoryCards({ doctor, filter, hCopy, lang }) {
         why: t(lang, "health.card_prune_why"),
         next: t(lang, "health.card_prune_next", { layer: hCopy.projectRef }),
         examples: [],
-        command: `${prefix} waste --scope project:${proj.project}`,
+        command: `${prefix} waste --scope ${shellQuoteArg(`project:${proj.project}`)}`,
       });
     }
   }
@@ -1504,6 +1591,16 @@ function renderConfigUsageSection({ waste, inventory, state, actions }) {
 
   let tbodyRef = null;
 
+  // The heaviest flagged item is the most useful first look; any item beats
+  // an empty panel when nothing is flagged.
+  const topItem = items.find((i) => i.wedges && i.wedges.length > 0) || items[0] || null;
+  function explainEmptyAction() {
+    if (!topItem) return null;
+    return renderEmptyAction("explain_unselected", state, actions, {
+      local: { select_top: () => updateSelectionInPlace(topItem.key) },
+    });
+  }
+
   const updateSelectionInPlace = (nextKey) => {
     state.selectedKey = nextKey;
     const focusIdx = Array.from(chartHost.querySelectorAll(".map-node")).findIndex(
@@ -1523,7 +1620,7 @@ function renderConfigUsageSection({ waste, inventory, state, actions }) {
       chip.classList.toggle("is-active", chip.dataset.key === nextKey);
     }
     const selectedItem = items.find((i) => i.key === nextKey) || null;
-    renderExplainPanel(explainHost, selectedItem, state);
+    renderExplainPanel(explainHost, selectedItem, state, explainEmptyAction);
     if (tbodyRef) {
       for (const tr of tbodyRef.querySelectorAll("tr[data-key]")) {
         tr.classList.toggle("is-selected", tr.dataset.key === nextKey);
@@ -1559,7 +1656,7 @@ function renderConfigUsageSection({ waste, inventory, state, actions }) {
   }
 
   const selectedItem = items.find((i) => i.key === selectedKey) || null;
-  renderExplainPanel(explainHost, selectedItem, state);
+  renderExplainPanel(explainHost, selectedItem, state, explainEmptyAction);
 
   workspace.append(mapCol, explainHost);
   sec.append(workspace);
@@ -1580,12 +1677,14 @@ function renderConfigUsageSection({ waste, inventory, state, actions }) {
   return sec;
 }
 
-function renderExplainPanel(panel, item, state) {
+function renderExplainPanel(panel, item, state, emptyAction) {
   const { lang, filter } = state;
   panel.replaceChildren();
 
   if (!item) {
     panel.append(el("p", "explain-empty", t(lang, "explain.empty")));
+    const action = emptyAction && emptyAction();
+    if (action) panel.append(action);
     return;
   }
 
@@ -1691,7 +1790,7 @@ function renderExplainPanel(panel, item, state) {
 
   const prefix = filter.harness && filter.harness !== "claude" ? `saniwalens --harness ${filter.harness}` : "saniwalens";
   const scopeArg = item.scope === "project" && item.project
-    ? `--scope project:${item.project}`
+    ? `--scope ${shellQuoteArg(`project:${item.project}`)}`
     : item.scope === "global"
       ? "--scope global"
       : "";
@@ -1734,6 +1833,17 @@ function renderExplorerBlock({ items, waste, state, explorerTab, tableFilter, la
   const thead = el("thead");
   const tbody = el("tbody");
 
+  const clearFilters = () => {
+    tableFilter.search = "";
+    tableFilter.kind = "";
+    tableFilter.status = "";
+    actions.onTabChange(explorerTab);
+  };
+  const emptyAction = () =>
+    tableFilter.search || tableFilter.kind || tableFilter.status
+      ? renderEmptyAction("explorer_filtered", state, actions, { local: { clear_filters: clearFilters } })
+      : null;
+
   const renderBody = () => {
     renderExplorerRows(tbody, {
       items,
@@ -1743,6 +1853,7 @@ function renderExplorerBlock({ items, waste, state, explorerTab, tableFilter, la
       tableFilter,
       lang,
       onSelectRow,
+      emptyAction,
     });
   };
 
@@ -1857,7 +1968,10 @@ function renderExplorerBlock({ items, waste, state, explorerTab, tableFilter, la
   return { block, tbody };
 }
 
-function renderExplorerRows(tbody, { items, wedges, selectedKey, explorerTab, tableFilter, lang, onSelectRow }) {
+function renderExplorerRows(
+  tbody,
+  { items, wedges, selectedKey, explorerTab, tableFilter, lang, onSelectRow, emptyAction },
+) {
   tbody.replaceChildren();
   const q = tableFilter.search.trim().toLowerCase();
 
@@ -1914,6 +2028,8 @@ function renderExplorerRows(tbody, { items, wedges, selectedKey, explorerTab, ta
   if (rows.length === 0) {
     const tr = el("tr");
     const td = el("td", "", t(lang, "explorer.empty"));
+    const action = emptyAction && emptyAction();
+    if (action) td.append(" ", action);
     td.colSpan = 7;
     tr.append(td);
     tbody.append(tr);

@@ -161,7 +161,7 @@ export const DICTIONARIES = {
     "app.title": "saniwalens",
     "app.subtitle": "Config x Usage Diagnostic Lens",
     "auth.title": "Session authorization required",
-    "auth.body": "This local dashboard keeps its session token in browser memory only, so reloading after the one-time launch code was used requires a fresh launch code from `saniwalens web`.",
+    "auth.body": "This local dashboard keeps its session token in this tab only (memory and session storage), so a reload resumes it; a new tab or a restarted server needs a fresh launch code from `saniwalens web`.",
     "auth.hint": "Run `saniwalens web` again, or paste the `#exchange=...` URL printed in your terminal below.",
     "auth.placeholder": "127.0.0.1:<port>/#exchange=<hex> or <hex>",
     "auth.submit": "Authorize tab",
@@ -191,8 +191,6 @@ export const DICTIONARIES = {
     "boot.exchanging": "Exchanging launch code...",
     "boot.views": "Loading views...",
     "boot.finishing": "Finishing up...",
-    "boot.slow_hint": "Still loading after a while?",
-    "boot.reload": "Reload this tab",
     "boot.log_label": "Startup progress",
     "boot.log_exchange": "Exchanging launch code...",
     "boot.log_exchanged": "Launch code accepted",
@@ -280,7 +278,6 @@ export const DICTIONARIES = {
     "overhead.clamped_note": "Readable config estimate ({config}) >= observed floor ({floor}); residual clamped to 0.",
     "overhead.per_project_title": "Per-project leanest startup floor",
     "overhead.project_sessions": "{sessions} sess",
-    "overhead.no_projects": "No per-project session starts observed in this window.",
     "map.title": "3. Config x Usage Map & Explorer",
     "map.subtitle": "Every installed surface plotted by invocation count (X) vs token weight (Y). Click any point or row for its explanation.",
     "map.zone_prune": "Prune / Trim Zone",
@@ -301,7 +298,6 @@ export const DICTIONARIES = {
     "explain.static": "Full / body size",
     "explain.uses": "Uses",
     "explain.load_mode": "Load mode",
-    "explain.scope": "Scope",
     "explain.verdict_healthy": "Healthy active surface",
     "explain.verdict_catalog": "Catalog-only surface",
     "explain.verdict_orphaned": "Orphaned historical usage",
@@ -342,7 +338,6 @@ export const DICTIONARIES = {
     "nav.prompts": "Prompts",
     "nav.sql": "SQL Explorer",
     "nav.optimize": "Optimize",
-    "tab.loading": "Loading view data...",
     "tab.window_note": "Window: {since} to {until}",
     "tab.window_all": "Window: all time",
     "tab.empty": "No data for the current filters. Run analyze or widen the window.",
@@ -360,7 +355,6 @@ export const DICTIONARIES = {
     "trend.prev": "Previous",
     "trend.curr": "Current",
     "trend.sec_totals": "Totals",
-    "trend.sec_kinds": "By event kind",
     "trend.sec_skills": "Skills",
     "trend.sec_surfaces": "Config surfaces",
     "trend.metric_sessions": "Sessions",
@@ -368,7 +362,6 @@ export const DICTIONARIES = {
     "trend.metric_sub_tokens": "Subagent tokens",
     "trend.metric_events": "Events",
     "trend.metric_out_tokens": "Output tokens",
-    "trend.metric_duration": "Duration (s)",
     "trend.col_name": "Name",
     "trend.col_prev": "Previous",
     "trend.col_curr": "Current",
@@ -420,8 +413,6 @@ export const DICTIONARIES = {
     "models.sub": "Subagents",
     "models.unknown": "unknown (no model recorded)",
     "models.col_model": "Model",
-    "models.col_events": "Events",
-    "models.col_runs": "Runs",
     "models.empty": "No model data in this window.",
     "sessions.title": "Sessions",
     "sessions.sort_label": "Sort by",
@@ -503,6 +494,7 @@ export const DICTIONARIES = {
     "optimize.plan_live_label": "Advisor activity",
     "optimize.plan_elapsed": "{seconds}s elapsed · {events} events",
     "optimize.plan_failed": "Plan failed: {detail}",
+    "optimize.plan_stats": "{events} events — text {text}, progress {progress}, silent {silent}",
     "optimize.plan_not_found": "No finished plan for this job yet. Wait for the stream, then fetch again.",
     "optimize.diff_title": "File diffs",
     "optimize.select_all": "Select all applicable",
@@ -513,7 +505,6 @@ export const DICTIONARIES = {
     "optimize.fence_note": "Plan blocks end at the first --- end line: if a file's own content contains that literal line, the block is cut there. Re-check truncated-looking diffs in the terminal.",
     "optimize.apply": "Apply selected ({count})",
     "optimize.apply_none": "Select at least one item to apply.",
-    "optimize.apply_preview": "Preview apply",
     "optimize.apply_running": "Applying...",
     "optimize.confirm_title": "Confirm apply",
     "optimize.confirm_body": "{count} file(s) will be updated. A private backup generation is created first under the backups area, so one click restores everything.",
@@ -564,6 +555,7 @@ export const DICTIONARIES = {
     "cleanup.col_modified": "Updated",
     "cleanup.keep_label": "Keep newest N per area",
     "cleanup.invalid_keep": "Enter a non-negative integer for generations to keep",
+    "cleanup.stale_preview": "Keep changed — preview again under the new condition before deleting.",
     "cleanup.preview": "Preview",
     "cleanup.previewing": "Previewing...",
     "cleanup.preview_summary": "{count} entries would be removed ({size})",
@@ -584,14 +576,103 @@ export const DICTIONARIES = {
     "snapshot.inventory": "Catalog size: {count} surfaces",
     "snapshot.sessions_line": "{sessions} sessions across {projects} projects",
     "snapshot.overhead_line": "Config {config} tok, floor {floor} tok, residual {residual} tok",
-    "footer.privacy": "Local loopback only · zero external requests · token kept in JS memory only",
+    "footer.privacy": "Local loopback only · zero external requests · token kept in this tab only",
     "footer.store": "Store: {path}",
+    "workflow.band_label": "Workflow",
+    "workflow.step_prepare": "Prepare data",
+    "workflow.step_read": "Read the health check",
+    "workflow.step_dig": "Dig into what matters",
+    "workflow.step_optimize": "Optimize and apply",
+    "workflow.step_optimize_note": "Config edits apply safely with rollback.",
+    "workflow.status_idle": "No analysis yet. Run it here to begin.",
+    "workflow.status_empty": "Analyzed, but no sessions were found. Use the agent for a session, then run Analyze again.",
+    "workflow.status_running": "Analyzing… ({seconds}s)",
+    "workflow.status_failed": "Analysis failed.",
+    "workflow.status_done": "Analyzed {time}",
+    "workflow.reanalyze": "Re-analyze",
+    "workflow.retry": "Retry",
+    "workflow.frozen_reason": "Unavailable: the server runs with --frozen.",
+    "workflow.cli_alt": "Or analyze from a terminal:",
+    "workflow.cli_alt_summary": "Prefer the terminal?",
+    "failure.detail": "Detail: {cause}",
+    "failure.category_store_busy": "The store is in use by another process.",
+    "failure.category_store_unavailable": "The store file could not be opened.",
+    "failure.category_permission_denied": "Permission was denied while reading or writing.",
+    "failure.category_input_unreadable": "An input file or folder could not be found.",
+    "failure.category_config_invalid": "config.toml could not be read.",
+    "failure.category_timeout": "The run did not finish before its time limit.",
+    "failure.category_interrupted": "The server stopped while the run was in progress.",
+    "failure.category_over_budget": "The run produced more output than the server reads.",
+    "failure.category_plan_unusable": "The advisor's answer contained no usable plan.",
+    "failure.category_advisor_failed": "The advisor exited with an error.",
+    "failure.category_server_fault": "The server hit an internal problem.",
+    "failure.category_internal": "An unexpected error occurred.",
+    "failure.action_wait_and_retry": "Wait for the other analyze (a terminal run or another tab) to finish, then retry.",
+    "failure.action_check_store_location": "Check that the store's folder exists and is writable, then retry.",
+    "failure.action_check_permissions": "Check the permissions of the store and the input folders, then retry.",
+    "failure.action_check_inputs": "Check that the harness's session folder exists, then retry.",
+    "failure.action_fix_config": "Fix config.toml (Settings shows its path); profiles stay empty until it parses.",
+    "failure.action_retry": "Retry. If it keeps failing, the detail says what went wrong.",
+    "failure.action_narrow_scope": "Narrow the scope or shorten the directives, then retry.",
+    "failure.action_check_advisor": "Check that the advisor CLI is installed and signed in, then retry.",
+    "failure.action_restart_server": "If the page stops responding, restart saniwalens web.",
+    "failure.config_banner": "config.toml could not be read: {cause}",
+    "failure.health_banner": "The server reported {count} internal problem(s). Latest: {cause}",
+    "failure.health_banner_elapsed": "The server reported {count} internal problem(s). Latest: {cause} ({elapsed})",
+    "reconnect.title": "Reconnect to saniwalens",
+    "reconnect.refused": "The server no longer accepts this tab's session. It was most likely restarted, which issues a new key.",
+    "reconnect.refused_next": "A restarted server holds a key this tab has never seen: paste the launch URL it printed below, or run `saniwalens web` again.",
+    "reconnect.unreachable": "The server is not reachable. It may have stopped.",
+    "reconnect.unreachable_next": "If it stopped, start `saniwalens web` again. If it is still running, retry: this tab picks its session back up.",
+    "reconnect.retry": "Retry connection",
+    "boot.reconnecting": "Reconnecting with this tab's session...",
+    "boot.log_resume": "Resuming this tab's session",
+    "boot.log_code_spent": "Launch code expired or used; resuming this tab's session",
+    "workflow.already_running": "An analysis is already running. Reload when it finishes.",
+    "workflow.job_lost": "The analysis job is gone — the server may have restarted.",
+    "workflow.harness_locked": "The store is locked to one harness via --db.",
+    "next.label": "Next step",
+    "next.run_analyze": "Run Analyze",
+    "next.reanalyze": "Re-analyze",
+    "next.wait_analyze": "Wait for the analysis to finish",
+    "next.retry_analyze": "Retry the analysis",
+    "next.open_settings": "Open Settings",
+    "next.copy_cli": "Copy the analyze command",
+    "next.switch_harness": "Return to the harness pinned by --db",
+    "next.open_health": "Open Health Check",
+    "next.open_dig": "Dig into Trend",
+    "next.open_optimize": "Open Optimize",
+    "next.generate_plan": "Generate plan",
+    "next.preview_briefing": "Generate briefing",
+    "next.wait_plan": "Wait for the plan to finish",
+    "next.review_plan": "Review the plan",
+    "next.apply_plan": "Apply selected",
+    "next.select_changes": "Select changes to apply",
+    "next.widen_filters": "Show all time and projects",
+    "next.clear_filters": "Clear table filters",
+    "next.select_top": "Show the top item",
+    "next.reload": "Reload",
+    "workflow.locator_label": "Workflow position",
+    "workflow.locator_here": "(here)",
+    "workflow.locator_done": "✓",
+    "workflow.locator_back": "Back to Overview",
+    "workflow.summary": "Imported {sessions} sessions ({skipped} unchanged) · {events} events · {surfaces} surfaces",
+    "progress.line": "{label}{counts} — {seconds}s",
+    "progress.tally": " · {count} events",
+    "progress.stage_prepare": "preparing",
+    "progress.stage_read": "reading {unit}",
+    "progress.stage_surfaces": "collecting surfaces",
+    "progress.stage_store": "writing the store",
+    "progress.stage_advisor": "advisor running",
+    "progress.unit_claude": "transcripts",
+    "progress.unit_opencode": "sessions",
+    "progress.unit_kilocode": "tasks",
   },
   ja: {
     "app.title": "saniwalens",
     "app.subtitle": "設定 × 利用実績 診断レンズ",
     "auth.title": "セッション認証が必要です",
-    "auth.body": "このローカルダッシュボードはセッショントークンをブラウザのメモリ内にのみ保持するため、単回利用の起動コード消費後にリロードした場合は再認証が必要です。",
+    "auth.body": "このローカルダッシュボードはセッショントークンをこのタブの中（メモリとセッションストレージ）にだけ保持します。リロードでは再開できますが、新しいタブや再起動したサーバには `saniwalens web` の新しい起動コードが必要です。",
     "auth.hint": "`saniwalens web` を再実行するか、ターミナルに表示された `#exchange=...` URL を下に貼り付けてください。",
     "auth.placeholder": "127.0.0.1:<port>/#exchange=<hex> または <hex>",
     "auth.submit": "このタブを認証",
@@ -621,8 +702,6 @@ export const DICTIONARIES = {
     "boot.exchanging": "起動符号を交換中...",
     "boot.views": "画面を読込中...",
     "boot.finishing": "仕上げ中...",
-    "boot.slow_hint": "長く止まっていますか?",
-    "boot.reload": "この表題を再読込",
     "boot.log_label": "起動の進み具合",
     "boot.log_exchange": "起動符号を交換中...",
     "boot.log_exchanged": "起動符号を受け付けた",
@@ -710,7 +789,6 @@ export const DICTIONARIES = {
     "overhead.clamped_note": "設定推定 ({config}) が観測最小値 ({floor}) 以上のため、残余を 0 に丸めています。",
     "overhead.per_project_title": "プロジェクト別の最小開始コンテキスト",
     "overhead.project_sessions": "{sessions} 回",
-    "overhead.no_projects": "この期間にプロジェクト別の開始コンテキスト記録がありません。",
     "map.title": "3. 設定 × 利用実績マップ & エクスプローラー",
     "map.subtitle": "横軸＝利用回数、縦軸＝トークン重み。点や行をクリックすると、なぜコストがかかるかと次の対策を右側に表示します。",
     "map.zone_prune": "削減・見直しゾーン",
@@ -731,7 +809,6 @@ export const DICTIONARIES = {
     "explain.static": "本体/全体サイズ",
     "explain.uses": "利用回数",
     "explain.load_mode": "ロード方式",
-    "explain.scope": "スコープ",
     "explain.verdict_healthy": "健全に活用中",
     "explain.verdict_catalog": "カタログ専用（非イベント種別）",
     "explain.verdict_orphaned": "過去の利用のみ（孤立）",
@@ -772,7 +849,6 @@ export const DICTIONARIES = {
     "nav.prompts": "プロンプト",
     "nav.sql": "SQL エクスプローラ",
     "nav.optimize": "最適化",
-    "tab.loading": "表示データを取得中...",
     "tab.window_note": "対象期間: {since} から {until}",
     "tab.window_all": "対象期間: 全期間",
     "tab.empty": "現在の条件に一致するデータがありません。analyze を実行するか期間を広げてください。",
@@ -790,7 +866,6 @@ export const DICTIONARIES = {
     "trend.prev": "前",
     "trend.curr": "今",
     "trend.sec_totals": "合計",
-    "trend.sec_kinds": "イベント種別ごと",
     "trend.sec_skills": "スキル",
     "trend.sec_surfaces": "設定項目",
     "trend.metric_sessions": "セッション数",
@@ -798,7 +873,6 @@ export const DICTIONARIES = {
     "trend.metric_sub_tokens": "サブエージェントのトークン",
     "trend.metric_events": "イベント数",
     "trend.metric_out_tokens": "出力トークン",
-    "trend.metric_duration": "所要時間 (秒)",
     "trend.col_name": "名前",
     "trend.col_prev": "前",
     "trend.col_curr": "今",
@@ -850,8 +924,6 @@ export const DICTIONARIES = {
     "models.sub": "サブエージェント",
     "models.unknown": "unknown (モデル記録なし)",
     "models.col_model": "モデル",
-    "models.col_events": "イベント",
-    "models.col_runs": "実行数",
     "models.empty": "この期間のモデル情報はありません。",
     "sessions.title": "セッション",
     "sessions.sort_label": "並び順",
@@ -933,6 +1005,7 @@ export const DICTIONARIES = {
     "optimize.plan_live_label": "助言者の動き",
     "optimize.plan_elapsed": "経過 {seconds} 秒 · {events} イベント",
     "optimize.plan_failed": "プラン生成に失敗しました: {detail}",
+    "optimize.plan_stats": "{events} イベント — テキスト {text}、進捗 {progress}、無出力 {silent}",
     "optimize.plan_not_found": "このジョブの完成プランはまだありません。ストリーム完了後に再取得してください。",
     "optimize.diff_title": "ファイル単位の Diff",
     "optimize.select_all": "適用可能な項目をすべて選択",
@@ -943,7 +1016,6 @@ export const DICTIONARIES = {
     "optimize.fence_note": "プランのブロックは最初の --- end 行で区切られます。ファイル本文自体にその字面が含まれると途中で切断されます。切詰めに見える Diff はターミナル側で再確認してください。",
     "optimize.apply": "選択項目を適用（{count} 件）",
     "optimize.apply_none": "適用する項目を 1 件以上選択してください。",
-    "optimize.apply_preview": "適用をプレビュー",
     "optimize.apply_running": "適用中...",
     "optimize.confirm_title": "適用の確認",
     "optimize.confirm_body": "{count} 件のファイルを更新します。先に backups 配下へプライベートなバックアップ世代を作成するので、ワンクリックで全復元できます。",
@@ -994,6 +1066,7 @@ export const DICTIONARIES = {
     "cleanup.col_modified": "更新日時",
     "cleanup.keep_label": "各エリアの最新 N 世代を残す",
     "cleanup.invalid_keep": "残す世代数は 0 以上の整数で入力してください",
+    "cleanup.stale_preview": "keep を変更しました。新しい条件で再度プレビューしてください。",
     "cleanup.preview": "プレビュー",
     "cleanup.previewing": "プレビュー中...",
     "cleanup.preview_summary": "削除対象 {count} 件（{size}）",
@@ -1014,19 +1087,131 @@ export const DICTIONARIES = {
     "snapshot.inventory": "カタログ規模: {count} 項目",
     "snapshot.sessions_line": "{projects} プロジェクト・{sessions} セッション",
     "snapshot.overhead_line": "設定 {config} tok、下限 {floor} tok、残余 {residual} tok",
-    "footer.privacy": "127.0.0.1 ローカル完結 · 外部通信ゼロ · トークンは JS メモリ内のみ保持",
+    "footer.privacy": "127.0.0.1 ローカル完結 · 外部通信ゼロ · トークンはこのタブ内のみ保持",
     "footer.store": "ストア: {path}",
+    "workflow.band_label": "作業フロー",
+    "workflow.step_prepare": "データを用意",
+    "workflow.step_read": "健康診断を読む",
+    "workflow.step_dig": "気になるところを掘り下げる",
+    "workflow.step_optimize": "最適化して適用",
+    "workflow.step_optimize_note": "設定の書き換えは安全に適用・ロールバックできます。",
+    "workflow.status_idle": "まだ解析されていません。ここから実行して始めましょう。",
+    "workflow.status_empty": "解析済みですがセッションが見つかりません。エージェントを使ってセッションを作ってから、もう一度 Analyze を実行してください。",
+    "workflow.status_running": "解析中… ({seconds}秒)",
+    "workflow.status_failed": "解析に失敗しました。",
+    "workflow.status_done": "解析済み {time}",
+    "workflow.reanalyze": "再解析",
+    "workflow.retry": "再試行",
+    "workflow.frozen_reason": "利用できません: サーバが --frozen で起動しています。",
+    "workflow.cli_alt": "ターミナルから解析する場合:",
+    "workflow.cli_alt_summary": "ターミナルで実行したい場合",
+    "failure.detail": "詳細: {cause}",
+    "failure.category_store_busy": "store が使用中です（別のプロセスが書き込んでいます）。",
+    "failure.category_store_unavailable": "store のファイルを開けませんでした。",
+    "failure.category_permission_denied": "読み書きの権限がありませんでした。",
+    "failure.category_input_unreadable": "入力のファイルかフォルダが見つかりませんでした。",
+    "failure.category_config_invalid": "config.toml を読み込めませんでした。",
+    "failure.category_timeout": "制限時間内に終わりませんでした。",
+    "failure.category_interrupted": "実行中にサーバが停止しました。",
+    "failure.category_over_budget": "出力がサーバの読み取り上限を超えました。",
+    "failure.category_plan_unusable": "advisor の回答に使えるプランがありませんでした。",
+    "failure.category_advisor_failed": "advisor がエラーで終了しました。",
+    "failure.category_server_fault": "サーバ内部で問題が起きました。",
+    "failure.category_internal": "予期しないエラーが起きました。",
+    "failure.action_wait_and_retry": "もう一方の解析（ターミナルや別タブ）が終わるのを待ってから、再試行してください。",
+    "failure.action_check_store_location": "store のフォルダが存在し書き込めるか確認してから、再試行してください。",
+    "failure.action_check_permissions": "store と入力フォルダの権限を確認してから、再試行してください。",
+    "failure.action_check_inputs": "ハーネスのセッションフォルダがあるか確認してから、再試行してください。",
+    "failure.action_fix_config": "config.toml を直してください（パスは設定画面に出ます）。読み込めるまでプロファイルは空のままです。",
+    "failure.action_retry": "再試行してください。失敗が続く場合は詳細に原因が出ています。",
+    "failure.action_narrow_scope": "対象を絞るか指示を短くしてから、再試行してください。",
+    "failure.action_check_advisor": "advisor の CLI が入っていてサインイン済みか確認してから、再試行してください。",
+    "failure.action_restart_server": "画面が応答しなくなったら saniwalens web を再起動してください。",
+    "failure.config_banner": "config.toml を読み込めませんでした: {cause}",
+    "failure.health_banner": "サーバ内部の問題が {count} 件あります。直近: {cause}",
+    "failure.health_banner_elapsed": "サーバ内部の問題が {count} 件あります。直近: {cause}（{elapsed}）",
+    "reconnect.title": "saniwalens に再接続",
+    "reconnect.refused": "サーバがこのタブのセッションを受け付けなくなりました。再起動して新しい鍵が発行された可能性が高いです。",
+    "reconnect.refused_next": "再起動したサーバの鍵はこのタブにはありません。表示された起動 URL を下に貼り付けるか、`saniwalens web` を再実行してください。",
+    "reconnect.unreachable": "サーバに接続できません。停止しているかもしれません。",
+    "reconnect.unreachable_next": "停止していれば `saniwalens web` を起動し直してください。動いているなら再試行すると、このタブのセッションに戻れます。",
+    "reconnect.retry": "再接続を試す",
+    "boot.reconnecting": "このタブのセッションで再接続中...",
+    "boot.log_resume": "このタブのセッションを再開",
+    "boot.log_code_spent": "起動コードは失効か使用済み。このタブのセッションを再開",
+    "workflow.already_running": "既に解析が走っています。完了したら Reload してください。",
+    "workflow.job_lost": "解析ジョブが見つかりません — サーバが再起動した可能性があります。",
+    "workflow.harness_locked": "ストアが --db で 1 ハーネスに固定されています。",
+    "next.label": "次の一手",
+    "next.run_analyze": "Analyze を実行",
+    "next.reanalyze": "再解析",
+    "next.wait_analyze": "解析の完了を待つ",
+    "next.retry_analyze": "解析を再試行",
+    "next.open_settings": "設定を開く",
+    "next.copy_cli": "解析コマンドをコピー",
+    "next.switch_harness": "--db で固定したハーネスに戻す",
+    "next.open_health": "Health Check を開く",
+    "next.open_dig": "Trend を掘り下げる",
+    "next.open_optimize": "Optimize を開く",
+    "next.generate_plan": "プランを生成",
+    "next.preview_briefing": "ブリーフィングを生成",
+    "next.wait_plan": "プランの完了を待つ",
+    "next.review_plan": "プランを確認",
+    "next.apply_plan": "選択項目を適用",
+    "next.select_changes": "適用する変更を選ぶ",
+    "next.widen_filters": "全期間・全プロジェクトを表示",
+    "next.clear_filters": "表の絞り込みを解除",
+    "next.select_top": "先頭の項目を表示",
+    "next.reload": "再読み込み",
+    "workflow.locator_label": "作業フローの現在地",
+    "workflow.locator_here": "(ここ)",
+    "workflow.locator_done": "✓",
+    "workflow.locator_back": "Overview に戻る",
+    "workflow.summary": "取り込み: {sessions} sessions（変更なし {skipped}）· {events} events · {surfaces} surfaces",
+    "progress.line": "{label}{counts}（経過 {seconds}s）",
+    "progress.tally": " · {count} イベント",
+    "progress.stage_prepare": "準備中",
+    "progress.stage_read": "{unit} 読込",
+    "progress.stage_surfaces": "surfaces 収集中",
+    "progress.stage_store": "store 書込中",
+    "progress.stage_advisor": "advisor 実行中",
+    "progress.unit_claude": "transcripts",
+    "progress.unit_opencode": "sessions",
+    "progress.unit_kilocode": "tasks",
   },
 };
 
 export function t(lang, key, params = {}) {
   const dict = DICTIONARIES[lang] || DICTIONARIES.en;
-  const fallback = DICTIONARIES.en;
-  const template = dict[key] !== undefined ? dict[key] : (fallback[key] !== undefined ? fallback[key] : key);
+  const template = dict[key] !== undefined ? dict[key] : DICTIONARIES.en[key];
+  if (template === undefined) {
+    // A server value without a copy (or a typo'd key) must never paint the
+    // raw key string into the page: warn loudly for development and render
+    // a defined placeholder instead.
+    console.warn(`saniwalens i18n: missing copy for key "${key}"`);
+    return lang === "ja" ? "(表示ラベル未定義)" : "(missing label)";
+  }
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
     const val = params[name];
     return val === undefined || val === null ? "" : String(val);
   });
+}
+
+/**
+ * The page copy for a server `failure` object: what went wrong, what to do
+ * next, and the already-redacted raw detail. Unknown categories and actions fall
+ * back to the generic copy instead of painting a raw key.
+ */
+export function failureCopy(lang, failure) {
+  if (!failure || typeof failure !== "object") return null;
+  const dict = DICTIONARIES.en;
+  const categoryKey = `failure.category_${failure.category}`;
+  const actionKey = `failure.action_${failure.action}`;
+  return {
+    cause: t(lang, dict[categoryKey] !== undefined ? categoryKey : "failure.category_internal"),
+    action: t(lang, dict[actionKey] !== undefined ? actionKey : "failure.action_retry"),
+    detail: failure.cause || null,
+  };
 }
 
 export function formatTokens(n) {
@@ -1041,6 +1226,50 @@ export function formatTokens(n) {
     return `${(num / 1e3).toFixed(1)}k`;
   }
   return String(Math.round(num));
+}
+
+/**
+ * Render the store's `analyzed_at` timestamp (RFC 3339 UTC) as a stable
+ * `YYYY-MM-DD HH:MM:SS UTC` display form; other shapes pass through with the
+ * `T` separator spaced out.
+ */
+export function formatAnalyzedTime(iso) {
+  if (!iso) return "";
+  const trimmed = String(iso).trim();
+  const utc = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)?$/i.exec(trimmed);
+  if (utc) {
+    return `${utc[1]} ${utc[2]} UTC`;
+  }
+  return trimmed.replace("T", " ");
+}
+
+/**
+ * Render how long ago a server fault was recorded, from the elapsed
+ * milliseconds the caller computes (`Date.now() - recorded_at_ms`): the
+ * bucket ladder is just now / Xs / Xm / the 10m+ ceiling, because the banner
+ * only needs to separate fresh from old, and an exact age past ten minutes
+ * would imply a precision the page cannot act on. The first two seconds read
+ * as "just now", which absorbs the server-vs-browser clock skew the
+ * subtraction is exposed to; a clock behind the server's clamps the same
+ * way. Callers must pass a finite number (views.js guards recorded_at_ms);
+ * anything else degrades to the least alarming bucket rather than breaking
+ * the banner. Tested by e2e/scripts/elapsed.test.mjs.
+ */
+export function formatElapsed(lang, elapsedMs) {
+  const l = lang === "ja" ? "ja" : "en";
+  const elapsed = Number(elapsedMs);
+  const seconds = Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) : 0;
+  if (seconds < 2) {
+    return l === "ja" ? "たった今" : "just now";
+  }
+  if (seconds < 60) {
+    return l === "ja" ? `${seconds} 秒前` : `${seconds}s ago`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 10) {
+    return l === "ja" ? `${minutes} 分前` : `${minutes}m ago`;
+  }
+  return l === "ja" ? "10 分以上前" : "10m+ ago";
 }
 
 export function glossaryEntry(lang, termKey) {

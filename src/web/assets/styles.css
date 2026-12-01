@@ -1192,6 +1192,13 @@ body {
   background: var(--bg-elevated);
 }
 
+/* Where the guide just sent the user (`select_changes`): the same emphasis
+   the band uses for the current step, cleared by the next re-render. */
+.opt-change.opt-change-here {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .opt-change-head {
   display: flex;
   flex-wrap: wrap;
@@ -1282,4 +1289,223 @@ body {
   gap: 0.5rem;
   padding: 0.4rem 0;
   border-top: 1px solid var(--border);
+}
+
+/* ---- Workflow band (4-step guide) + cross-tab locator line ---- */
+
+.workflow-band {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.workflow-step {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.6rem 0.75rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.workflow-step.workflow-here,
+.workflow-step.workflow-blocked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.workflow-step.workflow-done {
+  border-color: var(--good);
+}
+
+.workflow-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.workflow-num {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.workflow-step-name {
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.workflow-step-body {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.workflow-status {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+.workflow-status-running {
+  font-variant-numeric: tabular-nums;
+}
+
+.workflow-status-done {
+  color: var(--good);
+}
+
+.workflow-progress,
+.workflow-summary {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.workflow-status-failed {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.workflow-reanalyze,
+.workflow-link {
+  font-size: 0.78rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.workflow-cta {
+  font-size: 0.82rem;
+  padding: 0.3rem 0.75rem;
+}
+
+.workflow-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.workflow-next-label {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.workflow-next-hint {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.empty-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.empty-note .section-desc {
+  margin: 0;
+}
+
+.explain-panel .empty-action {
+  margin-top: 0.5rem;
+}
+
+.workflow-reanalyze:disabled,
+.workflow-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.workflow-frozen-note,
+.workflow-note {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+.workflow-cli-alt {
+  font-size: 0.76rem;
+  color: var(--ink-subtle);
+  margin: 0;
+  word-break: break-all;
+}
+
+.workflow-cli-alt summary {
+  cursor: pointer;
+}
+
+.workflow-cli-alt p {
+  margin: 0.2rem 0 0;
+}
+
+.workflow-failure p {
+  margin: 0 0 0.3rem;
+}
+
+.workflow-failure-action {
+  font-size: 0.85rem;
+}
+
+.workflow-failure-detail {
+  font-size: 0.76rem;
+  color: var(--ink-subtle);
+  word-break: break-all;
+}
+
+.workflow-notice {
+  font-size: 0.78rem;
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.55rem;
+  margin: 0;
+}
+
+.workflow-notice-info {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.workflow-notice-danger {
+  background: var(--danger-soft);
+  color: var(--ink);
+}
+
+.workflow-dig-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.workflow-locator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  margin: 0 0 0.6rem;
+}
+
+.workflow-locator-step.workflow-here,
+.workflow-locator-step.workflow-blocked {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.workflow-locator-step.workflow-done {
+  color: var(--good);
+}
+
+.workflow-locator-arrow {
+  color: var(--ink-subtle);
+}
+
+.workflow-locator-back {
+  margin-left: auto;
 }

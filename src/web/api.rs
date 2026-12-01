@@ -31,11 +31,13 @@ use crate::core::optimize::AdvisorLanguage;
 use crate::core::period::TimeRange;
 use crate::core::scope::ScopeFilter;
 use crate::core::subagent::SplitCoverage;
+use crate::session_env::home_dir;
 use crate::store::{OpenMode, SchemaObject, SqlQueryError, Store};
+use crate::web::failure::{Failure, FailureCategory};
 
 use super::WebState;
 use super::http::{RawRequest, RawResponse, WebError};
-use super::jobs::{JobEvent, new_job_id};
+use super::jobs::{JobEvent, JobKind, new_job_id};
 use super::query::{
     parse_bucket, parse_harness_param, parse_pair_window, parse_query, parse_scope_param,
     parse_session_sort, parse_window_params_at,
@@ -69,6 +71,16 @@ pub struct MetaResponse {
     pub session_count: i64,
     pub project_count: i64,
     pub projects: Vec<String>,
+    /// Why `config.toml` could not be read, when the best-effort read
+    /// degraded to empty profiles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_error: Option<Failure>,
+    /// Recent server-internal faults that belong to no job.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub health: Vec<Failure>,
+    /// The analyze or plan run holding this harness's in-flight guard, so a
+    /// reloaded page can rejoin its stream at boot (at most one per harness).
+    pub running_jobs: Vec<crate::web::jobs::RunningJob>,
 }
 
 /// Typed response returned by `GET /api/views/doctor`.
@@ -246,9 +258,11 @@ fn open_store_for_harness(
     harness: Harness,
 ) -> Result<(PathBuf, Option<Store>), WebError> {
     let env = state.session_env();
-    let config_db = (harness == state.default_harness)
-        .then_some(state.config_db.as_deref())
-        .flatten();
+    let config_db = crate::web::config_db_for_harness(
+        harness,
+        state.default_harness,
+        state.config_db.as_deref(),
+    );
     let db_path = crate::session::Session::resolve_frozen_path(
         &harness,
         state.explicit_db.clone(),
@@ -270,19 +284,54 @@ fn open_store_for_harness(
     Ok((db_path, Some(store)))
 }
 
-fn read_profiles_best_effort(state: &WebState) -> Vec<String> {
-    let env = state.session_env();
-    let Some(path) = crate::session_env::config_file_path(env.config_home, env.home) else {
-        return Vec::new();
+/// Read the live `config.toml` for `/api/meta`'s profile list. Best-effort
+/// by contract: `/api/meta` drives the whole page load and must survive a
+/// broken config, so a missing file is the normal empty case and a broken
+/// one degrades to empty after being recorded — never silently. The strict
+/// counterpart is `read_config_response`, which surfaces the same failures
+/// as a 500 because the editing surface must not pretend a broken file
+/// exists.
+fn read_profiles_best_effort(state: &WebState) -> (Vec<String>, Option<Failure>) {
+    let Some(path) = config_path_for(state) else {
+        return (Vec::new(), None);
     };
     match crate::adapter::config_file::load(&path) {
         Ok(Some(file)) => {
             let mut names: Vec<String> = file.profiles.into_keys().collect();
             names.sort();
-            names
+            (names, None)
         }
-        _ => Vec::new(),
+        Ok(None) => (Vec::new(), None),
+        Err(err) => {
+            eprintln!("{}", broken_config_record(&path, &err));
+            let failure = Failure::new(
+                FailureCategory::ConfigInvalid,
+                &config_error_headline(&err),
+                None,
+                state.home.as_deref().or(home_dir()),
+            );
+            (Vec::new(), Some(failure))
+        }
     }
+}
+
+/// The first line of each error in the chain: a TOML parse error quotes the
+/// offending source line after its headline, and a value on that line (a
+/// relative `db` path, a profile name) is not path-shaped enough to mask.
+fn config_error_headline(err: &anyhow::Error) -> String {
+    err.chain()
+        .filter_map(|cause| cause.to_string().lines().next().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// The stderr record for a `config.toml` that cannot be read or parsed when
+/// a best-effort caller degrades instead of failing the request.
+fn broken_config_record(path: &Path, err: &anyhow::Error) -> String {
+    format!(
+        "saniwalens web: ignoring unreadable config {}: {err:#}",
+        path.display()
+    )
 }
 
 struct ViewContext {
@@ -375,12 +424,13 @@ pub(crate) fn handle_meta(state: &WebState, req: &RawRequest<'_>) -> Result<RawR
         })
         .collect();
 
+    let (profiles, config_error) = read_profiles_best_effort(state);
     RawResponse::json(&MetaResponse {
         harness: harness.label(),
         available_harnesses,
         harness_switchable: state.explicit_db.is_none(),
         capabilities: harness.capabilities(),
-        profiles: read_profiles_best_effort(state),
+        profiles,
         language: state.initial_language.label(),
         language_source: state.language_source.label(),
         frozen: state.frozen,
@@ -390,6 +440,9 @@ pub(crate) fn handle_meta(state: &WebState, req: &RawRequest<'_>) -> Result<RawR
         session_count,
         project_count,
         projects,
+        config_error,
+        health: crate::web::failure::server_faults(),
+        running_jobs: state.jobs.running_job(harness).into_iter().collect(),
     })
 }
 
@@ -881,8 +934,8 @@ pub(crate) fn handle_sql_with_timeout(
         })?),
     };
     let harness = resolve_target_harness(state, requested_harness)?;
-    let (_db_path, store) = open_store_for_harness(state, harness)?;
-    let Some(store) = store else {
+    let (db_path, store) = open_store_for_harness(state, harness)?;
+    let Some(mut store) = store else {
         return Err(WebError::ResourceNotFound {
             code: "store_not_found",
             message: format!("no analyzed store found for harness '{}'", harness.label()),
@@ -911,7 +964,7 @@ pub(crate) fn handle_sql_with_timeout(
         Err(SqlQueryError::ReadOnlyViolation(msg) | SqlQueryError::InvalidOrFailed(msg)) => {
             Err(WebError::BadRequest {
                 code: "sql_error",
-                message: sanitize_sql_error(&msg),
+                message: sanitize_sql_error(&msg, Some(&db_path)),
             })
         }
     }
@@ -959,45 +1012,87 @@ pub(crate) fn handle_analyze(
     // short-lived ReadOnly open that is dropped before the worker starts — the
     // shared state never holds an open Store.
     let env = state.session_env();
+    let config_db = crate::web::config_db_for_harness(
+        harness,
+        state.default_harness,
+        state.config_db.as_deref(),
+    );
     let db_path = crate::session::Session::resolve_frozen_path(
         &harness,
         state.explicit_db.clone(),
-        state.config_db.as_deref(),
+        config_db,
         &env,
     )
     .map_err(WebError::Internal)?;
+    // A configured `db` pins the store layout: a switched harness without its
+    // own store is a not-found, never a ReadWrite materialization of a
+    // surprising path (the plan route refuses the same way). The default
+    // harness keeps bootstrapping its configured store here.
+    if state.explicit_db.is_none()
+        && state.config_db.is_some()
+        && harness != state.default_harness
+        && !db_path.exists()
+    {
+        return Err(WebError::ResourceNotFound {
+            code: "store_not_found",
+            message: format!("no analyzed store found for harness '{}'", harness.label()),
+        });
+    }
     let projects = read_projects_dir_best_effort(&db_path);
 
     let job_id = new_job_id();
-    if !state.jobs.try_start(&job_id, harness) {
-        return Err(WebError::Conflict {
-            code: "already_running",
+    if !state.jobs.try_start(&job_id, harness, JobKind::Analyze) {
+        return Err(WebError::JobRunning {
             message: format!("analyze is already running for '{}'", harness.label()),
+            running: state.jobs.running_job(harness),
         });
     }
 
     let jobs = Arc::clone(&state.jobs);
     let analyze = Arc::clone(&state.analyze);
+    let home = state
+        .home
+        .clone()
+        .or_else(|| home_dir().map(str::to_string));
     let worker_job_id = job_id.clone();
     if let Err(err) = std::thread::Builder::new()
         .name(format!("saniwalens-web-analyze-{job_id}"))
         .spawn(move || {
-            jobs.push_event(&worker_job_id, JobEvent::started(&worker_job_id, harness));
-            match analyze(&harness, projects, &db_path) {
-                Ok(stats) => jobs.finish(
-                    &worker_job_id,
+            // The terminal guarantee: even a worker panic ends at the safe
+            // error terminal with the in-flight guard released, so the next
+            // run can start and no subscriber waits forever.
+            jobs.run_terminal_guarded(&worker_job_id, harness, JobKind::Analyze, || {
+                jobs.push_event(&worker_job_id, JobEvent::started(&worker_job_id, harness));
+                let pump = crate::web::progress::ProgressPump::for_job(
+                    Arc::clone(&jobs),
+                    worker_job_id.clone(),
                     harness,
-                    JobEvent::done(&worker_job_id, harness, stats),
-                ),
-                Err(err) => {
-                    eprintln!("saniwalens web: analyze job {worker_job_id} failed: {err:#}");
-                    jobs.finish(
+                );
+                let outcome = analyze(&harness, projects, &db_path, &pump);
+                // The heartbeat stops before the terminal is recorded, so no
+                // progress frame can trail the end of the stream.
+                drop(pump);
+                match outcome {
+                    Ok(stats) => jobs.finish(
                         &worker_job_id,
                         harness,
-                        JobEvent::error(&worker_job_id, harness),
-                    );
+                        JobEvent::done(&worker_job_id, harness, stats),
+                    ),
+                    Err(err) => {
+                        eprintln!("saniwalens web: analyze job {worker_job_id} failed: {err:#}");
+                        let failure = crate::web::failure::Failure::from_error(
+                            &err,
+                            Some(&db_path),
+                            home.as_deref(),
+                        );
+                        jobs.finish(
+                            &worker_job_id,
+                            harness,
+                            JobEvent::error(&worker_job_id, harness, failure),
+                        );
+                    }
                 }
-            }
+            });
         })
     {
         state.jobs.cancel(&job_id, harness);
@@ -1047,38 +1142,22 @@ fn config_path_for(state: &WebState) -> Option<PathBuf> {
 
 /// Read the live `config.toml` and resolve the effective defaults through
 /// the same precedence the CLI uses (flags aside: file, then builtins).
+/// One loader (`config_file::load`) serves both this and `/api/meta`'s
+/// best-effort profile read, so the two surfaces share one parse policy.
 fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
     let env = state.session_env();
     let path = config_path_for(state);
-    let content = match &path {
-        Some(path) => match std::fs::read_to_string(path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => {
-                return Err(WebError::Internal(anyhow::anyhow!(
-                    "read {}: {e}",
-                    path.display()
-                )));
-            }
-        },
+    let file = match &path {
+        Some(path) => crate::adapter::config_file::load(path).map_err(WebError::Internal)?,
         None => None,
     };
-    let file = match (&path, &content) {
-        (Some(path), Some(text)) => {
-            // Parsed from the bytes just read (not re-read from disk), so
-            // the response describes exactly what the upsert below saw.
-            let file: crate::adapter::config_file::FileConfig = toml::from_str(text)
-                .with_context(|| format!("parse {}", path.display()))
-                .map_err(WebError::Internal)?;
-            Some(file)
-        }
-        _ => None,
-    };
     // Same resolver the CLI uses, without flag overrides or the process
-    // locale (deterministic for tests; the startup value keeps `--language`
-    // and locale behavior in `GET /api/meta`).
+    // locale (deterministic for tests; the startup vote — `--language`,
+    // locale — stays in `GET /api/meta`, so `resolved_*` here answers what
+    // the file alone resolves to).
     let resolved = crate::session_env::resolve_cli_with_language(None, None, None, None, &env)
         .map_err(WebError::Internal)?;
+    let exists = file.is_some();
     let profiles = file
         .as_ref()
         .map(|file| {
@@ -1097,7 +1176,7 @@ fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
         })
         .unwrap_or_default();
     Ok(ConfigResponse {
-        exists: content.is_some(),
+        exists,
         path: path.as_ref().map(|path| path.display().to_string()),
         default_harness: file.as_ref().and_then(|file| file.default_harness.clone()),
         language: file.as_ref().and_then(|file| file.language.clone()),
@@ -1459,28 +1538,28 @@ fn read_projects_dir_best_effort(db_path: &PathBuf) -> Option<PathBuf> {
     store.meta("projects_dir").ok()?.map(PathBuf::from)
 }
 
-fn sanitize_sql_error(raw: &str) -> String {
-    if raw.contains("CANTOPEN") || raw.contains("unable to open database") {
-        return "unable to open database".to_string();
-    }
-    let scrubbed: Vec<&str> = raw
-        .split_whitespace()
-        .map(|tok| {
-            let unquoted =
-                tok.trim_matches(|c| matches!(c, '\'' | '"' | ',' | ';' | '(' | ')' | ':'));
-            let looks_unix_path = unquoted.starts_with('/') && unquoted.len() > 1;
-            let looks_win_path = unquoted.len() >= 3
-                && unquoted.as_bytes()[0].is_ascii_alphabetic()
-                && unquoted.as_bytes()[1] == b':'
-                && (unquoted.as_bytes()[2] == b'\\' || unquoted.as_bytes()[2] == b'/');
-            if looks_unix_path || looks_win_path || unquoted.contains('\\') {
-                "[path]"
-            } else {
-                tok
-            }
-        })
-        .collect();
-    scrubbed.join(" ")
+/// Scrub local filesystem paths out of a SQLite error message before it
+/// reaches the browser. Three layers, strongest first: the resolved store
+/// path itself replaced verbatim wherever it appears (deterministic against
+/// any wording), whole tokens that are paths (leading `/`, Windows drives,
+/// any backslash), and an absolute path hiding inside a token after
+/// punctuation (`err:/abs/path:tail`), cut from its separator to the token
+/// end. Prose separators (`and/or`, `a/b`) survive: the path must start
+/// after a non-alphanumeric character.
+fn sanitize_sql_error(raw: &str, store_path: Option<&Path>) -> String {
+    sanitize_sql_error_with_home(raw, store_path, home_dir())
+}
+
+/// The pure core of [`sanitize_sql_error`] with the home directory injected,
+/// so tests pin the home layer without depending on the process environment.
+/// The rule itself is shared with every failure report the page receives
+/// (`crate::web::failure::redact_paths`).
+fn sanitize_sql_error_with_home(
+    raw: &str,
+    store_path: Option<&Path>,
+    home: Option<&str>,
+) -> String {
+    crate::web::failure::redact_paths(raw, store_path, home)
 }
 
 #[cfg(test)]
@@ -1504,9 +1583,11 @@ mod tests {
     use crate::scratch::ScratchDir;
     use crate::session_env::{EnvRoots, LanguageSource};
     use crate::store::{IngestBatch, OpenMode, SessionMeta, Store};
+    use crate::web::api::{broken_config_record, sanitize_sql_error, sanitize_sql_error_with_home};
     use crate::web::{
         CSP_HEADER_VALUE, EXCHANGE_TTL, ExchangeStore, MAX_BODY_BYTES, Method, RawRequest,
-        RawResponse, SessionToken, WebState, handle_request_at, handle_request_at_epoch,
+        RawResponse, SessionToken, WebState, config_db_for_harness, handle_request_at,
+        handle_request_at_epoch,
     };
 
     const PORT: u16 = 4567;
@@ -1551,6 +1632,7 @@ mod tests {
             plan_threads: Arc::new(std::sync::Mutex::new(Vec::new())),
             dev_assets_dir: None,
             now: Instant::now,
+            timeouts: Default::default(),
         }
     }
 
@@ -1869,6 +1951,149 @@ mod tests {
         assert_eq!(
             handle_request_at(&state, &get_req("/api/unknown", "", Some(&token)), t0).status,
             404
+        );
+    }
+
+    /// A parse error quotes the offending source line, and a relative path
+    /// on it (`db = "clients/acme.db"`) is not path-shaped enough to mask:
+    /// the page gets the error's headline only, never the source snippet.
+    #[test]
+    fn meta_config_error_cause_never_echoes_the_config_source() {
+        let dir = ScratchDir::new("saniwalens-web", "meta-config-snippet");
+        let state_home = dir.join("state");
+        let config_home = dir.join("config");
+        let config_dir = config_home.join("saniwalens");
+        std::fs::create_dir_all(state_home.join("saniwalens")).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(
+            config_dir.join("config.toml"),
+            "db = \"clients/acme.db\" trailing\n",
+        )
+        .unwrap();
+        let state = test_state(Some(&state_home), Some(&config_home), None);
+        let token = state.token.to_hex();
+
+        let meta = handle_request_at(
+            &state,
+            &get_req("/api/meta", "", Some(&token)),
+            Instant::now(),
+        );
+        let json: serde_json::Value = serde_json::from_slice(&meta.body).unwrap();
+        let cause = json["config_error"]["cause"]
+            .as_str()
+            .expect("config_error");
+        assert!(!cause.contains("acme"), "{cause}");
+        assert!(!cause.contains('\n'), "{cause}");
+        assert!(cause.contains("line 1"), "the headline survives: {cause}");
+    }
+
+    /// PBI 2026-11-30-23: `/api/meta` and `/api/config` read the same
+    /// `config.toml` through one loader and one documented policy:
+    /// - meta is best-effort (the page must load without a config file) but
+    ///   never silent — a broken file degrades to empty profiles and is
+    ///   recorded, while config GET is strict (500) because the editing
+    ///   surface must not pretend a broken file exists;
+    /// - on success both endpoints report the same profile set;
+    /// - language: meta carries the startup vote (`--language`), while
+    ///   config's `resolved_*` answers what the file alone resolves to —
+    ///   a documented division, not an accident.
+    #[test]
+    fn meta_and_config_read_config_toml_with_one_documented_policy() {
+        let dir = ScratchDir::new("saniwalens-web", "meta-config-policy");
+        let state_home = dir.join("state");
+        let config_home = dir.join("config");
+        let config_dir = config_home.join("saniwalens");
+        std::fs::create_dir_all(state_home.join("saniwalens")).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let config_path = config_dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "language = \"en\"\n[profiles.work]\nharness = \"claude\"\n[profiles.personal]\nharness = \"opencode\"\n",
+        )
+        .unwrap();
+        let claude_db = state_home.join("saniwalens").join("saniwalens.db");
+        seed_synthetic_store(&claude_db);
+
+        let mut state = test_state(Some(&state_home), Some(&config_home), None);
+        // The server was started with `--language ja`: the flag vote lives in
+        // meta; the file's own default stays what config resolves.
+        state.initial_language = AdvisorLanguage::Ja;
+        state.language_source = LanguageSource::Flag;
+        let token = state.token.to_hex();
+        let t0 = Instant::now();
+
+        // -- Success: one profile set reported by both endpoints. -----------
+        let meta = handle_request_at(&state, &get_req("/api/meta", "", Some(&token)), t0);
+        assert_eq!(meta.status, 200);
+        let meta_json: serde_json::Value = serde_json::from_slice(&meta.body).unwrap();
+        assert_eq!(
+            meta_json["profiles"],
+            serde_json::json!(["personal", "work"])
+        );
+        // The startup vote stays in meta...
+        assert_eq!(meta_json["language"], "ja");
+        assert_eq!(meta_json["language_source"], "flag");
+
+        let config = handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
+        assert_eq!(config.status, 200);
+        let config_json: serde_json::Value = serde_json::from_slice(&config.body).unwrap();
+        let config_profiles: Vec<String> = config_json["profiles"]
+            .as_object()
+            .expect("config profiles object")
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            serde_json::json!(config_profiles),
+            meta_json["profiles"],
+            "both endpoints must report the same profile set"
+        );
+        // ...while config resolves the file alone.
+        assert_eq!(config_json["language"], "en");
+        assert_eq!(config_json["resolved_language"], "en");
+
+        // -- Broken file: meta degrades (with a record); config is strict. --
+        std::fs::write(&config_path, "not [ valid toml").unwrap();
+        let meta_broken = handle_request_at(&state, &get_req("/api/meta", "", Some(&token)), t0);
+        assert_eq!(
+            meta_broken.status, 200,
+            "the dashboard page must load even with a broken config.toml"
+        );
+        let meta_broken_json: serde_json::Value =
+            serde_json::from_slice(&meta_broken.body).unwrap();
+        assert_eq!(meta_broken_json["profiles"], serde_json::json!([]));
+        // The degrade reaches the page too, not only the server's stderr.
+        assert_eq!(
+            meta_broken_json["config_error"]["category"],
+            "config_invalid"
+        );
+        assert_eq!(meta_broken_json["config_error"]["action"], "fix_config");
+        let cause = meta_broken_json["config_error"]["cause"].as_str().unwrap();
+        assert!(
+            !cause.contains(&dir.display().to_string()),
+            "the config path is redacted: {cause}"
+        );
+        assert!(meta_json.get("config_error").is_none());
+
+        let config_broken =
+            handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
+        assert_eq!(
+            config_broken.status, 500,
+            "the editing surface must not pretend a broken file exists"
+        );
+        let err_json: serde_json::Value = serde_json::from_slice(&config_broken.body).unwrap();
+        assert_eq!(err_json["error"]["code"], "internal_error");
+        assert_eq!(err_json["error"]["failure"]["category"], "internal");
+        assert_eq!(err_json["error"]["failure"]["action"], "retry");
+        assert_eq!(
+            err_json["error"]["failure"]["cause"],
+            "internal server error"
+        );
+
+        let record = broken_config_record(&config_path, &anyhow::anyhow!("parse failed"));
+        assert!(
+            record.contains("config.toml") && record.contains("ignoring"),
+            "the record names the file and the degradation: {record}"
         );
     }
 
@@ -2819,6 +3044,141 @@ mod tests {
         }
     }
 
+    /// The path scrubbing must survive format changes: quoting, symbol
+    /// concatenation, and future SQLite wording all hide the store path.
+    /// Table-driven because every shape is a separate leak vector.
+    #[test]
+    fn sanitize_sql_error_masks_paths_in_every_shape_but_keeps_plain_text() {
+        let store = Path::new("/home/u/.local/state/saniwalens/saniwalens.db");
+        let cases: &[(&str, &str)] = &[
+            // Current wording: the path as its own (colon-suffixed) token.
+            (
+                "unable to open store /home/u/.local/state/saniwalens/saniwalens.db: code 14",
+                "unable to open store [path] code 14",
+            ),
+            // Quoted form.
+            (
+                "database \"/home/u/.local/state/saniwalens/saniwalens.db\" is locked",
+                "database [path] is locked",
+            ),
+            // Symbol-concatenated: the path hides after ':' with a tail.
+            (
+                "open failure:/home/u/.local/state/saniwalens/saniwalens.db:code=14",
+                "open failure:[path]",
+            ),
+            // Wording change: any token with an embedded absolute path is cut
+            // from the separator on.
+            (
+                "at /home/u/.local/state/saniwalens/saniwalens.db whatever future wording",
+                "at [path] whatever future wording",
+            ),
+            // Windows path.
+            (
+                "cannot lock C:\\Users\\u\\saniwalens.db now",
+                "cannot lock [path] now",
+            ),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(&sanitize_sql_error(raw, None), expected, "raw: {raw}");
+        }
+
+        // Path-less messages pass through untouched; separators that are
+        // plain prose survive.
+        for plain in [
+            "statement is not read-only",
+            "no such table: events",
+            "unknown or ambiguous and/or a/b ratio",
+        ] {
+            assert_eq!(sanitize_sql_error(plain, None), plain, "raw: {plain}");
+        }
+
+        // The resolved store path itself is replaced verbatim in any
+        // position, even where the token heuristic alone would misfire.
+        assert_eq!(
+            sanitize_sql_error(
+                "busy:/home/u/.local/state/saniwalens/saniwalens.db!",
+                Some(store)
+            ),
+            "busy:[store]!"
+        );
+    }
+
+    /// The home directory is a verbatim layer like the store path, and it is
+    /// the one that survives whitespace inside a path — the token heuristic
+    /// cannot. A whitespace-split path's slash-bearing continuation after the
+    /// first masked token is masked too.
+    #[test]
+    fn sanitize_sql_error_strips_the_home_layer_and_whitespace_path_continuations() {
+        // Whitespace under home: the verbatim replace carries the whole path
+        // where token splitting would leave fragments.
+        assert_eq!(
+            sanitize_sql_error_with_home(
+                "lock failed on /Users/u/My Projects/app.db: retrying",
+                None,
+                Some("/Users/u"),
+            ),
+            "lock failed on [home] [path] retrying",
+        );
+        // A path holding whitespace splits into tokens; the continuation
+        // right after the first masked token keeps a '/', so it is masked.
+        assert_eq!(
+            sanitize_sql_error_with_home("cannot read /var/data Projects/app.db now", None, None),
+            "cannot read [path] [path] now",
+        );
+        // Accepted residue: a non-slash fragment between the first masked
+        // token and a later slash-bearing one survives — masking it would
+        // eat prose like "whatever future wording".
+        assert_eq!(
+            sanitize_sql_error_with_home(
+                "cannot read /var/data My Projects/app.db now",
+                None,
+                None,
+            ),
+            "cannot read [path] My Projects/app.db now",
+        );
+        // Prose with a slash directly after a path is over-masked — the safe
+        // side of the ambiguity.
+        assert_eq!(
+            sanitize_sql_error_with_home("failed on /var/db: read/write error", None, None),
+            "failed on [path] [path] error",
+        );
+    }
+
+    /// "Bounded" must also bound bytes: one wide scalar cell completes in
+    /// fewer opcodes than the progress handler fires, so only a cumulative
+    /// byte budget stops it from ballooning the response.
+    #[test]
+    fn sql_response_stays_bounded_when_one_cell_is_wide() {
+        let dir = ScratchDir::new("saniwalens-web", "sql-wide-cell");
+        let state_home = dir.join("state");
+        std::fs::create_dir_all(state_home.join("saniwalens")).unwrap();
+        let db = state_home.join("saniwalens/saniwalens.db");
+        seed_synthetic_store(&db);
+
+        let state = test_state(Some(&state_home), None, None);
+        let token = state.token.to_hex();
+        let origin = "http://127.0.0.1:4567";
+        let t0 = Instant::now();
+
+        let body = serde_json::to_vec(&serde_json::json!({
+            "query": "SELECT printf('%020000000d', 1) AS wide"
+        }))
+        .unwrap();
+        let resp = handle_request_at(&state, &post_sql_req(&body, Some(origin), Some(&token)), t0);
+        assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+        let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(
+            json["truncated"], true,
+            "the 20 MB cell must trip the byte cap"
+        );
+        assert_eq!(json["rows"], serde_json::json!([]));
+        // The response itself stays far under the materialized cell size.
+        assert!(
+            resp.body.len() < 1024 * 1024,
+            "the response must not carry the 20 MB cell"
+        );
+    }
+
     #[test]
     fn sql_schema_and_query_enforce_readonly_bounds_auth_frozen_and_timeout() {
         let dir = ScratchDir::new("saniwalens-web", "sql-api");
@@ -3058,13 +3418,42 @@ mod tests {
     }
 
     #[test]
+    fn config_db_applies_only_to_the_default_harness() {
+        let config_db = Path::new("/tmp/example/claude-from-config.db");
+
+        // The default harness consumes the configured db.
+        assert_eq!(
+            config_db_for_harness(Harness::Claude, Harness::Claude, Some(config_db)),
+            Some(config_db)
+        );
+        // A switched harness never does: a config `db` names one harness's
+        // store file, and pointing another harness's analyze/plan at it would
+        // read or (ReadWrite) create the wrong store.
+        assert_eq!(
+            config_db_for_harness(Harness::Opencode, Harness::Claude, Some(config_db)),
+            None
+        );
+        // No configured db: nothing to apply either way.
+        assert_eq!(
+            config_db_for_harness(Harness::Claude, Harness::Claude, None),
+            None
+        );
+        assert_eq!(
+            config_db_for_harness(Harness::Opencode, Harness::Claude, None),
+            None
+        );
+        // The gate decides only config_db; explicit_db stays a separate
+        // resolution argument so `--db` precedence is untouched.
+    }
+
+    #[test]
     fn analyze_post_accepts_runs_worker_and_releases_in_flight() {
         use crate::adapter::harness::AnalyzeStats;
 
         let dir = ScratchDir::new("saniwalens-web", "analyze-ok");
         let state_home = dir.join("state");
         std::fs::create_dir_all(state_home.join("saniwalens")).unwrap();
-        let analyze: crate::web::AnalyzeHook = Arc::new(|_, _, _| {
+        let analyze: crate::web::AnalyzeHook = Arc::new(|_, _, _, _| {
             Ok(AnalyzeStats {
                 sessions: 2,
                 skipped: 1,
@@ -3125,7 +3514,7 @@ mod tests {
     fn analyze_post_rejects_second_run_while_in_flight() {
         let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
         let gate_rx = std::sync::Mutex::new(gate_rx);
-        let analyze: crate::web::AnalyzeHook = Arc::new(move |_, _, _| {
+        let analyze: crate::web::AnalyzeHook = Arc::new(move |_, _, _, _| {
             let _ = gate_rx
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -3161,6 +3550,33 @@ mod tests {
         assert_eq!(second.status, 409);
         let err: serde_json::Value = serde_json::from_slice(&second.body).unwrap();
         assert_eq!(err["error"]["code"], "already_running");
+        // The refusal names the running job, so a reloaded page can rejoin
+        // its stream instead of losing the progress display.
+        let first_id: serde_json::Value = serde_json::from_slice(&first.body).unwrap();
+        assert_eq!(err["error"]["job_id"], first_id["job_id"]);
+        assert_eq!(err["error"]["job_kind"], "analyze");
+        let before_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let started = err["error"]["job_started_at_ms"]
+            .as_u64()
+            .expect("the refusal carries the run's start time");
+        assert!(
+            started <= before_ms && before_ms - started < 60_000,
+            "started_at_ms is the epoch time the run started: {started} vs {before_ms}"
+        );
+
+        // A reloaded page learns about the run without starting anything:
+        // `/api/meta` lists it with the same id, kind, and start time.
+        let meta = handle_request_at(&state, &get_req("/api/meta", "", Some(&token)), t0);
+        assert_eq!(meta.status, 200);
+        let meta: serde_json::Value = serde_json::from_slice(&meta.body).unwrap();
+        let running = meta["running_jobs"].as_array().expect("running_jobs");
+        assert_eq!(running.len(), 1, "{running:?}");
+        assert_eq!(running[0]["job_id"], first_id["job_id"]);
+        assert_eq!(running[0]["kind"], "analyze");
+        assert_eq!(running[0]["started_at_ms"].as_u64(), Some(started));
 
         // A different harness is not blocked by the first run.
         let other_body = serde_json::to_vec(&serde_json::json!({"harness": "opencode"})).unwrap();

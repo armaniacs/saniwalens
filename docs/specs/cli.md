@@ -235,7 +235,7 @@ It echoes the equivalent command line before running (e.g. `saniwalens
 reproducible artifact is that command line, not the session.
 
 **Dialog language.** The interactive lines (questions, options, echoes) follow
-the resolved advisor language — the same resolution `optimize` uses, so
+the resolved advisor language ― the same resolution `optimize` uses, so
 `--language en` shows an English dialog and `--language ja` (or a Ja locale)
 shows the Japanese wording byte-for-byte. The dialog vocabulary is
 the store's `GuideText` (`cli/views/guide.rs`); the flow code never branches on
@@ -258,12 +258,16 @@ candidates for expansion and their order are in the design doc's note
 **Config save.** After the report the guide asks whether to save the used
 harness to `config.toml`: skip, set it as `default_harness`, or store it under a
 named `[profiles.<name>]` profile. The edit is line-preserving (only that line
-or section changes; comments and the rest stay untouched), and the guide shows
+or section changes; comments, the rest, and the file's own line endings and
+trailing-newline presence stay untouched), and the guide shows
 the path and changed excerpt and asks for confirmation before writing. The write
 re-reads the file first and aborts with a conflict error if it changed since the
 dialog read it (last-writer-wins would silently drop the other edit). The
 replacement is an atomic rename through a pid-unique sibling temp file, so a
-mid-write kill leaves the old or the new config, never a truncation.
+mid-write kill leaves the old or the new config, never a truncation. The
+shared renderer's full save contract ― endings, permissions, symlinks,
+cross-process conflicts ― is pinned once in `config-format.md` "The tool's own
+`config.toml` ― save integrity".
 
 **Non-TTY.** Explicit `tui` without both TTYs is refused with an error instead
 of blocking on unreadable prompts. A bare invocation without both TTYs falls
@@ -477,7 +481,7 @@ Result rows are bounded: at most `--limit` rows materialize (default 10000,
 `0` disables the bound). A truncated result warns on stderr with the opt-out,
 so the "any slice" contract stays reachable without ever passing a partial
 slice off as complete; the JSON payload keeps its bare-array shape. The SQL
-text itself (argument or stdin) is unbounded — it is user-supplied input, not
+text itself (argument or stdin) is unbounded ― it is user-supplied input, not
 an amplification: only fetched rows balloon memory, and those are capped.
 
 ## `web` ― interactive local dashboard
@@ -528,13 +532,18 @@ launches the harness's agent seeded with it:
 - **Interactive** (`claude`): a session that applies edits on agreement.
 - **Headless** (`opencode run --format json`): streams only the agent's text,
   logs raw tool output to a private file (`--verbose` restores the raw stream),
-  and prints the plan without editing. The output opens with a proposal-only
-  status line stating no files were changed, so a truncated read still shows it.
+  and prints the plan without editing.
 
 The private log lives for the whole run. A failure keeps it and names it in the
 error; a success removes it (the raw stream may echo secrets) unless
-`SANIWALENS_KEEP_RUN_LOG=1`. The child and heartbeat thread are torn down on
-every exit path (`cli/headless.rs`). `--timeout <DURATION>` (e.g. `30s`, `2m`,
+`SANIWALENS_KEEP_RUN_LOG=1` — a CLI opt-in only: the web plan flow keeps the
+log as a per-run parameter (it must read the log to extract the plan) and
+deletes it itself the moment the plan file carries the content, so the server
+process never rewrites its environment. Ingestion is bounded: a stream line or
+a whole run's output past the run budget (`RUN_OUTPUT_BUDGET`, derived from
+`PLAN_MAX_BYTES`) ends the run in a typed over-budget failure — never a
+timeout — and the log stops with it. The child and heartbeat thread are torn
+down on every exit path (`cli/headless.rs`). `--timeout <DURATION>` (e.g. `30s`, `2m`,
 `500ms`) bounds a headless run (default `5m` when the flag is absent): on expiry the child is killed and reaped and
 the error names the raw log. The bound applies to the streamed quiet route and
 to the `--verbose` route alike; an explicit value is never silently discarded.
@@ -667,7 +676,12 @@ harness's own interactive session in one command. The advisor runs headless as
 usual, but its raw log is kept and the agent-text lines (`Text` only, never the
 JSON event lines) are extracted into the plan, saved as
 `$XDG_STATE_HOME/saniwalens/plans/plan-<time>-<pid>-<seq>.md` with private
-permissions (`0600`, exclusive creation, like the briefing temp files). A cut
+permissions (`0600`, exclusive creation, like the briefing temp files). The
+plan material read from the raw log is the log's tail: the advisor's final
+message is the stream's end, so the capped read keeps the log's last
+`PLAN_MAX_BYTES` bytes aligned to whole lines and drops the head (the
+tool-event lines a real session streams by the hundreds of kilobytes) — a
+session whose tool noise exceeds the cap still yields its plan. A cut
 is always visible in the saved file itself: if the raw log hit the read cap or
 the plan hit the plan-size cap, the truncation marker is appended to the saved
 plan, never only reported on stderr. The

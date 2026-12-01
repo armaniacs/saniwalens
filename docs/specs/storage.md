@@ -185,6 +185,23 @@ error-prone than re-parsing raw transcripts. `sql` opens the db read-only
 (`Store::open(path, OpenMode::ReadOnly)`), and views like `tool_errors` keep
 queries clean despite the column overloading.
 
+Both JSON query surfaces (`--format json`, the web `/api/sql`) bound what one
+query turns into a response on two axes: rows (`--limit`, web `limit`) and
+cumulative raw-cell bytes (`JSON_ROW_BYTE_CAP`, 8 MiB, in `store/mod.rs`).
+The byte cap exists because a single wide scalar expression
+(`printf('%0100000000d',1)`) completes in fewer opcodes than the progress
+handler fires, so only a byte budget bounds one query's materialization; the
+cap is judged on the stored cell bytes before a row is converted, so the
+crossing row is dropped without ever being materialized as JSON. The crossing
+row is dropped like the row-limit sentinel, and the same `truncated`
+flag reports either cut. SQLite error text shown in web responses is scrubbed
+of local paths in layers — the resolved store path replaced verbatim
+(`[store]`), the home directory replaced verbatim (`[home]`, which survives
+whitespace inside a path), whole path-shaped tokens masked (`[path]`), and an
+embedded path after punctuation cut from its separator, plus the
+slash-bearing continuation of a whitespace-split path — because the error
+wording is SQLite's to change, not ours.
+
 `attrs_json` is the additive escape hatch: a new event kind or surface attribute
 lands there without a migration, and graduates to a column only if reports query
 it often. That is what keeps "add a new surface" non-migrating.

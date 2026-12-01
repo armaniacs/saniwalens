@@ -22,22 +22,27 @@ import {
   fetchUsage,
   fetchWaste,
   hasSessionToken,
+  isConnectionLoss,
   parseExchangeInput,
   postCleanup,
+  probeServer,
+  restoreStoredSession,
   runSqlQuery,
   saveConfig,
 } from "/assets/api.js";
 import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
-import { t } from "/assets/i18n.js";
+import { failureCopy, t } from "/assets/i18n.js";
 import {
   fetchPlanResult,
   postApply,
   postBriefing,
   postRollback,
+  pushProgressLine,
   startPlan,
   subscribePlanEvents,
 } from "/assets/optimize.js";
 import { SQL_PRESETS } from "/assets/views_extra.js";
+import { clearFreshResults, resumeAnalyze } from "/assets/workflow.js";
 import {
   closeGlossaryPopover,
   renderAuthGate,
@@ -78,6 +83,8 @@ const state = {
   bootFailed: false,
   errorMsg: null,
   authError: null,
+  // `{ reason: "refused" | "unreachable" }` while the reconnect screen shows.
+  reconnect: null,
   selectedKey: null,
   explorerTab: "waste",
   filter: {
@@ -121,6 +128,7 @@ const state = {
     applying: false,
     applyError: null,
     lastApplied: null,
+    briefingPending: false,
     history: [],
     armRollback: null,
     rollbackBusy: null,
@@ -130,12 +138,36 @@ const state = {
 
 let activeController = null;
 let requestSeq = 0;
+let briefingSeq = 0;
 let planStreamController = null;
+// Set by onOptimizeAddDirective, consumed by the briefing settle repaint:
+// adding an order leaves the user mid-flow, so the settle must hand focus
+// back to the directive editor instead of stranding it on <body>.
+let directiveEditorRefocus = false;
+
+/**
+ * Pure async-generation guard — the one convention every response path
+ * follows before it may write to state or repaint. The screen belongs to the
+ * newest request generation: a response issued under an older generation
+ * (condition change, newer load, superseded briefing) is dropped, never
+ * rendered. Plan results additionally verify their jobId, so an old plan's
+ * completion cannot overwrite a newer run.
+ */
+export function isStaleGeneration(issuedGen, currentGen) {
+  return issuedGen !== currentGen;
+}
+
+/** A plan result may land only while its jobId is still the current plan. */
+export function isCurrentPlanJob(plan, jobId) {
+  return Boolean(plan) && plan.jobId === jobId;
+}
 
 function apiDetail(err) {
-  if (err && err.message) return err.message;
-  return String(err);
+  const base = err && err.message ? err.message : String(err);
+  const copy = err instanceof ApiError ? failureCopy(state.lang, err.failure) : null;
+  return copy ? `${base} — ${copy.action}` : base;
 }
+
 
 /// One tail line for the boot banner: what just happened and how long since
 /// boot started. Capped so the banner never sprawls; the newest line wins.
@@ -197,55 +229,202 @@ function optimizeItemsFor(selectedPaths) {
     });
 }
 
+/// The optimize target changed: the previous plan's diffs must never be
+/// applied against new conditions, so its outcome is dropped entirely.
+function invalidatePlanOutcome() {
+  state.optimize.result = null;
+  state.optimize.selected = [];
+  state.optimize.preview = null;
+}
+
 async function runOptimizeBriefing() {
   const opt = state.optimize;
-  if (opt.briefingLoading) return;
+  if (opt.briefingLoading) {
+    // A re-request while one is in flight is queued, never dropped: bump the
+    // generation so the in-flight response lands stale, and a fresh run goes
+    // out with the newest target as soon as the current one settles. The
+    // button keeps its waiting label the whole time.
+    opt.briefingPending = true;
+    briefingSeq += 1;
+    rerender();
+    return;
+  }
   opt.briefingLoading = true;
-  opt.briefingError = null;
   rerender();
   try {
-    const target = optimizeTarget();
-    opt.briefing = await postBriefing(target);
-    opt.briefingLoading = false;
-  } catch (err) {
-    opt.briefingLoading = false;
-    if (err instanceof ApiError && err.status === 401) {
-      handleError(err);
-      return;
+    for (;;) {
+      opt.briefingPending = false;
+      opt.briefingError = null;
+      const gen = ++briefingSeq;
+      rerender();
+      let stale = false;
+      try {
+        const target = optimizeTarget();
+        const briefing = await postBriefing(target);
+        stale = isStaleGeneration(gen, briefingSeq);
+        if (!stale) {
+          opt.briefing = briefing;
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleError(err);
+          return;
+        }
+        stale = isStaleGeneration(gen, briefingSeq);
+        if (!stale) {
+          opt.briefingError = apiDetail(err);
+        }
+      }
+      if (!opt.briefingPending) break;
     }
-    opt.briefingError = apiDetail(err);
+  } finally {
+    opt.briefingPending = false;
+    opt.briefingLoading = false;
+    rerender();
+    if (directiveEditorRefocus) {
+      directiveEditorRefocus = false;
+      document.querySelector(".directive-input")?.focus();
+    }
   }
-  rerender();
 }
 
 async function finishPlanStream(jobId, startedAt) {
   const opt = state.optimize;
+  let stale = false;
   try {
     const result = await fetchPlanResult(jobId);
-    opt.result = result;
-    opt.resultError = null;
-    opt.plan = {
-      jobId,
-      status: "done",
-      events: (opt.plan && opt.plan.events) || 0,
-      startedAt,
-      elapsedMs: Date.now() - startedAt,
-      error: null,
-    };
-    const applicable = (result && result.applicable) || [];
-    opt.selected = applicable.map((change) => change.path);
+    stale = !isCurrentPlanJob(opt.plan, jobId);
+    if (!stale) {
+      opt.result = result;
+      opt.resultError = null;
+      opt.plan = {
+        jobId,
+        status: "done",
+        events: (opt.plan && opt.plan.events) || 0,
+        startedAt,
+        elapsedMs: Date.now() - startedAt,
+        error: null,
+      };
+      const applicable = (result && result.applicable) || [];
+      opt.selected = applicable.map((change) => change.path);
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       handleError(err);
       return;
     }
-    opt.result = null;
-    opt.resultError = apiDetail(err);
-    if (opt.plan && opt.plan.jobId === jobId) {
+    stale = !isCurrentPlanJob(opt.plan, jobId);
+    if (!stale) {
+      opt.result = null;
+      opt.resultError = apiDetail(err);
       opt.plan.status = "waiting";
     }
+  } finally {
+    if (!stale) rerender();
   }
-  rerender();
+}
+
+/**
+ * Stream one plan job into `state.optimize.plan` until its terminal frame,
+ * then fetch the result. Shared by a fresh run and a run resumed at boot.
+ */
+async function followPlan(jobId, startedAt) {
+  const opt = state.optimize;
+  const controller = new AbortController();
+  planStreamController = controller;
+  try {
+    await subscribePlanEvents(jobId, {
+      signal: controller.signal,
+      onEvent: (frame) => {
+        if (isCurrentPlanJob(opt.plan, jobId) && opt.plan.status === "running") {
+          opt.plan.elapsedMs = Date.now() - startedAt;
+          const data = (frame && frame.data) || {};
+          if (frame && frame.event === "progress") {
+            opt.plan.digest = { ...data, receivedAt: Date.now() };
+            if (data.stage === "advisor" && Number.isFinite(data.done)) {
+              opt.plan.events = data.done;
+            }
+            // Heartbeats restate the stage and carry no tool marker; a
+            // regular frame batches every marker since the previous one,
+            // so each extends the live tail in order. The pure helper owns
+            // the run-length compression, the raw tail, and the cap.
+            if (!data.heartbeat && Array.isArray(data.details)) {
+              let log = Array.isArray(opt.plan.liveLog) ? opt.plan.liveLog : [];
+              for (const marker of data.details) {
+                if (typeof marker === "string" && marker) {
+                  log = pushProgressLine(log, marker);
+                }
+              }
+              opt.plan.liveLog = log;
+            }
+          }
+          rerender();
+        }
+      },
+    });
+    if (planStreamController === controller) planStreamController = null;
+    await finishPlanStream(jobId, startedAt);
+  } catch (err) {
+    if (planStreamController === controller) planStreamController = null;
+    if (err && err.name === "AbortError") {
+      if (isCurrentPlanJob(opt.plan, jobId)) opt.plan.status = "waiting";
+      rerender();
+      return;
+    }
+    if (err instanceof ApiError && err.status === 401) {
+      handleError(err);
+      return;
+    }
+    if (isConnectionLoss(err)) {
+      if (await confirmConnectionLoss()) return;
+      // The server is alive and the run may still be going: offer to
+      // fetch its result rather than declaring it failed.
+      if (isCurrentPlanJob(opt.plan, jobId)) opt.plan.status = "waiting";
+      rerender();
+      return;
+    }
+    if (isCurrentPlanJob(opt.plan, jobId)) {
+      opt.plan.status = "error";
+      opt.plan.error = apiDetail(err);
+      // A failure may carry its run's event statistics (only `empty_plan`
+      // does today); kept beside the message, rendered only when present.
+      opt.plan.stats = err && err.stats ? err.stats : null;
+    }
+    rerender();
+  }
+}
+
+/**
+ * The running-plan state shared by a fresh start and a boot resume: one
+ * constructor keeps a future field from landing in one path and silently
+ * missing the other. A finished or failed plan is a different shape on
+ * purpose (`finishPlanStream`, `onOptimizePlan`).
+ */
+function runningPlanState(jobId, startedAt, elapsedMs) {
+  return { jobId, status: "running", events: 0, liveLog: [], startedAt, elapsedMs, error: null };
+}
+
+/**
+ * Rejoin the runs `/api/meta` reports for this harness (`running_jobs`): a
+ * reloaded page resumes their digests at boot without a click, counting
+ * elapsed time from the server's start time.
+ */
+function resumeRunningJobs(meta) {
+  const jobs = (meta && Array.isArray(meta.running_jobs) && meta.running_jobs) || [];
+  for (const job of jobs) {
+    if (!job || !job.job_id) continue;
+    if (job.kind === "analyze") {
+      resumeAnalyze(job, state, actions);
+    } else if (job.kind === "plan") {
+      const opt = state.optimize;
+      if (opt.planLoading || (opt.plan && opt.plan.status === "running")) continue;
+      const startedAt = Number(job.started_at_ms) || Date.now();
+      opt.plan = runningPlanState(job.job_id, startedAt, Date.now() - startedAt);
+      opt.result = null;
+      opt.selected = [];
+      followPlan(job.job_id, startedAt);
+    }
+  }
 }
 
 function inferBrowserLanguage() {
@@ -255,11 +434,13 @@ function inferBrowserLanguage() {
 
 function rerender() {
   document.documentElement.lang = state.lang;
-  if (!hasSessionToken()) {
+  if (state.reconnect || !hasSessionToken()) {
     renderAuthGate(root, {
       lang: state.lang,
       errorMsg: state.authError,
       onSubmitCode: handleManualAuth,
+      reconnect: state.reconnect,
+      onRetryConnection: () => window.location.reload(),
     });
     return;
   }
@@ -276,6 +457,7 @@ async function handleManualAuth(rawInput) {
   try {
     await exchangeCode(code);
     state.authError = null;
+    state.reconnect = null;
     await initializeSession();
   } catch (err) {
     state.authError =
@@ -299,6 +481,7 @@ async function initializeSession() {
     if (meta.language === "en" || meta.language === "ja") {
       state.lang = meta.language;
     }
+    resumeRunningJobs(meta);
     await loadAllViews();
   } catch (err) {
     state.bootFailed = true;
@@ -327,7 +510,7 @@ async function loadAllViews() {
       tapBoot(fetchWaste(state.filter, controller.signal), "waste"),
       tapBoot(fetchInventory(state.filter, controller.signal), "inventory"),
     ]);
-    if (seq !== requestSeq) return;
+    if (isStaleGeneration(seq, requestSeq)) return;
     state.meta = meta;
     state.doctor = doctor;
     state.overhead = overhead;
@@ -337,7 +520,7 @@ async function loadAllViews() {
     state.tabData = {};
     if (state.tab !== "overview") {
       await ensureTabData(state.tab, controller.signal);
-      if (seq !== requestSeq) return;
+      if (isStaleGeneration(seq, requestSeq)) return;
       bootLog("boot.log_tab");
     }
     state.loading = false;
@@ -350,7 +533,7 @@ async function loadAllViews() {
     rerender();
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    if (seq !== requestSeq) return;
+    if (isStaleGeneration(seq, requestSeq)) return;
     handleError(err);
   }
 }
@@ -418,13 +601,13 @@ async function loadTab(tab) {
   rerender();
   try {
     await ensureTabData(tab, controller.signal);
-    if (seq !== requestSeq) return;
+    if (isStaleGeneration(seq, requestSeq)) return;
     state.loading = false;
     state.errorMsg = null;
     rerender();
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    if (seq !== requestSeq) return;
+    if (isStaleGeneration(seq, requestSeq)) return;
     handleError(err);
   }
 }
@@ -496,34 +679,73 @@ async function runSql(text) {
   if (!text.trim() || sql.running) return;
   sql.running = true;
   sql.error = null;
+  // The response may only repaint while its request generation is still the
+  // newest one: a condition change that starts a newer load supersedes it.
+  const gen = requestSeq;
   rerender();
+  let stale = false;
   try {
-    sql.result = await runSqlQuery({
+    const result = await runSqlQuery({
       query: text,
       harness: state.filter.harness || undefined,
       limit: sql.limit,
     });
-    sql.sortCol = null;
+    stale = isStaleGeneration(gen, requestSeq);
+    if (!stale) {
+      sql.result = result;
+      sql.sortCol = null;
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       sql.running = false;
       handleError(err);
       return;
     }
-    sql.result = null;
-    sql.error = err && err.message ? err.message : String(err);
+    stale = isStaleGeneration(gen, requestSeq);
+    if (!stale) {
+      sql.result = null;
+      sql.error = err && err.message ? err.message : String(err);
+    }
+  } finally {
+    sql.running = false;
+    if (!stale) rerender();
   }
-  sql.running = false;
+}
+
+/**
+ * Judge a possible connection loss with one `/api/meta` probe and show the
+ * reconnect screen only when the server is really gone (or restarted, which
+ * refuses the token): a single dropped request on a live server must not
+ * wipe the dashboard. Resolves to whether the reconnect screen is shown.
+ */
+async function confirmConnectionLoss() {
+  const verdict = await probeServer();
+  if (verdict === "ok") return false;
+  state.loading = false;
+  state.reconnect = { reason: verdict === "refused" ? "refused" : "unreachable" };
   rerender();
+  return true;
 }
 
 function handleError(err) {
   state.loading = false;
   if (err instanceof ApiError && err.status === 401) {
-    state.authError = t(state.lang, "auth.rejected");
+    // The token was dropped with the 401: a server that refuses a token it
+    // once issued has restarted, which the reconnect screen explains.
+    state.reconnect = { reason: "refused" };
     rerender();
     return;
   }
+  if (isConnectionLoss(err)) {
+    confirmConnectionLoss().then((lost) => {
+      if (!lost) showError(err);
+    });
+    return;
+  }
+  showError(err);
+}
+
+function showError(err) {
   if (err instanceof ApiError && err.status === 409) {
     state.errorMsg = t(state.lang, "error.conflict");
   } else {
@@ -620,6 +842,15 @@ const actions = {
     state.selectedKey = null;
     loadAllViews();
   },
+  /** Drop the scope and window together: one reload, not one per filter. */
+  onWidenFilters() {
+    state.filter.scope = "";
+    state.filter.windowPreset = "all";
+    state.filter.since = "";
+    state.filter.until = "";
+    state.selectedKey = null;
+    loadAllViews();
+  },
   onWindowPresetChange(preset) {
     state.filter.windowPreset = preset;
     if (preset !== "custom" || state.filter.since || state.filter.until) {
@@ -688,8 +919,30 @@ const actions = {
     if (!state.cleanup) {
       state.cleanup = {};
     }
-    state.cleanup.keepRaw = value;
-    state.cleanup.armed = false;
+    const box = state.cleanup;
+    box.keepRaw = value;
+    box.armed = false;
+    // The confirm banner counts what the preview counted, so a changed keep
+    // must retire it: the shown condition and the typed condition may never
+    // diverge while an armed confirmation is on screen. Only the invalidating
+    // keystroke redraws (a panel without a preview never does), and focus
+    // returns to the input so typing continues uninterrupted.
+    const keep = parseKeepRaw(value);
+    if (box.preview && (keep === null || keep !== box.preview.keep)) {
+      box.preview = null;
+      box.status = { ok: false, text: t(state.lang, "cleanup.stale_preview") };
+      rerender();
+      const input = document.getElementById("cleanup-keep");
+      if (input) {
+        input.focus();
+        const end = input.value.length;
+        try {
+          input.setSelectionRange(end, end);
+        } catch {
+          // type=number inputs forbid selection APIs; focus alone is enough.
+        }
+      }
+    }
   },
   async onCleanupPreview() {
     if (!state.cleanup || state.cleanup.previewing) return;
@@ -733,9 +986,12 @@ const actions = {
       return;
     }
     const keep = parseKeepRaw(state.cleanup.keepRaw);
-    if (keep === null) {
+    if (keep === null || keep !== state.cleanup.preview.keep) {
+      // Defense in depth: only the condition shown by the armed preview may
+      // be deleted, so the banner count always equals the deleted count.
       state.cleanup.armed = false;
-      state.cleanup.status = { ok: false, text: t(state.lang, "cleanup.invalid_keep") };
+      state.cleanup.preview = null;
+      state.cleanup.status = { ok: false, text: t(state.lang, "cleanup.stale_preview") };
       rerender();
       return;
     }
@@ -850,6 +1106,10 @@ const actions = {
   },
   onReload() {
     loadAllViews();
+  },
+  /** A job stream dropped: resolves to whether the reconnect screen took over. */
+  onConnectionLost() {
+    return confirmConnectionLoss();
   },
   async onRetryBoot() {
     // The one-time exchange code is already spent: retry only works when the
@@ -977,6 +1237,18 @@ const actions = {
     }
     state.optimize.draft[field] = value;
     state.optimize.briefingError = null;
+    if (field === "directiveInput") {
+      // Typing an order stays in state alone: a repaint here destroys the
+      // field mid-keystroke, focus falls out of the editor, and every
+      // character after the first lands nowhere. The order joins the
+      // optimize target only when it is added (onOptimizeAddDirective),
+      // which repaints and re-briefs on its own.
+      return;
+    }
+    if (field === "harness" || field === "scope" || field === "language") {
+      // The target changed: the old plan's diffs must not be applicable to it.
+      invalidatePlanOutcome();
+    }
     rerender();
   },
   onOptimizeAddDirective() {
@@ -987,6 +1259,8 @@ const actions = {
     if (list.length >= 20) return;
     state.optimize.draft = { ...draft, directives: [...list, text], directiveInput: "" };
     state.optimize.briefingError = null;
+    invalidatePlanOutcome();
+    directiveEditorRefocus = true;
     rerender();
     runOptimizeBriefing();
   },
@@ -997,6 +1271,7 @@ const actions = {
     list.splice(idx, 1);
     state.optimize.draft = { ...draft, directives: list };
     state.optimize.briefingError = null;
+    invalidatePlanOutcome();
     rerender();
     runOptimizeBriefing();
   },
@@ -1006,6 +1281,7 @@ const actions = {
   async onOptimizePlan() {
     const opt = state.optimize;
     if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
+    clearFreshResults();
     if (planStreamController) {
       planStreamController.abort();
       planStreamController = null;
@@ -1029,50 +1305,11 @@ const actions = {
     opt.planLoading = false;
     const jobId = accepted && accepted.job_id;
     const startedAt = Date.now();
-    opt.plan = { jobId, status: "running", events: 0, liveLog: [], startedAt, elapsedMs: 0, error: null };
+    opt.plan = runningPlanState(jobId, startedAt, 0);
     opt.result = null;
     opt.selected = [];
     rerender();
-    const controller = new AbortController();
-    planStreamController = controller;
-    try {
-      await subscribePlanEvents(jobId, {
-        signal: controller.signal,
-        onEvent: (frame) => {
-          if (opt.plan && opt.plan.jobId === jobId && opt.plan.status === "running") {
-            opt.plan.events += 1;
-            opt.plan.elapsedMs = Date.now() - startedAt;
-            const text = frame && frame.data && typeof frame.data.text === "string" ? frame.data.text : "";
-            if (frame && frame.event === "progress" && text) {
-              if (!Array.isArray(opt.plan.liveLog)) opt.plan.liveLog = [];
-              opt.plan.liveLog.push(text);
-              if (opt.plan.liveLog.length > 30) {
-                opt.plan.liveLog.splice(0, opt.plan.liveLog.length - 30);
-              }
-            }
-            rerender();
-          }
-        },
-      });
-      if (planStreamController === controller) planStreamController = null;
-      await finishPlanStream(jobId, startedAt);
-    } catch (err) {
-      if (planStreamController === controller) planStreamController = null;
-      if (err && err.name === "AbortError") {
-        if (opt.plan && opt.plan.jobId === jobId) opt.plan.status = "waiting";
-        rerender();
-        return;
-      }
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      if (opt.plan && opt.plan.jobId === jobId) {
-        opt.plan.status = "error";
-        opt.plan.error = apiDetail(err);
-      }
-      rerender();
-    }
+    await followPlan(jobId, startedAt);
   },
   onOptimizeCancel() {
     if (planStreamController) {
@@ -1091,23 +1328,30 @@ const actions = {
     opt.resultLoading = true;
     opt.resultError = null;
     rerender();
+    let stale = false;
     try {
       const result = await fetchPlanResult(jobId);
-      opt.result = result;
-      opt.resultError = null;
-      opt.plan.status = "done";
-      opt.selected = ((result && result.applicable) || []).map((change) => change.path);
+      stale = !isCurrentPlanJob(opt.plan, jobId);
+      if (!stale) {
+        opt.result = result;
+        opt.resultError = null;
+        opt.plan.status = "done";
+        opt.selected = ((result && result.applicable) || []).map((change) => change.path);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        opt.resultLoading = false;
         handleError(err);
         return;
       }
-      opt.result = null;
-      opt.resultError = apiDetail(err);
+      stale = !isCurrentPlanJob(opt.plan, jobId);
+      if (!stale) {
+        opt.result = null;
+        opt.resultError = apiDetail(err);
+      }
+    } finally {
+      opt.resultLoading = false;
+      if (!stale) rerender();
     }
-    opt.resultLoading = false;
-    rerender();
   },
   onOptimizeSelectAll() {
     const applicable = (state.optimize.result && state.optimize.result.applicable) || [];
@@ -1224,6 +1468,12 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
+/**
+ * A launch code first; a code the server refuses (expired after 30 s, or
+ * already spent) falls back to this tab's stored session, and so does a load
+ * with no code at all. Only a refused or unreachable stored session ends on
+ * the reconnect screen (docs/specs/web.md, boot order).
+ */
 async function boot() {
   state.bootStart = performance.now();
   const code = extractAndScrubExchangeCode();
@@ -1235,22 +1485,32 @@ async function boot() {
       await exchangeCode(code);
       bootLog("boot.log_exchanged");
       state.bootPhase = "views";
-      rerender();
-      await initializeSession();
-      bootLog("boot.log_done", {
-        seconds: ((performance.now() - state.bootStart) / 1000).toFixed(1),
-      });
-      state.bootPhase = null;
-      rerender();
-      return;
     } catch (err) {
-      state.bootPhase = null;
-      state.authError =
-        err instanceof ApiError && err.status === 401
-          ? t(state.lang, "auth.rejected")
-          : err.message;
+      const refused = err instanceof ApiError && err.status === 401;
+      if (!(refused && restoreStoredSession())) {
+        state.bootPhase = null;
+        state.authError = refused ? t(state.lang, "auth.rejected") : err.message;
+        rerender();
+        return;
+      }
+      bootLog("boot.log_code_spent");
+      state.bootPhase = "reconnect";
     }
+  } else if (restoreStoredSession()) {
+    bootLog("boot.log_resume");
+    state.bootPhase = "reconnect";
+  } else {
+    rerender();
+    return;
   }
+  rerender();
+  await initializeSession();
+  if (!state.reconnect && !state.errorMsg) {
+    bootLog("boot.log_done", {
+      seconds: ((performance.now() - state.bootStart) / 1000).toFixed(1),
+    });
+  }
+  state.bootPhase = null;
   rerender();
 }
 

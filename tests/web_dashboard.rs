@@ -352,6 +352,7 @@ fn synthetic_config_with_analyze(
         dev_assets_dir: None,
         analyze,
         now: Instant::now,
+        timeouts: Default::default(),
     }
 }
 
@@ -621,6 +622,62 @@ fn integration_concurrent_reads_succeed_across_parallel_threads() {
     for join in joins {
         join.join().expect("worker request thread panicked");
     }
+
+    handle.shutdown();
+}
+
+/// The health banner needs to say how long ago the latest fault happened, so
+/// every health record carries its record time. The health log is process-wide
+/// and this test binary owns it, so recording here is the same log the spawned
+/// server serves at `/api/meta`.
+#[test]
+fn integration_meta_health_keeps_oldest_first_order_with_record_times() {
+    let dir = ScratchDir::new("saniwalens-web-int", "health-time");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+
+    let handle = ServerHandle::spawn(synthetic_config(&dir, Some(db), true), 0).unwrap();
+    let addr = handle.addr();
+    let token = exchange_token(addr, &handle.issue_launch_url().unwrap());
+
+    saniwalens::web::failure::record_server_fault("synthetic-health-time-first");
+    saniwalens::web::failure::record_server_fault("synthetic-health-time-second");
+
+    let meta = send_http(
+        addr,
+        "GET",
+        "/api/meta",
+        &[("X-Saniwalens-Token", &token)],
+        &[],
+    )
+    .json();
+    let health = meta["health"]
+        .as_array()
+        .expect("/api/meta must carry a health array after a recorded fault");
+
+    let first = health
+        .iter()
+        .position(|f| f["cause"] == "synthetic-health-time-first")
+        .unwrap_or_else(|| panic!("the first synthetic fault is in health: {health:?}"));
+    let second = health
+        .iter()
+        .position(|f| f["cause"] == "synthetic-health-time-second")
+        .unwrap_or_else(|| panic!("the second synthetic fault is in health: {health:?}"));
+    assert!(first < second, "health stays oldest first: {health:?}");
+
+    let missing = |value: &serde_json::Value| {
+        format!("each health record carries its record time, got: {value}")
+    };
+    let first_ms = health[first]["recorded_at_ms"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("{}", missing(&health[first])));
+    let second_ms = health[second]["recorded_at_ms"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("{}", missing(&health[second])));
+    assert!(
+        first_ms <= second_ms,
+        "record times never run backwards: {first_ms} > {second_ms}"
+    );
 
     handle.shutdown();
 }
@@ -1536,12 +1593,145 @@ fn gated_analyze_hook(
     // then sleeps. The signal removes the spawn race: once received, the job
     // is guaranteed in-flight for the whole sleep window.
     let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
-    let hook: AnalyzeHook = std::sync::Arc::new(move |_, _, _| {
+    let hook: AnalyzeHook = std::sync::Arc::new(move |_, _, _, _| {
         let _ = started_tx.send(());
         std::thread::sleep(Duration::from_millis(millis));
         Ok(stats)
     });
     (hook, started_rx)
+}
+
+/// A server started with a configured `db` (the `config.toml` db), switchable
+/// across harnesses.
+fn synthetic_config_with_config_db(
+    dir: &Path,
+    config_db: PathBuf,
+    analyze: AnalyzeHook,
+) -> WebStateConfig {
+    let mut config = synthetic_config_with_analyze(dir, None, false, analyze);
+    config.config_db = Some(config_db);
+    config
+}
+
+/// A minimal store stamped for one harness, enough for the harness guard.
+fn seed_empty_store_as(db_path: &Path, harness: &str) {
+    let mut store = Store::open(db_path, OpenMode::ReadWrite).unwrap();
+    store.set_meta("harness", harness).unwrap();
+}
+
+/// With a configured `db`, a switched harness must resolve to its OWN store:
+/// the config db path is never opened, and a missing own store is answered
+/// (`store_not_found`) instead of materialized by the worker's ReadWrite open.
+#[test]
+fn integration_config_db_never_leaks_into_a_switched_harness_analyze() {
+    let dir = ScratchDir::new("saniwalens-web-int", "config-db-gate-analyze");
+    let config_db = dir.join("claude-from-config.db");
+    assert!(!config_db.exists(), "precondition: the config db is absent");
+
+    // Mimics `cli::run_analyze`: opens whichever path the resolution handed
+    // over with ReadWrite, so the test observes the resolved path itself.
+    let hook: AnalyzeHook = Arc::new(|_, _, db: &Path, _| {
+        Store::open(db, OpenMode::ReadWrite)?;
+        Ok(AnalyzeStats {
+            sessions: 0,
+            skipped: 0,
+            spans_total: 0,
+            surface_count: 0,
+            denials: 0,
+        })
+    });
+    let config = synthetic_config_with_config_db(&dir, config_db.clone(), hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    // Scenario: the switched harness has no store of its own -> an explicit
+    // not-found, and the config db path stays untouched.
+    let body = serde_json::to_vec(&serde_json::json!({ "harness": "opencode" })).unwrap();
+    let resp = post_analyze(addr, &token, &body);
+    assert_eq!(resp.status, 404, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "store_not_found");
+    assert!(
+        !config_db.exists(),
+        "the config db path was materialized by a switched harness"
+    );
+
+    // Scenario: with its OWN store present, the switched harness analyzes
+    // into its own store, still never touching the config db path.
+    let own_db = dir
+        .join("state")
+        .join("saniwalens")
+        .join("saniwalens-opencode.db");
+    seed_empty_store_as(&own_db, "opencode");
+    let resp = post_analyze(addr, &token, &body);
+    assert_eq!(resp.status, 202, "{}", String::from_utf8_lossy(&resp.body));
+    let job_id = resp.json()["job_id"].as_str().expect("job_id").to_string();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while handle.state().jobs.is_done(&job_id) != Some(true) {
+        assert!(Instant::now() < deadline, "opencode analyze never finished");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        !config_db.exists(),
+        "the config db path was touched by a switched harness"
+    );
+    assert!(
+        own_db.exists(),
+        "the switched harness analyzed its own store"
+    );
+
+    handle.shutdown();
+}
+
+/// The configured `db` serves the default harness as before: a switched
+/// harness's plan must follow the same resolution rule and refuse its own
+/// missing store instead of planning against the configured (claude) store.
+#[test]
+fn integration_config_db_never_leaks_into_a_switched_harness_plan() {
+    let dir = ScratchDir::new("saniwalens-web-int", "config-db-gate-plan");
+    let config_db = dir.join("claude-from-config.db");
+    seed_empty_store_as(&config_db, "claude");
+
+    let hook: AnalyzeHook = Arc::new(|_, _, _, _| {
+        Ok(AnalyzeStats {
+            sessions: 0,
+            skipped: 0,
+            spans_total: 0,
+            surface_count: 0,
+            denials: 0,
+        })
+    });
+    let config = synthetic_config_with_config_db(&dir, config_db.clone(), hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+    let body = serde_json::to_vec(&serde_json::json!({ "harness": "opencode" })).unwrap();
+    let resp = send_http(
+        addr,
+        "POST",
+        "/api/optimize/plan",
+        &[
+            ("Origin", origin.as_str()),
+            ("X-Saniwalens-Token", &token),
+            ("Content-Type", "application/json"),
+        ],
+        &body,
+    );
+    // The switched harness's own store is absent: refuse before any job
+    // starts, rather than opening the configured claude store in the worker.
+    assert_eq!(resp.status, 404, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "store_not_found");
+    assert_eq!(
+        handle.state().jobs.len(),
+        0,
+        "a refused plan must not claim a job"
+    );
+
+    handle.shutdown();
 }
 
 /// An open SSE stream: headers already consumed, body chunks read incrementally
@@ -1889,6 +2079,273 @@ fn integration_analyze_open_sse_exits_cleanly_on_shutdown() {
         "shutdown with an open SSE stream took too long: {:?}",
         started.elapsed()
     );
+}
+
+/// A worker that panics must still ground the job at the safe error terminal
+/// and release the per-harness in-flight guard: the stream ends with `error`
+/// (no internal panic detail) and the next run on the same harness starts.
+#[test]
+fn integration_analyze_worker_panic_still_delivers_error_terminal() {
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-panic");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+
+    let hook: AnalyzeHook = Arc::new(|_, _, _, _| -> Result<AnalyzeStats, anyhow::Error> {
+        panic!("synthetic analyze panic");
+    });
+    let config = synthetic_config_with_analyze(&dir, Some(db), false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let first = post_analyze(addr, &token, b"{}");
+    assert_eq!(
+        first.status,
+        202,
+        "{}",
+        String::from_utf8_lossy(&first.body)
+    );
+    let job_id = first.json()["job_id"].as_str().expect("job_id").to_string();
+
+    // Poll for the terminal instead of sleeping: a panicking worker without
+    // the guard would never get there and the deadline fails the test.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if handle.state().jobs.is_done(&job_id) == Some(true) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "panicking worker never reached a terminal event"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // The SSE stream ends with the safe error terminal, no panic detail.
+    let mut sse = open_sse(addr, &token, &job_id);
+    let chunks = read_sse_chunks(&mut sse);
+    let last = String::from_utf8_lossy(&chunks[chunks.len() - 1]);
+    assert!(last.contains("event: error"), "{last}");
+    assert!(last.contains("\"status\":\"error\""), "{last}");
+    assert!(
+        !last.contains("synthetic"),
+        "the panic detail must not reach the stream: {last}"
+    );
+
+    // The in-flight guard is released: the next run on the same harness starts.
+    let second = post_analyze(addr, &token, b"{}");
+    assert_eq!(
+        second.status,
+        202,
+        "{}",
+        String::from_utf8_lossy(&second.body)
+    );
+
+    handle.shutdown();
+}
+
+/// A failed analyze reaches the page as a classified failure with the next
+/// step, and the home directory in the raw error never rides the wire.
+#[test]
+fn integration_analyze_failure_frame_carries_a_redacted_classified_failure() {
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-failure-frame");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+    let home = dir.display().to_string();
+    let raw_home = home.clone();
+    let hook: AnalyzeHook = Arc::new(move |_, _, _, _| -> Result<AnalyzeStats, anyhow::Error> {
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "synthetic missing");
+        Err(anyhow::Error::new(missing).context(format!(
+            "read transcripts under {raw_home}/projects/synth-alpha"
+        )))
+    });
+    let config = synthetic_config_with_analyze(&dir, Some(db), false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let accepted = post_analyze(addr, &token, b"{}");
+    assert_eq!(accepted.status, 202);
+    let job_id = accepted.json()["job_id"].as_str().unwrap().to_string();
+
+    let mut sse = open_sse(addr, &token, &job_id);
+    let chunks = read_sse_chunks(&mut sse);
+    let last = String::from_utf8_lossy(&chunks[chunks.len() - 1]).to_string();
+    assert!(last.contains("event: error"), "{last}");
+    let data_line = last
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .expect("data line");
+    let data: serde_json::Value = serde_json::from_str(data_line).unwrap();
+    assert_eq!(data["failure"]["category"], "input_unreadable", "{data}");
+    assert_eq!(data["failure"]["action"], "check_inputs", "{data}");
+    assert_eq!(data["failure"]["retryable"], true, "{data}");
+    let cause = data["failure"]["cause"].as_str().unwrap();
+    assert!(cause.contains("[home]"), "{cause}");
+    assert!(cause.contains("synthetic missing"), "{cause}");
+    assert!(
+        !last.contains(&home),
+        "the home path must not ride the wire: {last}"
+    );
+
+    handle.shutdown();
+}
+
+/// A store another process holds a write lock on classifies as `store_busy`
+/// from the real SQLite error the store open returns, not from its wording.
+#[test]
+fn integration_a_locked_store_fails_analyze_as_store_busy() {
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-store-busy");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+    // The run opens the store only once the lock is held: the accept path
+    // reads the store too, and must not be the one that waits out the lock.
+    let (locked_tx, locked_rx) = mpsc::channel::<()>();
+    let locked_rx = std::sync::Mutex::new(locked_rx);
+    let hook: AnalyzeHook = Arc::new(move |_, _, db: &Path, _| {
+        let _ = locked_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        Store::open(db, OpenMode::ReadWrite)?;
+        Ok(AnalyzeStats {
+            sessions: 0,
+            skipped: 0,
+            spans_total: 0,
+            surface_count: 0,
+            denials: 0,
+        })
+    });
+    let config = synthetic_config_with_analyze(&dir, Some(db.clone()), false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let accepted = post_analyze(addr, &token, b"{}");
+    assert_eq!(accepted.status, 202);
+    let job_id = accepted.json()["job_id"].as_str().unwrap().to_string();
+    let holder = rusqlite::Connection::open(&db).unwrap();
+    holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+    locked_tx.send(()).unwrap();
+    let mut sse = open_sse(addr, &token, &job_id);
+    let chunks = read_sse_chunks(&mut sse);
+    let last = String::from_utf8_lossy(&chunks[chunks.len() - 1]).to_string();
+    holder.execute_batch("COMMIT;").unwrap();
+
+    assert!(last.contains("event: error"), "{last}");
+    assert!(last.contains("\"category\":\"store_busy\""), "{last}");
+    assert!(last.contains("\"action\":\"wait_and_retry\""), "{last}");
+    assert!(!last.contains(&db.display().to_string()), "{last}");
+
+    handle.shutdown();
+}
+
+/// While one job runs, 32 other jobs complete and push it past the history
+/// cap. The running job's record must survive the churn and its terminal
+/// event must still reach a subscriber that joined before it.
+#[test]
+fn integration_running_job_survives_thirty_two_completed_evictions() {
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-evict-running");
+
+    // The claude run blocks until released; every opencode run returns at
+    // once. Startup auto-refresh (not armed) takes the instant path too.
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let (blocked_tx, blocked_rx) = mpsc::channel::<()>();
+    let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let armed_for_hook = Arc::clone(&armed);
+    let stats = AnalyzeStats {
+        sessions: 1,
+        skipped: 0,
+        spans_total: 0,
+        surface_count: 0,
+        denials: 0,
+    };
+    // `Receiver` is not `Sync`; the per-harness exclusion means only one
+    // claude worker ever locks it, so the mutex never contends.
+    let go_rx = std::sync::Mutex::new(go_rx);
+    let hook: AnalyzeHook = Arc::new(move |harness: &Harness, _: Option<PathBuf>, _: &Path, _| {
+        if armed_for_hook.load(std::sync::atomic::Ordering::SeqCst)
+            && matches!(harness, Harness::Claude)
+        {
+            let _ = blocked_tx.send(());
+            let _ = go_rx
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .recv();
+        }
+        Ok(stats)
+    });
+    let config = synthetic_config_with_analyze(&dir, None, false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    // Startup refresh runs the instant path; wait for it to leave claude free.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while handle.state().jobs.is_in_flight(Harness::Claude) {
+        assert!(Instant::now() < deadline, "startup refresh never finished");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    armed.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // The long-running claude job.
+    let running = post_analyze(addr, &token, b"{}");
+    assert_eq!(
+        running.status,
+        202,
+        "{}",
+        String::from_utf8_lossy(&running.body)
+    );
+    let running_id = running.json()["job_id"]
+        .as_str()
+        .expect("job_id")
+        .to_string();
+    blocked_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the claude worker entered the blocking hook");
+
+    // Its subscriber joins before the churn.
+    let mut sse = open_sse(addr, &token, &running_id);
+    assert_eq!(sse.status, 200);
+
+    // 32 opencode jobs complete one by one (per-harness exclusion), pushing
+    // the history past the cap while the claude job still runs.
+    for i in 0..32 {
+        let body = serde_json::to_vec(&serde_json::json!({ "harness": "opencode" })).unwrap();
+        let resp = post_analyze(addr, &token, &body);
+        assert_eq!(
+            resp.status,
+            202,
+            "opencode job {i} refused: {}",
+            String::from_utf8_lossy(&resp.body)
+        );
+        let job_id = resp.json()["job_id"].as_str().expect("job_id").to_string();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while handle.state().jobs.is_done(&job_id) != Some(true) {
+            assert!(Instant::now() < deadline, "opencode job {i} never finished");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    // The running job's record survived the eviction churn.
+    assert_eq!(
+        handle.state().jobs.is_done(&running_id),
+        Some(false),
+        "the running job's record was evicted"
+    );
+
+    // Release the running job; its terminal must reach the early subscriber.
+    let _ = go_tx.send(());
+    let chunks = read_sse_chunks(&mut sse);
+    let last = String::from_utf8_lossy(&chunks[chunks.len() - 1]);
+    assert!(last.contains("event: done"), "{last}");
+    assert_eq!(handle.state().jobs.is_done(&running_id), Some(true));
+
+    handle.shutdown();
 }
 
 // ---- Slice 3 Task 2: config.toml GUI editor ----
@@ -2337,6 +2794,185 @@ fn integration_optimize_asset_served_with_safe_ui_contract() {
     assert_eq!(i18n.status, 200);
     let dict = String::from_utf8(i18n.body.clone()).expect("i18n.js is UTF-8");
     assert!(dict.contains("\"nav.optimize\""), "optimize nav tab key");
+
+    handle.shutdown();
+}
+
+/// Split SSE chunks into `(event, data)` frames in stream order.
+fn sse_frames(chunks: &[Vec<u8>]) -> Vec<(String, serde_json::Value)> {
+    let text: String = chunks
+        .iter()
+        .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+        .collect();
+    text.split("\n\n")
+        .filter_map(|frame| {
+            let mut event = None;
+            let mut data = None;
+            for line in frame.lines() {
+                if let Some(name) = line.strip_prefix("event: ") {
+                    event = Some(name.trim().to_string());
+                } else if let Some(payload) = line.strip_prefix("data: ") {
+                    data = serde_json::from_str(payload.trim()).ok();
+                }
+            }
+            Some((event?, data?))
+        })
+        .collect()
+}
+
+fn wait_done(handle: &ServerHandle, job_id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while handle.state().jobs.is_done(job_id) != Some(true) {
+        assert!(Instant::now() < deadline, "job {job_id} never finished");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The analyze job streams `started → progress* → done`, and its progress
+/// frames carry the stages and counts the pipeline reported.
+#[test]
+fn integration_analyze_streams_stage_progress_between_started_and_done() {
+    use saniwalens::core::progress::{ProgressUpdate, Stage};
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-progress-order");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+
+    let hook: AnalyzeHook = Arc::new(|_, _, _, progress| {
+        for done in 0..=3 {
+            progress.report(ProgressUpdate::counted(Stage::Read, done, 3));
+        }
+        progress.report(ProgressUpdate::stage(Stage::Surfaces));
+        progress.report(ProgressUpdate::stage(Stage::Store));
+        Ok(AnalyzeStats {
+            sessions: 3,
+            skipped: 0,
+            spans_total: 7,
+            surface_count: 2,
+            denials: 0,
+        })
+    });
+    let config = synthetic_config_with_analyze(&dir, Some(db), false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let resp = post_analyze(addr, &token, b"{}");
+    assert_eq!(resp.status, 202, "{}", String::from_utf8_lossy(&resp.body));
+    let job_id = resp.json()["job_id"].as_str().expect("job_id").to_string();
+    wait_done(&handle, &job_id);
+
+    let mut sse = open_sse(addr, &token, &job_id);
+    let frames = sse_frames(&read_sse_chunks(&mut sse));
+    let names: Vec<&str> = frames.iter().map(|(event, _)| event.as_str()).collect();
+    assert_eq!(names.first(), Some(&"started"), "{names:?}");
+    assert_eq!(names.last(), Some(&"done"), "{names:?}");
+    assert!(
+        names[1..names.len() - 1]
+            .iter()
+            .all(|name| *name == "progress"),
+        "{names:?}"
+    );
+    let stages: Vec<&str> = frames
+        .iter()
+        .filter(|(event, _)| event == "progress")
+        .filter_map(|(_, data)| data["stage"].as_str())
+        .collect();
+    assert_eq!(stages.first(), Some(&"read"), "{stages:?}");
+    assert!(stages.contains(&"surfaces"), "{stages:?}");
+    assert_eq!(stages.last(), Some(&"store"), "{stages:?}");
+    let read = frames
+        .iter()
+        .find(|(_, data)| data["stage"] == "read")
+        .expect("a read frame");
+    assert_eq!(read.1["total"], 3);
+    let done = &frames.last().unwrap().1;
+    assert_eq!(done["stats"]["sessions"], 3);
+    assert_eq!(done["stats"]["spans_total"], 7);
+    assert_eq!(done["stats"]["surface_count"], 2);
+
+    handle.shutdown();
+}
+
+/// A stage that reports nothing for several seconds still streams heartbeat
+/// `progress` frames, restating the stage, so the stream is never silent for
+/// more than 2s as a live reader sees it; none of the beats stay in the
+/// replay history.
+#[test]
+fn integration_a_slow_analyze_stage_streams_heartbeats() {
+    use saniwalens::core::progress::{ProgressUpdate, Stage};
+    let dir = ScratchDir::new("saniwalens-web-int", "analyze-heartbeat");
+    let db = dir.join("store.db");
+    seed_synthetic_store(&db);
+
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let hook: AnalyzeHook = Arc::new(move |_, _, _, progress| {
+        progress.report(ProgressUpdate::stage(Stage::Store));
+        let _ = entered_tx.lock().unwrap().send(());
+        std::thread::sleep(Duration::from_millis(5000));
+        Ok(AnalyzeStats {
+            sessions: 0,
+            skipped: 0,
+            spans_total: 0,
+            surface_count: 0,
+            denials: 0,
+        })
+    });
+    let config = synthetic_config_with_analyze(&dir, Some(db), false, hook);
+    let handle = ServerHandle::spawn(config, 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let resp = post_analyze(addr, &token, b"{}");
+    assert_eq!(resp.status, 202, "{}", String::from_utf8_lossy(&resp.body));
+    let job_id = resp.json()["job_id"].as_str().expect("job_id").to_string();
+    entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the worker entered the slow stage");
+    let mut sse = open_sse(addr, &token, &job_id);
+    // Time each frame as it arrives on the socket: the gap a live reader
+    // sees is the server's guarantee, independent of any client repaint.
+    let mut timed: Vec<(Instant, String, serde_json::Value)> = Vec::new();
+    loop {
+        let chunk = read_one_sse_chunk(&mut sse);
+        let at = Instant::now();
+        let frames = sse_frames(&[chunk]);
+        let terminal = frames
+            .iter()
+            .any(|(event, _)| event == "done" || event == "error");
+        timed.extend(frames.into_iter().map(|(event, data)| (at, event, data)));
+        if terminal {
+            break;
+        }
+    }
+    let worst = timed
+        .windows(2)
+        .map(|pair| pair[1].0 - pair[0].0)
+        .max()
+        .expect("more than one frame");
+    let summary: Vec<(&String, &serde_json::Value)> =
+        timed.iter().map(|(_, event, data)| (event, data)).collect();
+    assert!(
+        worst <= Duration::from_secs(2),
+        "the stream went silent for {worst:?}: {summary:?}"
+    );
+    let beats: Vec<&serde_json::Value> = timed
+        .iter()
+        .filter(|(_, event, data)| event == "progress" && data["heartbeat"] == true)
+        .map(|(_, _, data)| data)
+        .collect();
+    assert!(beats.len() >= 2, "too few heartbeats in {summary:?}");
+    assert!(beats.iter().all(|beat| beat["stage"] == "store"));
+    assert!(beats[0]["elapsed_ms"].as_u64().unwrap() >= 1500);
+
+    let mut replay = open_sse(addr, &token, &job_id);
+    let replayed = sse_frames(&read_sse_chunks(&mut replay));
+    assert!(
+        replayed.iter().all(|(_, data)| data["heartbeat"] != true),
+        "heartbeats leaked into the replay history: {replayed:?}"
+    );
 
     handle.shutdown();
 }
