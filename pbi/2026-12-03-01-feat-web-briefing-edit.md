@@ -248,9 +248,12 @@ grep -n "briefing\|directives" src/web/assets/optimize.js | head -20
   確認、413 不変条件を残差ケース付きの実態に修正、差分ヘルパーの
   新モジュール名 `briefing-diff.js` を反映）。
 - [x] コードレビュー完了（タスクレビュー + ブランチ全体レビュー）
-  証拠: Task 1／Task 2／修正ラウンドのタスクレビューはすべて Approved
-  （指摘 minor は仕上げタスクで消化）。ブランチ全体レビューは本タスクの
-  直後に実施する（コントローラがその結果で最終確認）。
+  証拠: Task 1／Task 2／修正ラウンド／Task 3 のタスクレビューはすべて
+  Approved（Critical・Important 0。`copy` 移動の指摘は反証により取り下げ）。
+  ブランチ全体レビュー（`2394eb7..b9a6217`、11 コミット）も完了:
+  spec と実装の最終突合・継ぎ目・セキュリティ不変点・保留案件の裁定を実施し、
+  指摘は docs 1 文字の修正（U+2014 → U+2015）のみ、残り 4 件は後続 PBI
+  行きと裁定。
 - [x] リファクタリング完了（グリーン後）
   証拠: 差分ヘルパー 2 関数と行上限定数を import ゼロの純モジュール
   `src/web/assets/briefing-diff.js` に分離（optimize.js / app.js は

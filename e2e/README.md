@@ -103,7 +103,7 @@ browser, no `npm install`, seconds to run:
 Only `i18n.js` and `briefing-diff.js` are imported; every other asset is
 syntax-checked only, because they touch the DOM or run side effects and
 cannot load under plain Node. No `package.json` may ever be added under
-`src/web/assets` — the assets are embedded with `include_str!` and stay
+`src/web/assets` ― the assets are embedded with `include_str!` and stay
 buildless.
 
 **Scope decision (GLOSSARY):** beyond the `DICTIONARIES` en/ja key sets, the
