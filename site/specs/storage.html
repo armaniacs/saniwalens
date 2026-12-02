@@ -371,7 +371,7 @@ CREATE TABLE meta (
 -- it and joins the project so a query need not know the encoding. The view
 
 
--- statement is generated from `EVENT_ENCODING` (`store.rs`) ― the table below
+-- statement is generated from `EVENT_ENCODING` (`store/mod.rs`) ― the table below
 
 
 -- is the definition, the view is a projection of it.
@@ -399,7 +399,7 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <h3>Indexes are the planner&#x27;s choices</h3>
 <p>A declared index is an option handed to SQLite&#x27;s planner, not behavior: it never</p>
 <p>changes what a query returns, only how rows are reached. Indexes are declared in</p>
-<p><code>INDEX_SCHEMA</code> (<code>store.rs</code>; the DDL above mirrors it) and reconciled into every</p>
+<p><code>INDEX_SCHEMA</code> (<code>store/mod.rs</code>; the DDL above mirrors it) and reconciled into every</p>
 <p>existing store on the next ReadWrite open, so adding one is non-migrating:</p>
 <p><code>SCHEMA_VERSION</code> does not move. ReadOnly opens (<code>--frozen</code>, <code>sql</code>) cannot create</p>
 <p>it, so a store not opened read-write since the declaration keeps scanning.</p>
@@ -426,7 +426,7 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <p>category rides in <code>surface_id</code>, its excerpt in <code>source</code>, the originating tool in</p>
 <p><code>model</code>; <code>file_edit</code> keeps the basename in <code>surface_id</code> and the full path in</p>
 <p><code>target</code>; a prompt&#x27;s behavioral class rides in <code>source</code>. That mapping is defined</p>
-<p><strong>once</strong>, in <code>EVENT_ENCODING</code> (<code>store.rs</code>), and everything derives from it: the</p>
+<p><strong>once</strong>, in <code>EVENT_ENCODING</code> (<code>store/mod.rs</code>), and everything derives from it: the</p>
 <p><code>tool_errors</code> view is generated from the table, readers take column names from</p>
 <p>it (<code>encoding_column</code>), and the writer&#x27;s <code>INSERT</code> columns for <code>tool_error</code> and</p>
 <p><code>prompt</code> are spelled from it. The work-event writer is the one place that fills</p>
@@ -451,6 +451,22 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <p>error-prone than re-parsing raw transcripts. <code>sql</code> opens the db read-only</p>
 <p>(<code>Store::open(path, OpenMode::ReadOnly)</code>), and views like <code>tool_errors</code> keep</p>
 <p>queries clean despite the column overloading.</p>
+<p>Both JSON query surfaces (<code>--format json</code>, the web <code>/api/sql</code>) bound what one</p>
+<p>query turns into a response on two axes: rows (<code>--limit</code>, web <code>limit</code>) and</p>
+<p>cumulative raw-cell bytes (<code>JSON_ROW_BYTE_CAP</code>, 8 MiB, in <code>store/mod.rs</code>).</p>
+<p>The byte cap exists because a single wide scalar expression</p>
+<p>(<code>printf(&#x27;%0100000000d&#x27;,1)</code>) completes in fewer opcodes than the progress</p>
+<p>handler fires, so only a byte budget bounds one query&#x27;s materialization; the</p>
+<p>cap is judged on the stored cell bytes before a row is converted, so the</p>
+<p>crossing row is dropped without ever being materialized as JSON. The crossing</p>
+<p>row is dropped like the row-limit sentinel, and the same <code>truncated</code></p>
+<p>flag reports either cut. SQLite error text shown in web responses is scrubbed</p>
+<p>of local paths in layers ― the resolved store path replaced verbatim</p>
+<p>(<code>[store]</code>), the home directory replaced verbatim (<code>[home]</code>, which survives</p>
+<p>whitespace inside a path), whole path-shaped tokens masked (<code>[path]</code>), and an</p>
+<p>embedded path after punctuation cut from its separator, plus the</p>
+<p>slash-bearing continuation of a whitespace-split path ― because the error</p>
+<p>wording is SQLite&#x27;s to change, not ours.</p>
 <p><code>attrs_json</code> is the additive escape hatch: a new event kind or surface attribute</p>
 <p>lands there without a migration, and graduates to a column only if reports query</p>
 <p>it often. That is what keeps &quot;add a new surface&quot; non-migrating.</p>
@@ -481,6 +497,12 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <p>owned by another account is left alone, since re-moding it is not this</p>
 <p>process&#x27;s call and refusing to run over it would break a store legitimately</p>
 <p>created under another user.</p>
+<p>Being unable to narrow the store is not swallowed: the PermissionDenied case</p>
+<p>(where a foreign-owned, group/world-readable store is in place) warns on</p>
+<p>stderr and continues, and a directory or store file that already carries</p>
+<p>group/other bits warns the same way. The posture is &quot;warn, never silently</p>
+<p>inherit&quot;: the tool does not refuse to run (that would break the legitimate</p>
+<p>cross-user case above), but the privacy degradation is always visible.</p>
 <h2>Surface identity, scope, and the effective join</h2>
 <p><code>surfaces</code> is keyed <code>(kind, id, scope, project)</code> because the same logical</p>
 <p>surface can be installed globally and in <strong>any number of projects</strong> (e.g. a</p>
@@ -524,12 +546,16 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <p>schedule, and once a transcript is gone the rows extracted from it are the only</p>
 <p>record of that session. An upgrade may therefore never resolve schema drift by</p>
 <p>asking for the file to be deleted; <code>Store::open</code> migrates in place (<code>migrate</code> in</p>
-<p><code>store.rs</code>).</p>
+<p><code>store/mod.rs</code>).</p>
 <p>The declared schema is the single source of truth for the target shape: it is</p>
 <p>applied to a scratch in-memory database, read back through</p>
 <p><code>PRAGMA table_info</code>, and the live store is reconciled against that. Adding a</p>
 <p>column to the declaration is the whole of a routine migration; there is no</p>
-<p>parallel list of ALTER statements to keep in step.</p>
+<p>parallel list of ALTER statements to keep in step. Every table the declaration</p>
+<p>names must be classified in the migration&#x27;s convergence lists (<code>MIGRATED</code> /</p>
+<p><code>REBUILT</code> in <code>store/mod.rs</code>); a declared table missing from both fails the migration</p>
+<p>naming it, because a silently unclassified table would never be reconciled and</p>
+<p>its next added column would break every existing store at <code>INSERT</code> time.</p>
 <p>Drift is reconciled per object by what that object costs to lose:</p>
 <ul>
 <li><code>sessions</code>, <code>events</code>, <code>ingested_files</code>, <code>meta</code> hold history, so a missing</li>
@@ -567,6 +593,12 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 <p>would collide with its own <code>CREATE</code> on the second open.</p>
 <p>The whole migration runs in one transaction, so a bail partway never leaves a</p>
 <p>half-migrated store.</p>
+<p>The version check is part of that atomicity: the guard reads <code>user_version</code></p>
+<p>inside the same <code>BEGIN IMMEDIATE</code> transaction that stamps it, so a newer build</p>
+<p>cannot slip its DDL past the guard in the window between check and stamp. The</p>
+<p>read-write open sets a busy timeout (5 s) before migrating, so a concurrent</p>
+<p>opener waits briefly and surfaces a clear lock error instead of failing with a</p>
+<p>bare <code>database is locked</code>; the read-only path sets none.</p>
 <p><code>PRAGMA user_version</code> carries <code>SCHEMA_VERSION</code>. Reconciliation only ever adds,</p>
 <p>so routine additive changes do not bump it; it exists for what reconciliation</p>
 <p>cannot express. A store stamped <strong>newer</strong> than this build is refused rather than</p>

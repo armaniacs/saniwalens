@@ -290,7 +290,13 @@
 <p><code>ctx_growth</code>/<code>ctx_start</code>/<code>ctx_peak</code> keep their meaning. If <code>tokensIn</code></p>
 <p>already includes cache reads this overstates the floor; the <code>overhead</code></p>
 <p>reconciliation (<code>surfaces.md</code>) is the honest check, and this paragraph is</p>
-<p>where the assumption is versioned when kilocode documents it.</p>
+<p>where the assumption is versioned when kilocode documents it. The numeric</p>
+<p>fields pass through the same ingestion-boundary clamp as the Claude</p>
+<p>transcript (<code>session-format.md</code>, <code>MAX_REALISTIC_TOKENS</code>), and type-invalid</p>
+<p>values (negative, float) read as 0 with the drop counted ― the drop</p>
+<p>accounting is identical across all three harnesses. A task file whose</p>
+<p>bytes are not valid UTF-8 is read lossily with a single stderr warning</p>
+<p>instead of failing the whole analyze.</p>
 <h2>Project root (the cwd field, then a stated heuristic)</h2>
 <p>The format does carry a cwd-style field: every <code>execute_command</code> input carries</p>
 <p><code>cwd</code> (640 of 754 measured rows), and every task that carries one names</p>

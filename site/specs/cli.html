@@ -66,9 +66,9 @@
   <main id="main">
     <h1>CLI Specification</h1>
 <p>The CLI is the user&#x27;s surface onto the stages (<code>architecture.md</code>): <code>analyze</code></p>
-<p>populates the store, the <strong>views</strong> and <code>sql</code> read it, and <code>optimize</code> hands the</p>
-<p>findings to the harness&#x27;s advisor session. This spec defines the command</p>
-<p>contract and the reporting model; exact flag spellings live with the</p>
+<p>populates the store, the <strong>views</strong>, <code>sql</code>, and <code>web</code> read it, and <code>optimize</code></p>
+<p>hands the findings to the harness&#x27;s advisor session. This spec defines the</p>
+<p>command contract and the reporting model; exact flag spellings live with the</p>
 <p>implementation and stay in sync via <code>.claude/rules/spec-sync.md</code>.</p>
 <h2><code>analyze</code> ― populate the store</h2>
 <pre><code>
@@ -192,8 +192,11 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p><code>optimize</code> always had (<code>architecture.md</code>). With <code>ingested_files</code> skipping</p>
 <p>unchanged transcripts (<code>storage.md</code>), an up-to-date store costs one stat per</p>
 <p>transcript. The refresh reuses the roots recorded in <code>meta</code> (<code>projects_dir</code>),</p>
-<p>and a missing db is simply created ― &quot;absent db&quot; is an error only for <code>sql</code>.</p>
-<p><code>--frozen</code> suppresses the refresh and reads the store as-is.</p>
+<p>and a missing db is simply created ― &quot;absent db&quot; is an error only for <code>sql</code> and</p>
+<p><code>--frozen</code>. <code>--frozen</code> suppresses the refresh and reads the store as-is through</p>
+<p>the read-only seam (no create, no chmod, no migration): every command that</p>
+<p>accepts <code>--frozen</code> opens the store <code>ReadOnly</code>, so a frozen run on an absent db</p>
+<p>is a named error, never a silently created empty store.</p>
 <p>Every read prints a <strong>one-line freshness header on stderr</strong> (stdout stays clean</p>
 <p>for pipes): what was refreshed, or ― under <code>--frozen</code> / <code>sql</code> ― how old the</p>
 <p>store is, with a re-analyze hint once it is older than a day.</p>
@@ -243,7 +246,7 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 </tr>
 <tr>
 <th scope="row"><code>waste</code></th scope="row">
-<td>Just the flagged opportunities (unused, costly+rare, always-on heavy, …) with their evidence and owning scope; <code>--scope</code> filters to one layer. Rows with an unknown <code>load_mode</code> label are excluded from routing and reported as a stderr warning plus JSON <code>unknown_load_modes {count, labels}</code> (see <code>surfaces.md</code>).</td>
+<td>Just the flagged opportunities (unused, costly+rare, always-on heavy, …) with their evidence and owning scope; <code>--scope</code> filters to one layer. Rows with an unknown <code>load_mode</code> label are excluded from routing and reported as a stderr warning plus JSON <code>unknown_load_modes {count, labels}</code> (see <code>surfaces.md</code>). Never-fires detection budgets the rule-vs-target glob matching and caps the read-target query (latest 5,000); a rule whose match budget is exhausted is excluded from never-fires detection and named in a stderr warning rather than reported as a (possibly wrong) verdict.</td>
 </tr>
 <tr>
 <th scope="row"><code>overhead</code></th scope="row">
@@ -300,6 +303,15 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p>pins the JSON. Each metric carries <code>reason</code> (see *Reporting honesty*), the</p>
 <p>serialized <code>UnavailableReason</code> enum, and <code>direction == &quot;unavailable&quot;</code> exactly</p>
 <p>when <code>reason</code> is not null.</p>
+<ul>
+<li>**<code>doctor</code>, <code>overhead</code>, <code>waste</code>, and <code>inventory</code>** likewise serialize from</li>
+</ul>
+<p>typed payload structs (<code>cli/views/doctor.rs</code>, <code>cli/views/overhead.rs</code>,</p>
+<p><code>cli/views/waste.rs</code>, <code>cli/views/inventory.rs</code>, with shared <code>WindowMeta</code> in</p>
+<p><code>cli/window.rs</code>) so CLI <code>--format json</code> and <code>saniwalens web</code>&#x27;s <code>/api/views/*</code></p>
+<p>endpoints share a single source (<code>web.md</code>). <code>waste</code>&#x27;s <code>cli_json</code> omits</p>
+<p><code>unresolved_rules</code> (CLI prints those on stderr) while <code>/api/views/waste</code></p>
+<p>exposes them in JSON.</p>
 <p><code>doctor</code>&#x27;s <code>--format</code> vocabulary is <code>table | json</code> only: <code>markdown</code> (and the</p>
 <p><code>md</code> shorthand the other views accept) is refused at the flag stage</p>
 <p>(<code>unknown --format &#x27;markdown&#x27; (table|json)</code>) before the refresh, the freshness</p>
@@ -332,6 +344,13 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p>It echoes the equivalent command line before running (e.g. `saniwalens</p>
 <p>--harness kilocode waste --scope global`) and again after the report. The</p>
 <p>reproducible artifact is that command line, not the session.</p>
+<p><strong>Dialog language.</strong> The interactive lines (questions, options, echoes) follow</p>
+<p>the resolved advisor language ― the same resolution <code>optimize</code> uses, so</p>
+<p><code>--language en</code> shows an English dialog and <code>--language ja</code> (or a Ja locale)</p>
+<p>shows the Japanese wording byte-for-byte. The dialog vocabulary is</p>
+<p>the store&#x27;s <code>GuideText</code> (<code>cli/views/guide.rs</code>); the flow code never branches on</p>
+<p>the language itself. Report output is unaffected (it is English-only by</p>
+<p>contract above).</p>
 <p><strong>Next step.</strong> <code>optimize</code> is not a menu item, but after each report the guide</p>
 <p>prints a next-step line with the matching scope (`saniwalens optimize --scope</p>
 <p>global`). The line is harness-aware: on a headless harness it carries</p>
@@ -347,12 +366,16 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p><strong>Config save.</strong> After the report the guide asks whether to save the used</p>
 <p>harness to <code>config.toml</code>: skip, set it as <code>default_harness</code>, or store it under a</p>
 <p>named <code>[profiles.&lt;name&gt;]</code> profile. The edit is line-preserving (only that line</p>
-<p>or section changes; comments and the rest stay untouched), and the guide shows</p>
+<p>or section changes; comments, the rest, and the file&#x27;s own line endings and</p>
+<p>trailing-newline presence stay untouched), and the guide shows</p>
 <p>the path and changed excerpt and asks for confirmation before writing. The write</p>
 <p>re-reads the file first and aborts with a conflict error if it changed since the</p>
 <p>dialog read it (last-writer-wins would silently drop the other edit). The</p>
 <p>replacement is an atomic rename through a pid-unique sibling temp file, so a</p>
-<p>mid-write kill leaves the old or the new config, never a truncation.</p>
+<p>mid-write kill leaves the old or the new config, never a truncation. The</p>
+<p>shared renderer&#x27;s full save contract ― endings, permissions, symlinks,</p>
+<p>cross-process conflicts ― is pinned once in <code>config-format.md</code> &quot;The tool&#x27;s own</p>
+<p><code>config.toml</code> ― save integrity&quot;.</p>
 <p><strong>Non-TTY.</strong> Explicit <code>tui</code> without both TTYs is refused with an error instead</p>
 <p>of blocking on unreadable prompts. A bare invocation without both TTYs falls</p>
 <p>through to clap, whose missing-subcommand error is what scripts see.</p>
@@ -361,8 +384,10 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p>the variable is test-only, unsupported, and must never be set by users.</p>
 <h3>Period ― narrow a report to a window of the history</h3>
 <p>The windowed report views take <code>--since</code> / <code>--until</code> / <code>--last</code>, so &quot;what did</p>
-<p>the agent cost last week&quot; is a flag, not a <code>sql</code> query. <code>analyze</code>, <code>sql</code>, and</p>
-<p><code>optimize</code> take none; they are whole-history by contract. Which commands are</p>
+<p>the agent cost last week&quot; is a flag, not a <code>sql</code> query. <code>analyze</code>, <code>sql</code>,</p>
+<p><code>optimize</code>, <code>tui</code>, <code>cleanup</code>, and <code>web</code> take none (<code>WHOLE_HISTORY</code> in</p>
+<p><code>tests/cli_help_golden.rs</code>); <code>web</code> selects time windows interactively per API</p>
+<p>request in the browser instead of fixing one on argv. Which commands are</p>
 <p>windowed is derived from the subcommand tree (a command carrying <code>--last</code>),</p>
 <p>never a hand-maintained list; <code>tests/cli_help_golden.rs</code> pins that partition</p>
 <p>beside the <code>--help</code> captures.</p>
@@ -385,9 +410,10 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <p>the shared period-flags group (<code>cli/window.rs</code>); trend&#x27;s pair keeps its own</p>
 <p>declaration so its pair-specific help survives.</p>
 <ul>
-<li><strong>Calendar bound.</strong> Every resolved instant must stay inside the calendar</li>
+<li><strong>Calendar bound.</strong> Every resolved instant must stay inside the calendar the</li>
 </ul>
-<p>chrono can express (<code>NaiveDate</code>, roughly ±262,000 years), checked once at the</p>
+<p>internal civil-calendar module (<code>src/time.rs</code>) can express (roughly</p>
+<p>±262,000 years), checked once at the</p>
 <p>resolve entry rather than trusted to the zone&#x27;s sign. A <code>--last</code> span that</p>
 <p>leaves it (e.g. <code>--last 100000000d</code>) gets the invalid-span error. A named day</p>
 <p>whose resolved midnight or last second leaves it gets the empty-window error</p>
@@ -432,7 +458,7 @@ saniwalens &lt;view&gt; [--scope global|project[:&lt;slug&gt;]] [--by &lt;bucket
 <li><strong>Unstamped sessions.</strong> Sessions the writer could not stamp (no observable</li>
 </ul>
 <p>start, empty <code>started_at</code>) are excluded from windowed <code>session_stats</code> /</p>
-<p><code>subagent_totals</code> (<code>store.rs</code>&#x27;s <code>&lt;&gt; &#x27;&#x27;</code> guard) rather than guessed into them;</p>
+<p><code>subagent_totals</code> (<code>store/mod.rs</code>&#x27;s <code>&lt;&gt; &#x27;&#x27;</code> guard) rather than guessed into them;</p>
 <p>without the flags they still count.</p>
 <ul>
 <li><strong>Index.</strong> Windowed readers that scan <code>events</code> go through <code>started_epoch</code>.</li>
@@ -586,12 +612,52 @@ saniwalens sql [&lt;query&gt;] [--format table|markdown|json] [--limit &lt;N&gt;
 <p>slice off as complete; the JSON payload keeps its bare-array shape. The SQL</p>
 <p>text itself (argument or stdin) is unbounded ― it is user-supplied input, not</p>
 <p>an amplification: only fetched rows balloon memory, and those are capped.</p>
+<h2><code>web</code> ― interactive local dashboard</h2>
+<pre><code>
+saniwalens web [--port &lt;PORT&gt;] [--no-open] [--frozen] [--db &lt;path&gt;]
+
+
+</code></pre>
+<p>Launches a local loopback-only HTTP server (<code>127.0.0.1:&lt;port&gt;</code>, default <code>0</code> for</p>
+<p>an OS-assigned ephemeral port) serving the embedded zero-build Web dashboard and</p>
+<p>typed JSON endpoints over the SQLite store. Full HTTP, security, API, and UI</p>
+<p>contracts live in <code>web.md</code> (<code>src/web/</code>).</p>
+<ul>
+<li><strong>Global flags &amp; language.</strong> <code>--harness</code>, <code>--profile</code>, and <code>--language</code></li>
+</ul>
+<p>resolve through the same precedence chain as every other command; resolved</p>
+<p><code>language</code> (<code>en</code> | <code>ja</code>, via flag, <code>config.toml</code>, or OS locale) drives the Web</p>
+<p>GUI&#x27;s initial UI language, with live <code>EN / JA</code> toggling in the browser.</p>
+<ul>
+<li>**Freshness &amp; <code>--frozen</code>.** Startup opens the store through</li>
+</ul>
+<p><code>Session::open_read</code> ― running incremental <code>analyze</code> first unless <code>--frozen</code></p>
+<p>is set ― then drops the <code>Session</code> so each HTTP handler opens</p>
+<p><code>OpenMode::ReadOnly</code> independently. Under <code>--frozen</code>, an absent store fails</p>
+<p>immediately with a non-zero exit before any listener binds.</p>
+<ul>
+<li>**Explicit <code>--db</code>.** Locks the server to that single database file and disables</li>
+</ul>
+<p>live harness switching (<code>harness_switchable: false</code>; requests naming another</p>
+<p>harness fail with <code>409 Conflict</code>).</p>
+<ul>
+<li><strong>Whole-history CLI.</strong> <code>web</code> takes no <code>--last</code> / <code>--since</code> / <code>--until</code> flags</li>
+</ul>
+<p>(<code>WHOLE_HISTORY</code> in <code>tests/cli_help_golden.rs</code>); time windows are chosen</p>
+<p>interactively per API request.</p>
+<ul>
+<li><strong>Browser launch &amp; shutdown.</strong> Prints the authenticated launch URL carrying a</li>
+</ul>
+<p>single-use <code>#exchange=&lt;hex&gt;</code> fragment on stderr and opens the OS default</p>
+<p>browser unless <code>--no-open</code> is passed (a browser-launch failure is non-fatal).</p>
+<p>Installs <code>SIGINT</code> / <code>SIGTERM</code> handling before printing the URL so the server</p>
+<p>exits cleanly with status 0.</p>
 <h2><code>optimize</code> ― act on the findings with an advisor session</h2>
 <pre><code>
 saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global|project[:&lt;slug&gt;]]
 
 
-                [--frozen] [--print] [--verbose] [--timeout &lt;DURATION&gt;] [--apply]
+                [--directive &lt;note&gt;]... [--frozen] [--print] [--verbose] [--timeout &lt;DURATION&gt;] [--apply]
 
 
                 [--language en|ja]
@@ -607,15 +673,23 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <li><strong>Headless</strong> (<code>opencode run --format json</code>): streams only the agent&#x27;s text,</li>
 </ul>
 <p>logs raw tool output to a private file (<code>--verbose</code> restores the raw stream),</p>
-<p>and prints the plan without editing. The output opens with a proposal-only</p>
-<p>status line stating no files were changed, so a truncated read still shows it.</p>
+<p>and prints the plan without editing.</p>
 <p>The private log lives for the whole run. A failure keeps it and names it in the</p>
 <p>error; a success removes it (the raw stream may echo secrets) unless</p>
-<p><code>SANIWALENS_KEEP_RUN_LOG=1</code>. The child and heartbeat thread are torn down on</p>
-<p>every exit path (<code>cli/headless.rs</code>). <code>--timeout &lt;DURATION&gt;</code> (e.g. <code>30s</code>, <code>2m</code>,</p>
-<p><code>500ms</code>) bounds a headless run: on expiry the child is killed and reaped and</p>
-<p>the error names the raw log. It is off by default so a legitimately long run is</p>
-<p>not cut short.</p>
+<p><code>SANIWALENS_KEEP_RUN_LOG=1</code> ― a CLI opt-in only: the web plan flow keeps the</p>
+<p>log as a per-run parameter (it must read the log to extract the plan) and</p>
+<p>deletes it itself the moment the plan file carries the content, so the server</p>
+<p>process never rewrites its environment. Ingestion is bounded: a stream line or</p>
+<p>a whole run&#x27;s output past the run budget (<code>RUN_OUTPUT_BUDGET</code>, derived from</p>
+<p><code>PLAN_MAX_BYTES</code>) ends the run in a typed over-budget failure ― never a</p>
+<p>timeout ― and the log stops with it. The child and heartbeat thread are torn</p>
+<p>down on every exit path (<code>cli/headless.rs</code>). <code>--timeout &lt;DURATION&gt;</code> (e.g. <code>30s</code>, <code>2m</code>,</p>
+<p><code>500ms</code>) bounds a headless run (default <code>5m</code> when the flag is absent): on expiry the child is killed and reaped and</p>
+<p>the error names the raw log. The bound applies to the streamed quiet route and</p>
+<p>to the <code>--verbose</code> route alike; an explicit value is never silently discarded.</p>
+<p>The interactive direct route (which hands the terminal to the agent) carries no</p>
+<p>deadline and warns on stderr when an explicit <code>--timeout</code> names it. `--timeout</p>
+<p>0` keeps an unbounded wait, announced by the same warning.</p>
 <p><strong>Prompt shape.</strong> The session <strong>investigates autonomously to a conclusion</strong>: it</p>
 <p>pins down each root cause and proposes a concrete fix instead of handing the</p>
 <p>analysis back with &quot;which area do you want to start with?&quot;. It prioritises work</p>
@@ -628,16 +702,18 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <p>(<code>HarnessCopy</code>), not a constant, so the advisor identity, config locations, and</p>
 <p>raw-input pointers name the harness whose rows the briefing renders.</p>
 <p><strong>Language.</strong> <code>--language en|ja</code> (and the <code>language</code> config key, with the</p>
-<p>locale fallback beneath) switches the advisor&#x27;s output language. The</p>
-<p>instruction is one sentence from a single source</p>
-<p>(<code>AdvisorLanguage::instruction_sentence</code> in <code>core::optimize</code>, carried on</p>
-<p><code>HarnessCopy</code>); the briefing, headless, and apply instructions and the launch</p>
-<p>pointer all route through <code>instructions_for</code>, so every advisor-facing prompt</p>
-<p>carries it. Unset means English with no sentence, byte-identical to before;</p>
-<p>report tables stay English either way. The guided entry passes its <code>--language</code></p>
-<p>preset (or the file default) to the inline run. Fixed protocol tokens are never</p>
-<p>translated: the <code>y</code>/<code>n</code>/<code>q</code> choice lines, the display-recovery line, and the</p>
-<p>headless proposal-only status line, so the <code>y</code>/<code>n</code>/<code>q</code> parse contract is</p>
+<p>locale fallback beneath) switches the user-facing language for the <code>optimize</code></p>
+<p>advisor prompt, the <code>guide</code> TUI dialog, and the initial Web GUI (<code>web.md</code>);</p>
+<p>CLI report tables stay English. The advisor instruction is one sentence from a</p>
+<p>single source (<code>AdvisorLanguage::instruction_sentence</code> in <code>core::optimize</code>,</p>
+<p>carried on <code>HarnessCopy</code>); the briefing, headless, and apply instructions and</p>
+<p>the launch pointer all route through <code>instructions_for</code>, so every</p>
+<p>advisor-facing prompt carries it. Unset means English with no sentence,</p>
+<p>byte-identical to before. The guided entry passes its <code>--language</code> preset (or</p>
+<p>the file default) to the inline run, and <code>saniwalens web</code> passes the resolved</p>
+<p>language and source via <code>/api/meta</code>. Fixed protocol tokens are never translated:</p>
+<p>the <code>y</code>/<code>n</code>/<code>q</code> choice lines, the display-recovery line, and the headless</p>
+<p>proposal-only status line, so the <code>y</code>/<code>n</code>/<code>q</code> parse contract is</p>
 <p>language-independent. <code>optimize --verbose</code> names the deciding layer on stderr</p>
 <p>(<code>language: &lt;en|ja&gt; (decided by flag|config|locale|default)</code>), so prompt bytes</p>
 <p>are identical with or without the flag.</p>
@@ -668,6 +744,13 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <p>effort for evidence the store cannot hold (the real CLAUDE.md, rules, hooks).</p>
 <p>Embedding the headline and pointing at the queryable store is what stops the</p>
 <p>session re-deriving what <code>analyze</code> already computed.</p>
+<p><strong>User orders.</strong> <code>--directive &lt;note&gt;</code> (repeatable, up to 20) appends a `## User</p>
+<p>directives` section after the evidence, e.g. &quot;skills look unused but must stay</p>
+<p>enabled&quot;. Each note is collapsed to one line and capped at</p>
+<p><code>DIRECTIVE_MAX_CHARS</code>; blank notes vanish and overlong lists are refused, so the</p>
+<p>preview can be rebuilt with constraints without reshaping the evidence. The same</p>
+<p>orders travel into the headless plan run. <code>--directive</code> cannot be combined with</p>
+<p><code>--apply</code>.</p>
 <p><strong>The briefing is never passed on argv.</strong> It holds concrete paths and error</p>
 <p>excerpts that may be sensitive, and a process argument is world-visible (<code>ps</code>).</p>
 <p>The launch writes it to a private temp file and passes the agent only a</p>
@@ -681,8 +764,9 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <p>user has opted into seeing it.</p>
 <p><strong>Pure core, thin shell.</strong> Prompt composition is a pure transform in</p>
 <p><code>core::optimize</code> (<code>render_briefing</code> for the Markdown report with empty sections</p>
-<p>omitted and long lists capped, <code>instructions</code> for the role, <code>launch_prompt</code> for</p>
-<p>the argv pointer); only the temp-file write and process launch are I/O.</p>
+<p>omitted and long lists capped, <code>render_briefing_with_directives</code> for the same</p>
+<p>report plus the user&#x27;s own orders, <code>instructions</code> for the role, <code>launch_prompt</code></p>
+<p>for the argv pointer); only the temp-file write and process launch are I/O.</p>
 <p>Findings split the same way: the shell fetches rows (<code>findings_input</code> in</p>
 <p><code>cli/mod.rs</code>) and hands them to the pure assembly in <code>core::findings</code> (joins,</p>
 <p>named caps such as <code>TOP_COMMANDS_LIMIT</code> and <code>EXAMPLES_PER_CATEGORY</code>, scope</p>
@@ -718,6 +802,14 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <p>JSON event lines) are extracted into the plan, saved as</p>
 <p><code>$XDG_STATE_HOME/saniwalens/plans/plan-&lt;time&gt;-&lt;pid&gt;-&lt;seq&gt;.md</code> with private</p>
 <p>permissions (<code>0600</code>, exclusive creation, like the briefing temp files). The</p>
+<p>plan material read from the raw log is the log&#x27;s tail: the advisor&#x27;s final</p>
+<p>message is the stream&#x27;s end, so the capped read keeps the log&#x27;s last</p>
+<p><code>PLAN_MAX_BYTES</code> bytes aligned to whole lines and drops the head (the</p>
+<p>tool-event lines a real session streams by the hundreds of kilobytes) ― a</p>
+<p>session whose tool noise exceeds the cap still yields its plan. A cut</p>
+<p>is always visible in the saved file itself: if the raw log hit the read cap or</p>
+<p>the plan hit the plan-size cap, the truncation marker is appended to the saved</p>
+<p>plan, never only reported on stderr. The</p>
 <p>path is always printed, with a note that pruning is a separate command&#x27;s job: a</p>
 <p>handoff run always leaves its plan behind, a normal <code>optimize</code> leaves nothing.</p>
 <p>The harness&#x27;s TUI then opens on an apply-ordering prompt</p>

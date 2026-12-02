@@ -253,7 +253,10 @@ part(id, message_id, session_id, time_created, time_updated, data JSON)
 <p>meaning. If opencode&#x27;s <code>input</code> already includes cache reads this overstates</p>
 <p>the floor; the <code>overhead</code> reconciliation (<code>surfaces.md</code>) is the honest check,</p>
 <p>and this paragraph is where the assumption is versioned when opencode</p>
-<p>documents it.</p>
+<p>documents it. The numeric fields pass through the same ingestion-boundary</p>
+<p>clamp as the Claude transcript (<code>session-format.md</code>, <code>MAX_REALISTIC_TOKENS</code>),</p>
+<p>and type-invalid values (negative, float) read as 0 with the drop counted ―</p>
+<p>the drop accounting is identical across all three harnesses.</p>
 <h2>Subagent linkage (per-run costs)</h2>
 <p>A <code>task</code> spawn is exact on the parent side (<code>callID</code>). opencode runs subagents</p>
 <p>in-session, so there is no sidecar transcript, but each <code>task</code> tool part names</p>
