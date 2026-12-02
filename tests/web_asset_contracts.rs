@@ -483,6 +483,75 @@ fn briefing_typing_does_not_rebuild_the_dashboard() {
     );
 }
 
+// ---- the briefing editor keeps its focus and caret across repaints ----
+
+/// The two repaints that can fire mid-edit — the briefing settle and the
+/// target change — rebuild the briefing textarea from the mirrored state
+/// (the text survives, pinned above), so each must capture the live caret
+/// just before rerendering and hand focus and the caret back after. The
+/// restore is the directives editor's refocus shape, defined once.
+#[test]
+fn briefing_editor_repaints_restore_focus_and_caret() {
+    let app = asset("/assets/app.js");
+
+    // The restore rule is defined exactly once, like the refocus flag's
+    // single settle consumer.
+    assert_eq!(
+        app.matches("function restoreBriefingEditorCaret").count(),
+        1,
+        "the caret restore must be defined exactly once"
+    );
+
+    // Settle: capture before the finally's repaint, restore after it, and
+    // yield to the directives editor's refocus (an added order hands focus
+    // to that editor instead).
+    let settle = between(
+        app.as_str(),
+        "async function runOptimizeBriefing",
+        "async function finishPlanStream",
+    );
+    let tail = &settle[settle
+        .find("opt.briefingLoading = false")
+        .expect("the settle's finally block")..];
+    let capture = tail
+        .find("briefingEditorCaret()")
+        .expect("the settle must capture the open editor's caret before its repaint");
+    let repaint = tail.find("rerender()").expect("the settle repaint");
+    let restore = tail
+        .find("restoreBriefingEditorCaret(caret)")
+        .expect("the settle must hand focus and the caret back");
+    assert!(
+        capture < repaint && repaint < restore,
+        "the settle must capture before its repaint and restore after it"
+    );
+    let refocus = tail
+        .find("directiveEditorRefocus = false")
+        .expect("the directives refocus keeps its settle consumer");
+    assert!(
+        refocus < restore,
+        "the directives refocus must win: the caret restore yields to it"
+    );
+
+    // Target change: the draft fields that repaint (typing returns early)
+    // capture before and restore after the same rerender.
+    let draft = between(
+        app.as_str(),
+        "onOptimizeDraftChange(field, value)",
+        "onOptimizeAddDirective()",
+    );
+    let repaint = draft
+        .find("rerender()")
+        .expect("a changed optimize target must repaint");
+    assert!(
+        draft[..repaint].contains("briefingEditorCaret()"),
+        "the target change must capture the open editor's caret before its repaint"
+    );
+    assert!(
+        draft[repaint..].contains("restoreBriefingEditorCaret(caret)"),
+        "the target change must hand focus and the caret back after its repaint"
+    );
+}
+
 // ---- the directive editor must not swallow IME confirm Enter ----
 
 /// A Japanese IME spends Enter to confirm the kana-to-kanji conversion.

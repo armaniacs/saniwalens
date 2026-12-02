@@ -228,6 +228,76 @@ test("canceling the editor reverts the preview to the generated text", async ({
   await expect(page.locator(".briefing-text")).not.toContainText("## Mine");
 });
 
+test("editing through a briefing settle keeps the focus and caret in place", async ({
+  page,
+}) => {
+  // The second render (the one triggered while the editor is open) answers
+  // late, so the caret can be placed mid-request and must survive the
+  // settle's repaint.
+  const briefRequests: number[] = [];
+  await page.route("**/api/optimize/briefing", async (route: Route) => {
+    briefRequests.push(briefRequests.length + 1);
+    if (briefRequests.length === 2) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(briefingPayload(briefRequests.length)),
+    });
+  });
+  await openOptimize(page);
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.locator(".briefing-edit-textarea");
+  await expect(editor).toBeVisible();
+
+  // A regeneration starts while the editor is open (no applied draft, so no
+  // discard confirm). While it is in flight, the caret goes to the middle
+  // of the text.
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.getByRole("button", { name: "Generating briefing..." })).toBeDisabled();
+  await editor.focus();
+  await editor.evaluate((el) => el.setSelectionRange(2, 16));
+  await expect(editor).toBeFocused();
+  // The caret was placed mid-request: the settle has not landed yet.
+  await expect(page.getByRole("button", { name: "Generating briefing..." })).toBeDisabled();
+
+  // The settle repaints the editor from the mirrored state: the focus and
+  // the caret must land back where they were, with the typed text intact.
+  await expect(page.getByRole("button", { name: "Generate briefing" })).toBeEnabled();
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([2, 16]);
+  await expect(editor).toHaveValue(/## Current state\n/);
+});
+
+test("changing the target while editing keeps the focus and caret in place", async ({
+  page,
+}) => {
+  await stubBriefing(page);
+  await openOptimize(page);
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.locator(".briefing-edit-textarea");
+  await expect(editor).toBeVisible();
+  await editor.focus();
+  await editor.evaluate((el) => el.setSelectionRange(4, 12));
+  await expect(editor).toBeFocused();
+
+  // A target change repaints the whole tab; the open editor must come back
+  // with its focus and caret, and its text.
+  const select = page.locator("#opt-harness");
+  const current = await select.inputValue();
+  await select.selectOption(current === "claude" ? "opencode" : "claude");
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([4, 12]);
+  await expect(editor).toHaveValue(/## Current state/);
+});
+
 test("a draft and a directive together refuse the plan start and keep both", async ({
   page,
 }) => {

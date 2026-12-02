@@ -156,6 +156,26 @@ let planStreamController = null;
 // back to the directive editor instead of stranding it on <body>.
 let directiveEditorRefocus = false;
 
+// The briefing editor's caret across a repaint, the counterpart of the flag
+// above for the open textarea: the briefing settle and the target change are
+// the two repaints that can fire mid-edit, and both rebuild the textarea from
+// the mirrored state (the text survives), so each captures the live caret
+// just before rerendering and hands focus and the caret back after. `null`
+// while the editor is closed, which leaves both steps inert.
+function briefingEditorCaret() {
+  if (!state.optimize.briefingEditing) return null;
+  const ta = document.querySelector(".briefing-edit-textarea");
+  return ta ? { start: ta.selectionStart, end: ta.selectionEnd } : null;
+}
+
+function restoreBriefingEditorCaret(caret) {
+  if (!caret) return;
+  const ta = document.querySelector(".briefing-edit-textarea");
+  if (!ta) return;
+  ta.focus();
+  ta.setSelectionRange(caret.start, caret.end);
+}
+
 /**
  * Pure async-generation guard — the one convention every response path
  * follows before it may write to state or repaint. The screen belongs to the
@@ -291,10 +311,17 @@ async function runOptimizeBriefing() {
   } finally {
     opt.briefingPending = false;
     opt.briefingLoading = false;
+    // The settle is one of the two repaints that can fire mid-edit: capture
+    // the open editor's caret before the rebuild and hand focus and the
+    // caret back after. An added order hands focus to the directive editor
+    // instead, and wins.
+    const caret = briefingEditorCaret();
     rerender();
     if (directiveEditorRefocus) {
       directiveEditorRefocus = false;
       document.querySelector(".directive-input")?.focus();
+    } else {
+      restoreBriefingEditorCaret(caret);
     }
   }
 }
@@ -1309,7 +1336,11 @@ const actions = {
       // The target changed: the old plan's diffs must not be applicable to it.
       invalidatePlanOutcome();
     }
+    // The target change is the other repaint that can fire mid-edit: capture
+    // the open editor's caret before the rebuild and hand it back after.
+    const caret = briefingEditorCaret();
     rerender();
+    restoreBriefingEditorCaret(caret);
   },
   onOptimizeAddDirective() {
     const draft = optimizeDraft();
