@@ -543,8 +543,9 @@ DNS rebinding) and local argv snooping:
   guard sits before the write). Re-issuing a briefing while one is in flight
   queues the re-request and supersedes the in-flight response instead of
   discarding it, and changing the optimize target (harness, scope, language,
-  directives) invalidates the previous plan's result/selection/preview so old
-  diffs can never be applied against new conditions. Within that discipline,
+  directives) or replacing a client-edited briefing draft invalidates the
+  previous plan's result/selection/preview so old diffs can never be applied
+  against new conditions. Within that discipline,
   typing an order into the directives editor is the one draft change that
   never repaints: the field must survive its own keystrokes (a repaint would
   destroy it mid-keystroke, drop focus out of the editor, and leave every
@@ -558,6 +559,20 @@ DNS rebinding) and local argv snooping:
   tracked flag clears one frame late to cover that order) — adds nothing,
   and only a composition-free Enter adds the order. Pinned by
   `tests/web_asset_contracts.rs`.
+- **Briefing draft editing (`src/web/assets/optimize.js`)**: The briefing
+  preview stays read-only; an edit affordance swaps it for a textarea (mono,
+  spellcheck off) with apply and cancel. The draft is ephemeral web-side
+  state ― no storage, gone on reload ― and its keystrokes ride state alone
+  like the directives editor (a repaint would destroy it mid-keystroke the
+  same way). Apply shows the client-side row diff against the generated text
+  as a collapsed summary (+n/-m lines, no diff library) and marks the draft
+  dirty: the preview summary carries an edited badge, the plan-start button
+  renames to the edited-briefing action, and the CLI repro command gains a
+  note that it reproduces only the generated rendering. When no generated
+  `##` heading survives the edit, a warning banner appears and plan start
+  asks for confirmation; re-rendering the briefing with a dirty draft asks
+  before discarding it. Applying or discarding a draft invalidates the
+  current plan's result/selection/preview like any target change.
 - **Workflow band & in-page analyze (`src/web/assets/workflow.js`)**: The
   Overview opens with a four-step band (prepare → read → dig → optimize) that
   gives a session a working order, not another metric. Only step 1 carries a
@@ -945,7 +960,8 @@ body).
   `directives` array (up to 20 notes, each at most 2000 chars) appended as a
   `## User directives` section ― the same orders `POST /api/optimize/plan`
   carries into the headless run, and the CLI repro command names as
-  `--directive` flags;
+  `--directive` flags; the command reproduces the generated rendering only ―
+  a client-edited draft is web-side state with no CLI form;
   `POST /api/optimize/plan` runs headless harnesses as a `JobManager` job
   (`202`, progress on `GET /api/jobs/:id/events`, structured `error` codes on
   timeout/abnormal exit) behind a `BriefingFile` pointer and the `HeadlessRun`
@@ -1000,6 +1016,18 @@ body).
   the whitespace-collapsed single-line form: over the limit is a `400`
   naming the true limit, accepted notes travel uncut and the response
   echoes exactly what the briefing will carry;
+  the plan body may instead carry the client-edited briefing verbatim: an
+  optional `briefing` field makes the worker skip the re-render and write
+  the given text through the same `BriefingFile` path (`0600`, removed with
+  the run). It is mutually exclusive with non-empty `directives`
+  (`briefing_directives_conflict`), rejects the empty form (`briefing_empty`)
+  and anything over `BRIEFING_OVERRIDE_MAX_BYTES` (256 KiB)
+  (`briefing_too_large`) ― all `400`s validated alongside the directives in
+  `resolve_scope_request`, keeping body errors ahead of the interactive
+  `409`. The trust class is the one `directives` already carry (a
+  token-authed local client handing its own advisor text), and the
+  downstream human gates (per-row diff review, y/n/q, checksum, allowlist)
+  are unchanged;
   interactive harnesses get `409` with the CLI alternative;
   `POST /api/optimize/apply` / `rollback` map the transaction errors to
   `403` (allowlist) / `409` (checksum drift, frozen, external edit) and name
