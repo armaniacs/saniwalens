@@ -298,6 +298,51 @@ test("changing the target while editing keeps the focus and caret in place", asy
   await expect(editor).toHaveValue(/## Current state/);
 });
 
+test("a whitespace-only draft's confirm announces the empty result and still sends", async ({
+  page,
+}) => {
+  await stubBriefing(page);
+  const planRequests: Record<string, unknown>[] = [];
+  await page.route("**/api/optimize/plan", async (route) => {
+    planRequests.push((route.request().postDataJSON() ?? {}) as Record<string, unknown>);
+    // The server's real empty-verdict shape (the same body the UI's
+    // failure-display path consumes: code + message under `error`).
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: {
+          code: "briefing_empty",
+          message: "the edited briefing must not be empty",
+        },
+      }),
+    });
+  });
+  await openOptimize(page);
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  // Every heading stripped down to whitespace: the headings-lost confirm
+  // arms, and its copy announces the empty result the server will rule on.
+  await applyDraft(page, "   \n  ");
+
+  const planButton = page.getByRole("button", { name: "Generate plan from the edited briefing" });
+  const modal = page.locator(".modal-overlay[role=dialog]");
+  await planButton.click();
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("the briefing body will be empty");
+
+  // Accepting is never a client-side refusal: the whitespace draft rides
+  // verbatim, and the server's 400 briefing_empty lands in the existing
+  // plan error area.
+  await modal.getByRole("button", { name: "Generate the plan anyway" }).click();
+  await expect.poll(() => planRequests.length).toBe(1);
+  expect(planRequests[0].briefing).toBe("   \n  ");
+  await expect(page.locator(".banner-danger")).toContainText(
+    "Plan failed: the edited briefing must not be empty",
+  );
+});
+
 test("a draft and a directive together refuse the plan start and keep both", async ({
   page,
 }) => {

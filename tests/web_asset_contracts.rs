@@ -581,6 +581,46 @@ fn the_directive_editor_ignores_the_ime_confirm_enter() {
     );
 }
 
+// ---- the blank draft's confirm announces the empty result ----
+
+/// A whitespace-only draft always loses the skeleton confirm's headings, and
+/// the server refuses it with `briefing_empty`. The confirm copy says so —
+/// the empty verdict itself stays the server's: the arm carries only the
+/// copy flag, and accepting still sends the text (no client-side send
+/// block).
+#[test]
+fn the_blank_draft_confirm_announces_the_empty_result() {
+    let app = asset("/assets/app.js");
+    let arm = between(app.as_str(), "async onOptimizePlan()", "onOptimizeCancel()");
+    assert!(
+        arm.contains("opt.confirmAsk = { kind: \"plan_skeleton\", empty:"),
+        "the armed skeleton confirm must carry the blank-draft flag for its copy"
+    );
+    assert!(
+        arm.contains("briefingDraft.trim()"),
+        "the flag must mirror the server's own blankness verdict (trim-empty)"
+    );
+
+    // The copy selection switches on the flag, inside the confirm renderer.
+    let opt = asset("/assets/optimize.js");
+    let ask = &opt[opt
+        .find("function renderConfirmAskModal")
+        .expect("the armed confirm renderer")..];
+    assert!(
+        ask.contains("ask.empty") && ask.contains("\"optimize.briefing_skeleton_empty_body\""),
+        "the skeleton confirm must switch to the empty-result body for a blank draft"
+    );
+
+    // The empty-result body exists symmetrically in both dictionaries.
+    let i18n = asset("/assets/i18n.js");
+    assert_eq!(
+        i18n.matches("\"optimize.briefing_skeleton_empty_body\":")
+            .count(),
+        2,
+        "en and ja must both define the empty-result confirm body"
+    );
+}
+
 // ---- the progress digest: structured frames, localized copy, no tail noise ----
 
 /// Job `progress` frames are structured (stage, counts, heartbeat): the

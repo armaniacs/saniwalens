@@ -1449,8 +1449,11 @@ const actions = {
     ) {
       // The skeleton warning never blocks by itself: arm the confirm and
       // stop. Accepted, the plan runs with the edited text as-is; declined,
-      // no request goes out. No third path.
-      opt.confirmAsk = { kind: "plan_skeleton" };
+      // no request goes out. No third path. A blank draft arms the
+      // empty-result copy instead: the server still owns the verdict, so
+      // accepting sends the text and its 400 briefing_empty lands in the
+      // plan error area.
+      opt.confirmAsk = { kind: "plan_skeleton", empty: !opt.briefingDraft.trim() };
       rerender();
       return;
     }

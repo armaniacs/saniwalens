@@ -954,7 +954,12 @@ function renderConfirmAskModal(state, actions) {
         }
       : {
           title: "optimize.briefing_skeleton_title",
-          body: "optimize.briefing_skeleton_body",
+          // A blank draft's confirm announces the empty result (the server
+          // owns the briefing_empty verdict; the copy only says what
+          // accepting leads to).
+          body: ask.empty
+            ? "optimize.briefing_skeleton_empty_body"
+            : "optimize.briefing_skeleton_body",
           ok: "optimize.briefing_skeleton_ok",
         };
   const overlay = el("div", "modal-overlay");
