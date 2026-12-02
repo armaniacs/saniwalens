@@ -51,16 +51,19 @@ const testFiles = [
   // Briefing-edit helpers (PBI 2026-12-03-01): imports the real pure
   // briefing-diff.js asset for the row-diff and headings-lost branches.
   "briefing-diff.test.mjs",
+  // CP932 encodability of the ja i18n values (PBI 2026-12-03-03): the pure
+  // checker plus the real dictionary, backed by the generated range table.
+  "cp932.test.mjs",
 ].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const tests = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...testFiles], {
   stdio: "inherit",
 });
 if (tests.status !== 0) {
   console.error(
-    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff) failed",
+    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932) failed",
   );
   process.exit(tests.status ?? 1);
 }
 console.log(
-  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff) ok",
+  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932) ok",
 );
