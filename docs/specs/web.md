@@ -429,9 +429,12 @@ DNS rebinding) and local argv snooping:
      duplicated, or mismatched `Origin` fails with `403 Forbidden`.
 5. **Request body size limit**:
    - Every request body read is bounded via `Read::take(MAX_BODY_BYTES + 1)`
-     (`MAX_BODY_BYTES = 64 KiB` in `src/web/http.rs`, plus `body_length()`
+     (`MAX_BODY_BYTES = 512 KiB` in `src/web/http.rs`, plus `body_length()`
      pre-check in `src/web/server.rs`); exceeding the cap fails immediately
-     with `413 Payload Too Large`.
+     with `413 Payload Too Large`. The cap sits at twice the largest single
+     field any endpoint consumes (the 256 KiB briefing override), so JSON
+     escaping never pushes a valid document into `413` territory and the
+     handler's own `briefing_too_large` stays the observable refusal.
 6. **Strict offline CSP & headers**:
    - Responses carry (`apply_security_headers` in `src/web/http.rs`):
      - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`
@@ -876,7 +879,7 @@ body).
   that cannot be read or parsed is a `500 internal_error`, because the
   editing surface must not pretend a broken file exists. Both endpoints
   read the file through the one shared loader (`config_file::load`).
-  `POST` (`Origin` + token, `64 KiB` cap,
+  `POST` (`Origin` + token, `512 KiB` cap,
   `409 Conflict` under `--frozen`) validates every value before writing
   (known harness / known language / `profile_name_is_valid` names, `400`
   otherwise) and persists through the shared line-based TOML upsert in
@@ -890,7 +893,7 @@ body).
   `select_victims` for the preview, `sweep_area` with its `is_within`
   boundary check for deletes). `GET` returns per-area generations
   (file name, size, update time) plus totals and is allowed under `--frozen`.
-  `POST` (`Origin` + token, `64 KiB` cap, `409 Conflict` under `--frozen`,
+  `POST` (`Origin` + token, `512 KiB` cap, `409 Conflict` under `--frozen`,
   body `{ "keep": N, "dry_run": bool }`) rejects non-integer/negative `keep`
   and non-boolean `dry_run` with `400`; `dry_run: true` previews the victim
   count and freed size without deleting. The management UI

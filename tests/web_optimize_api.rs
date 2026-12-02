@@ -491,6 +491,45 @@ fn write_progress_stub(dir: &Path, name: &str, plan_text: &str, pid_file: &Path)
     path
 }
 
+/// A stub advisor that copies the briefing file the prompt points at to
+/// `capture`, then emits each line of `plan_text` as an opencode text event
+/// and exits 0. The captured bytes are the no-re-render evidence: whatever
+/// the worker wrote into the private temp file is what the advisor was
+/// handed. The path is extracted from the prompt's documented pointer
+/// sentence ("is in the file `path`"), the only route the stub learns it.
+#[cfg(unix)]
+fn write_capture_stub(
+    dir: &Path,
+    name: &str,
+    plan_text: &str,
+    pid_file: &Path,
+    capture: &Path,
+) -> PathBuf {
+    assert!(
+        !plan_text.contains('\''),
+        "stub plan text must avoid single quotes"
+    );
+    let path = dir.join(name);
+    let mut script = format!(
+        "#!/bin/sh\necho $$ > \"{}\"\nbrief=$(printf '%s\\n' \"$1\" | sed -n 's/.*is in the file `\\([^`]*\\)`.*/\\1/p')\ncp \"$brief\" \"{}\"\nwhile IFS= read -r line; do\n  printf '{{\"type\":\"text\",\"timestamp\":1,\"sessionID\":\"stub\",\"part\":{{\"id\":\"p\",\"type\":\"text\",\"text\":\"%s\"}}}}\\n' \"$line\"\ndone <<'STUB_PLAN_EOF'\n",
+        pid_file.display(),
+        capture.display()
+    );
+    script.push_str(plan_text);
+    if !plan_text.ends_with('\n') {
+        script.push('\n');
+    }
+    script.push_str("STUB_PLAN_EOF\n");
+    std::fs::write(&path, script).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
+    path
+}
+
 /// Read every SSE frame of a plan job in order, without constraining the
 /// event names, so progress lines can be asserted ahead of the terminal one.
 #[cfg(unix)]
@@ -760,6 +799,21 @@ fn frozen_rejects_plan_apply_rollback_but_allows_briefing() {
         assert_eq!(resp.json()["error"]["code"], "frozen_mode", "{path}");
     }
 
+    // The frozen gate outranks body validation: a conflicting override body
+    // still meets the frozen 409 first.
+    let resp = post_optimize(
+        handle.addr(),
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({
+            "harness": "opencode",
+            "briefing": "zz-client-edit-marker-zz",
+            "directives": ["keep skills"],
+        }),
+    );
+    assert_eq!(resp.status, 409, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "frozen_mode");
+
     handle.shutdown();
 }
 
@@ -969,6 +1023,187 @@ fn full_flow_briefing_plan_sse_apply_rollback() {
 
     // 6. The stub child was reaped, not left as a zombie.
     assert!(pid_is_dead(&pid_file), "stub child survived the run");
+
+    handle.shutdown();
+}
+
+/// The override path end to end: a plan job whose body carries a
+/// client-edited briefing hands the advisor exactly that text. The stub
+/// copies the briefing file the prompt points at, and the captured bytes
+/// must equal the request's `briefing` byte for byte - a re-render would
+/// produce core's own document, never this text.
+#[cfg(unix)]
+#[test]
+fn a_plan_job_with_a_briefing_override_sends_it_verbatim() {
+    let _stub_guard = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = ScratchDir::new("saniwalens-web-opt", "override-verbatim");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &project);
+
+    let target = dir.join("config").join("opencode").join("opencode.json");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, "before\n").unwrap();
+
+    let plan_text = strict_block(&target, "before\n", "after\n");
+    let pid_file = dir.join("stub.pid");
+    let capture = dir.join("captured-briefing.md");
+    let stub = write_capture_stub(&dir, "capture-advisor.sh", &plan_text, &pid_file, &capture);
+    let _stub_env = StubEnvGuard::set(&stub);
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    let edited = "client-edited briefing\n\nmy own structure, no rendered heading\n";
+    let plan = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "opencode", "briefing": edited }),
+    );
+    assert_eq!(plan.status, 202, "{}", String::from_utf8_lossy(&plan.body));
+    let job_id = plan.json()["job_id"].as_str().unwrap().to_string();
+    let (event, _data) = read_sse_terminal(addr, &token, &job_id);
+    assert_eq!(event, "done");
+
+    let captured = std::fs::read(&capture).expect("the stub captured the briefing file");
+    assert_eq!(
+        captured,
+        edited.as_bytes(),
+        "the advisor received the edited text verbatim"
+    );
+
+    assert!(pid_is_dead(&pid_file), "stub child survived the run");
+    handle.shutdown();
+}
+
+/// The override's body validation over the real API: the three 400s (mutual
+/// exclusion, trim-empty, and the byte cap - over TCP now that the 512 KiB
+/// body cap lets a 256 KiB briefing reach the handler), body 400s ahead of
+/// the interactive 409, and the briefing endpoint inheriting the validation
+/// while ignoring a lone override.
+#[test]
+fn briefing_override_body_validation_over_http() {
+    let dir = ScratchDir::new("saniwalens-web-opt", "override-validation");
+    let project = dir.join("work").join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let db = dir.join("store.db");
+    seed_store_with_project(&db, &project);
+
+    let handle =
+        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
+    let addr = handle.addr();
+    let launch_url = handle.issue_launch_url().unwrap();
+    let token = exchange_token(addr, &launch_url);
+
+    // Mutual exclusion.
+    let resp = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({
+            "harness": "opencode",
+            "briefing": "zz-client-edit-marker-zz",
+            "directives": ["keep skills"],
+        }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "briefing_directives_conflict");
+
+    // Trim-empty.
+    let resp = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "opencode", "briefing": "  \n\t " }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "briefing_empty");
+
+    // Byte cap: 256 KiB + 1 fits under the 512 KiB body cap, so the
+    // handler's 400 (not the transport's 413) is the observable, and the
+    // message names the true limit like directive_too_long does.
+    let over = "x".repeat(256 * 1024 + 1);
+    let resp = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/plan",
+        &serde_json::json!({ "harness": "opencode", "briefing": over }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    let body = String::from_utf8_lossy(&resp.body);
+    assert!(body.contains("briefing_too_large"), "{body}");
+    assert!(
+        body.contains("262144"),
+        "the message names the true limit: {body}"
+    );
+
+    // A body 400 outranks the interactive 409: the same conflict against a
+    // claude harness meets the conflict first. A dedicated server without
+    // an explicit --db, so the harness lock (which sits inside the same
+    // resolution, ahead of the briefing checks) cannot shadow the ladder.
+    let claude_dir = ScratchDir::new("saniwalens-web-opt", "override-validation-claude");
+    let claude_handle =
+        ServerHandle::spawn(test_config(&claude_dir, None, false, Harness::Claude), 0).unwrap();
+    let claude_addr = claude_handle.addr();
+    let claude_url = claude_handle.issue_launch_url().unwrap();
+    let claude_token = exchange_token(claude_addr, &claude_url);
+    let resp = post_optimize(
+        claude_addr,
+        &claude_token,
+        "/api/optimize/plan",
+        &serde_json::json!({
+            "harness": "claude",
+            "briefing": "zz-client-edit-marker-zz",
+            "directives": ["keep skills"],
+        }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "briefing_directives_conflict");
+    claude_handle.shutdown();
+
+    // The briefing endpoint inherits the validation (shared request struct).
+    let resp = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({
+            "harness": "opencode",
+            "briefing": "zz-client-edit-marker-zz",
+            "directives": ["keep skills"],
+        }),
+    );
+    assert_eq!(resp.status, 400, "{}", String::from_utf8_lossy(&resp.body));
+    assert_eq!(resp.json()["error"]["code"], "briefing_directives_conflict");
+
+    // ... and ignores a lone override: the response stays the rendered
+    // document, shape unchanged.
+    let with_override = post_optimize(
+        addr,
+        &token,
+        "/api/optimize/briefing",
+        &serde_json::json!({ "harness": "opencode", "briefing": "zz-client-edit-marker-zz" }),
+    );
+    assert_eq!(
+        with_override.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&with_override.body)
+    );
+    let body = with_override.json();
+    let rendered = body["briefing"].as_str().unwrap();
+    assert!(
+        !rendered.contains("zz-client-edit-marker-zz"),
+        "the override must not leak into the rendered briefing: {rendered}"
+    );
+    assert!(
+        body.get("summary").is_some() && body.get("cli_command").is_some(),
+        "the response shape is unchanged: {body}"
+    );
 
     handle.shutdown();
 }

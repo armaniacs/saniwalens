@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn timeout_defaults_are_explicit_and_finite() {
         let timeouts = WebTimeouts::default();
-        // Generous for local browsers posting at most 64 KiB, yet finite so a
+        // Generous for local browsers posting at most 512 KiB, yet finite so a
         // stalled client resolves within bounded time.
         assert!(
             timeouts.body_read >= Duration::from_secs(5)

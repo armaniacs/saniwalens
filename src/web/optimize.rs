@@ -13,7 +13,10 @@
 //!   behind a `BriefingFile` pointer and the `HeadlessRun` RAII guard, saves
 //!   the plan text to `plans/` (`0600`), and leaves the parsed proposals for
 //!   `GET /api/optimize/plans/:job_id`. Interactive harnesses get `409` with
-//!   the CLI alternative; `--frozen` gets `409`.
+//!   the CLI alternative; `--frozen` gets `409`. The body may instead carry
+//!   a client-edited `briefing`: the worker skips the re-render and hands
+//!   the advisor that text verbatim, validated beside the directives
+//!   (mutual exclusion, trim-empty, byte cap - all `400`s).
 //! - `POST /api/optimize/apply` — validates the selected items and runs
 //!   `optimize_transact::apply_selected` (backup generation + atomic writes).
 //! - `POST /api/optimize/rollback` — restores one backup generation through
@@ -187,6 +190,16 @@ fn check_harness_lock(state: &WebState, harness: Harness) -> Result<(), WebError
     Ok(())
 }
 
+/// The byte cap on a client-edited briefing override: the largest document
+/// the plan worker will write through the `BriefingFile` path on one
+/// request's say-so. Generous headroom over any rendered briefing (the
+/// render itself is capped at core's `BRIEFING_MAX_BYTES`), yet finite, so
+/// one request cannot park an unbounded buffer in temp or hand the advisor
+/// an unbounded document. The request body cap (`MAX_BODY_BYTES`, 512 KiB)
+/// sits above it with room for JSON escaping, so an over-cap briefing is
+/// refused here with `briefing_too_large`, never by the transport.
+pub(crate) const BRIEFING_OVERRIDE_MAX_BYTES: usize = 256 * 1024;
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OptimizeScopeRequest {
@@ -201,6 +214,11 @@ struct OptimizeScopeRequest {
     /// fail here so one request cannot smuggle a second briefing.
     #[serde(default)]
     directives: Option<Vec<String>>,
+    /// The client's edited briefing, verbatim. Plan runs hand it to the
+    /// advisor instead of re-rendering; the briefing endpoint validates it
+    /// through the shared struct but ignores it (the render is its answer).
+    #[serde(default)]
+    briefing: Option<String>,
 }
 
 impl OptimizeScopeRequest {
@@ -211,6 +229,7 @@ impl OptimizeScopeRequest {
                 scope: None,
                 language: None,
                 directives: None,
+                briefing: None,
             });
         }
         serde_json::from_slice(body).map_err(|_| WebError::BadRequest {
@@ -220,12 +239,14 @@ impl OptimizeScopeRequest {
     }
 }
 
+#[derive(Debug)]
 struct ResolvedScope {
     harness: Harness,
     scope: ScopeFilter,
     scope_label: String,
     language: AdvisorLanguage,
     directives: Vec<String>,
+    briefing_override: Option<String>,
 }
 
 fn resolve_scope_request(
@@ -298,12 +319,46 @@ fn resolve_scope_request(
             directives
         }
     };
+    // The override shares the directives' trust class (a token-authed local
+    // client handing its own advisor text), so it validates on the same
+    // ladder, in the same place: body errors stay ahead of the interactive
+    // `409` by construction. Conflict outranks empty, and empty outranks
+    // size - "which of the two documents wins" is the first thing a client
+    // carrying both needs to hear.
+    let briefing_override = match req.briefing.as_deref() {
+        None => None,
+        Some(text) => {
+            if !directives.is_empty() {
+                return Err(WebError::BadRequest {
+                    code: "briefing_directives_conflict",
+                    message: "send either an edited briefing or directives, not both".to_string(),
+                });
+            }
+            if text.trim().is_empty() {
+                return Err(WebError::BadRequest {
+                    code: "briefing_empty",
+                    message: "the edited briefing must not be empty".to_string(),
+                });
+            }
+            if text.len() > BRIEFING_OVERRIDE_MAX_BYTES {
+                return Err(WebError::BadRequest {
+                    code: "briefing_too_large",
+                    message: format!(
+                        "the edited briefing must be at most {} bytes",
+                        BRIEFING_OVERRIDE_MAX_BYTES
+                    ),
+                });
+            }
+            Some(text.to_string())
+        }
+    };
     Ok(ResolvedScope {
         harness,
         scope,
         scope_label,
         language,
         directives,
+        briefing_override,
     })
 }
 
@@ -449,6 +504,11 @@ struct PlanRunParams {
     scope: ScopeFilter,
     language: AdvisorLanguage,
     directives: Vec<String>,
+    /// The client's edited briefing, when the request carried one: the
+    /// worker skips the re-render and hands this text to the advisor
+    /// verbatim. Empty in practice for a valid request (mutual exclusion
+    /// with `directives`), and only plan runs consume it.
+    briefing: Option<String>,
     db_path: PathBuf,
     plans_dir: PathBuf,
     job_id: String,
@@ -792,16 +852,27 @@ fn run_plan_once(
         .map_err(|err| PlanError::Briefing(err.to_string()))?;
     crate::session::guard_harness(&store, &params.harness, &params.db_path)
         .map_err(|err| PlanError::Briefing(err.to_string()))?;
-    let findings = crate::cli::collect_findings(&store, TimeRange::ALL)
-        .map_err(|err| PlanError::Briefing(err.to_string()))?;
     let mut copy = params.harness.copy();
     copy.language = params.language;
-    let briefing = optimize_mod::render_briefing_with_directives(
-        &findings,
-        &params.scope,
-        &copy,
-        &params.directives,
-    );
+    let briefing = match &params.briefing {
+        // The client edited the briefing: their text is the analysis
+        // document, so the findings render is skipped entirely and the text
+        // travels to the advisor verbatim through the same private temp
+        // file. The store still opens and its harness guard still holds, so
+        // a broken store fails here with the same typed `Briefing` error a
+        // rendered run gets instead of surfacing inside the advisor.
+        Some(text) => text.clone(),
+        None => {
+            let findings = crate::cli::collect_findings(&store, TimeRange::ALL)
+                .map_err(|err| PlanError::Briefing(err.to_string()))?;
+            optimize_mod::render_briefing_with_directives(
+                &findings,
+                &params.scope,
+                &copy,
+                &params.directives,
+            )
+        }
+    };
     let db_display = params.db_path.display().to_string();
 
     let (binary, leading) = match std::env::var_os(STUB_ENV).filter(|v| !v.is_empty()) {
@@ -991,6 +1062,7 @@ pub(crate) fn handle_plan(state: &WebState, req: &RawRequest<'_>) -> Result<RawR
         scope: resolved.scope,
         language: resolved.language,
         directives: resolved.directives,
+        briefing: resolved.briefing_override,
         db_path,
         plans_dir,
         job_id: job_id.clone(),
@@ -1590,6 +1662,7 @@ mod tests {
             scope: ScopeFilter::All,
             language: AdvisorLanguage::En,
             directives: Vec::new(),
+            briefing: None,
             db_path: db_path.to_path_buf(),
             plans_dir: plans.to_path_buf(),
             job_id: format!("job-{}", scratch_tag(scratch)),
@@ -2284,5 +2357,230 @@ mod tests {
         let err = handle_apply(&state, &req).unwrap_err();
         assert_eq!(err.status_code(), 409, "{err:?}");
         assert_eq!(err.error_code(), "roots_unresolved");
+    }
+
+    /// Parse a JSON body through the shared request struct and resolve it,
+    /// so the override validation is exercised exactly as the handlers run
+    /// it (same parse route, same ladder, same state).
+    fn resolve_json(state: &WebState, body: serde_json::Value) -> Result<ResolvedScope, WebError> {
+        let raw = serde_json::to_vec(&body).unwrap();
+        let parsed = OptimizeScopeRequest::parse(&raw).expect("the body parses");
+        resolve_scope_request(state, &parsed)
+    }
+
+    #[test]
+    fn a_briefing_override_resolves_verbatim_and_defaults_to_none() {
+        // The override is the client's edited document: it resolves as-is
+        // (the worker writes it verbatim), and its absence stays None so a
+        // body without the field renders exactly as before.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "override-resolve");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let state = briefing_state(&scratch, &db);
+
+        let resolved = resolve_json(
+            &state,
+            serde_json::json!({ "harness": "claude", "briefing": "# my edit\n" }),
+        )
+        .expect("a lone override resolves");
+        assert_eq!(resolved.briefing_override.as_deref(), Some("# my edit\n"));
+        assert!(resolved.directives.is_empty());
+
+        let resolved = resolve_json(&state, serde_json::json!({ "harness": "claude" }))
+            .expect("a body without briefing resolves");
+        assert!(resolved.briefing_override.is_none());
+    }
+
+    #[test]
+    fn an_override_and_directives_are_mutually_exclusive() {
+        // Two sources of "what the advisor reads" cannot ride one request:
+        // the run would silently prefer one of them, so the body is refused.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "override-conflict");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let state = briefing_state(&scratch, &db);
+
+        let err = resolve_json(
+            &state,
+            serde_json::json!({
+                "harness": "claude",
+                "briefing": "edited",
+                "directives": ["keep skills"],
+            }),
+        )
+        .unwrap_err();
+        let WebError::BadRequest { code, message } = err else {
+            panic!("expected BadRequest, got {err:?}");
+        };
+        assert_eq!(code, "briefing_directives_conflict");
+        assert!(!message.is_empty(), "the message says what to change");
+
+        // Whitespace-only notes collapse to nothing in core, so they do not
+        // count as directives here either: the override stays the whole
+        // briefing and the resolved directive list stays empty.
+        let resolved = resolve_json(
+            &state,
+            serde_json::json!({
+                "harness": "claude",
+                "briefing": "edited",
+                "directives": ["   "],
+            }),
+        )
+        .expect("empty notes vanish before the conflict check");
+        assert_eq!(resolved.briefing_override.as_deref(), Some("edited"));
+        assert!(resolved.directives.is_empty());
+    }
+
+    #[test]
+    fn a_whitespace_only_override_is_empty() {
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "override-empty");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let state = briefing_state(&scratch, &db);
+
+        let err = resolve_json(
+            &state,
+            serde_json::json!({ "harness": "claude", "briefing": "  \n\t " }),
+        )
+        .unwrap_err();
+        let WebError::BadRequest { code, .. } = err else {
+            panic!("expected BadRequest, got {err:?}");
+        };
+        assert_eq!(code, "briefing_empty");
+    }
+
+    #[test]
+    fn the_override_limit_is_a_byte_cap_and_it_names_the_true_limit() {
+        // Exactly 256 KiB passes, one byte over is refused, and the message
+        // states the true limit the way directive_too_long does. The cap
+        // binds bytes, not characters: a multibyte document over the byte
+        // cap is refused even though its character count fits.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "override-cap");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let state = briefing_state(&scratch, &db);
+
+        let ascii_at_cap = "x".repeat(BRIEFING_OVERRIDE_MAX_BYTES);
+        let resolved = resolve_json(
+            &state,
+            serde_json::json!({ "harness": "claude", "briefing": ascii_at_cap }),
+        )
+        .expect("256 KiB exactly is accepted");
+        assert_eq!(
+            resolved.briefing_override.as_deref().map(str::len),
+            Some(BRIEFING_OVERRIDE_MAX_BYTES)
+        );
+
+        // Two-byte chars: 131073 chars fill 262146 bytes, over the cap while
+        // far under a character count of 262144.
+        let multibyte_over = "\u{e9}".repeat(BRIEFING_OVERRIDE_MAX_BYTES / 2 + 1);
+        assert_eq!(multibyte_over.len(), BRIEFING_OVERRIDE_MAX_BYTES + 2);
+        let err = resolve_json(
+            &state,
+            serde_json::json!({ "harness": "claude", "briefing": multibyte_over }),
+        )
+        .unwrap_err();
+        let WebError::BadRequest { code, .. } = err else {
+            panic!("expected BadRequest, got {err:?}");
+        };
+        assert_eq!(code, "briefing_too_large");
+
+        let over = "x".repeat(BRIEFING_OVERRIDE_MAX_BYTES + 1);
+        let err = resolve_json(
+            &state,
+            serde_json::json!({ "harness": "claude", "briefing": over }),
+        )
+        .unwrap_err();
+        let WebError::BadRequest { code, message } = err else {
+            panic!("expected BadRequest, got {err:?}");
+        };
+        assert_eq!(code, "briefing_too_large");
+        assert!(
+            message.contains("262144"),
+            "the message must state the true limit: {message}"
+        );
+    }
+
+    /// A launch stub that captures the briefing file's bytes at the moment
+    /// the advisor is launched: the private temp file is deleted with the
+    /// run, so the launch instant is the only time the content is readable
+    /// from outside the worker - exactly what the real advisor sees.
+    struct BriefingCapturingStub {
+        log: PathBuf,
+        captured: Option<Vec<u8>>,
+    }
+
+    impl crate::cli::AdvisorLaunch for BriefingCapturingStub {
+        fn direct(
+            &mut self,
+            _binary: &str,
+            _leading: &[&str],
+            _prompt: &str,
+        ) -> anyhow::Result<std::process::ExitStatus> {
+            Ok(success_status())
+        }
+
+        fn headless(
+            &mut self,
+            _binary: &str,
+            _leading: &[&str],
+            prompt: &str,
+            _render: Option<crate::adapter::harness::RunLineRenderer>,
+            _timeout: Option<std::time::Duration>,
+        ) -> anyhow::Result<(std::process::ExitStatus, PathBuf)> {
+            let path = prompt
+                .split("is in the file `")
+                .nth(1)
+                .expect("the prompt points at the briefing file")
+                .split('`')
+                .next()
+                .expect("the briefing path is delimited by backticks");
+            self.captured = Some(std::fs::read(path).expect("the briefing file exists"));
+            Ok((success_status(), self.log.clone()))
+        }
+    }
+
+    #[test]
+    fn an_override_briefing_skips_the_render_and_reaches_the_file() {
+        // The worker's branch: with an override the findings render never
+        // runs, and the advisor's briefing file carries the client's text
+        // verbatim. The prompt only points at the file, so the stub reads
+        // the bytes at its own launch instant - the advisor's exact view.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "override-worker");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let plans = scratch.join("plans");
+        let target = scratch.join("opencode.json");
+        std::fs::write(&target, "before\n").unwrap();
+        let plan_text = format!(
+            "Narrative prose.\n\n### change {}\nsha-before: {}\n--- before\nbefore\n--- after\nafter\n--- end\n",
+            target.display(),
+            sha256_hex(b"before\n")
+        );
+        let log = scratch.join("run.log");
+        std::fs::write(
+            &log,
+            plan_text
+                .lines()
+                .map(text_event)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        let mut params = opencode_params(&scratch, &db, &plans);
+        params.briefing = Some("client-edited briefing\n".to_string());
+        let mut stub = BriefingCapturingStub {
+            log,
+            captured: None,
+        };
+        run_plan_once(&mut stub, &params).expect("the override run succeeds");
+
+        assert_eq!(
+            stub.captured.as_deref(),
+            Some(b"client-edited briefing\n".as_slice()),
+            "the advisor received the override verbatim, not a re-render"
+        );
     }
 }
