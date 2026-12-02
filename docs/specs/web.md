@@ -584,7 +584,13 @@ DNS rebinding) and local argv snooping:
   `##` heading survives the edit, a warning banner appears and plan start
   asks for confirmation; re-rendering the briefing with a dirty draft asks
   before discarding it. Applying or discarding a draft invalidates the
-  current plan's result/selection/preview like any target change.
+  current plan's result/selection/preview like any target change. External
+  repaints during editing (a briefing settle, a target change) restore the
+  editor's focus and caret the way the directives editor does. When the
+  edited text is blank, the skeleton confirm's copy says the briefing body
+  will be empty and that the server will refuse the plan; the UI still
+  sends, and the 400 `briefing_empty` comes back through the shared error
+  path.
 - **Workflow band & in-page analyze (`src/web/assets/workflow.js`)**: The
   Overview opens with a four-step band (prepare → read → dig → optimize) that
   gives a session a working order, not another metric. Only step 1 carries a
