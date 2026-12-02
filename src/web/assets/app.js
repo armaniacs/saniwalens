@@ -30,11 +30,11 @@ import {
   runSqlQuery,
   saveConfig,
 } from "/assets/api.js";
+import { lostAllBriefingHeadings } from "/assets/briefing-diff.js";
 import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
 import { failureCopy, t } from "/assets/i18n.js";
 import {
   fetchPlanResult,
-  lostAllBriefingHeadings,
   postApply,
   postBriefing,
   postRollback,
