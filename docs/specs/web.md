@@ -116,7 +116,7 @@ server would serialize concurrent reads and block during `analyze`.
   `POST /api/optimize/plan`) applies it only when the target harness equals the
   default (`web::config_db_for_harness`); a switched harness resolves to its own
   per-harness file. With a configured `db`, a switched harness without its own
-  store is answered `404 store_not_found` — analyze and plan never open (and
+  store is answered `404 store_not_found` ― analyze and plan never open (and
   analyze's `ReadWrite` never materializes) the configured path for another
   harness. The default harness's behavior, including bootstrapping its
   configured store, is unchanged.
@@ -141,7 +141,7 @@ server would serialize concurrent reads and block during `analyze`.
   pure core stays I/O-free; the CLI passes `NoProgress`): analyze reports
   `prepare` (guard, input listing) → `read` with `done/total` over the
   candidate list (each source's read, event generation, and ingest happen
-  per source inside this stage — splitting them would flip the stage once
+  per source inside this stage ― splitting them would flip the stage once
   per source and defeat the throttle) → `surfaces` (config catalog) →
   `store` (catalog and meta writes); a plan job reports `prepare` →
   `advisor` with a running tool-event tally and the tool marker as `detail`.
@@ -162,7 +162,7 @@ server would serialize concurrent reads and block during `analyze`.
   stream before the terminal), and the registry also drops any frame pushed
   after the terminal, so no heartbeat trails the end of a stream.
   Frames carry only the stage, counts, elapsed time, and the fixed-vocabulary
-  tool marker — never a path or a prompt body. The replay history is shaped
+  tool marker ― never a path or a prompt body. The replay history is shaped
   for late subscribers rather than as a log: heartbeats are live-only, and
   each stage keeps its entry frame plus its latest count-only update, so an
   analyze (which reports no tool markers) stays far below the 32-event cap
@@ -180,7 +180,7 @@ server would serialize concurrent reads and block during `analyze`.
   the generic safe `error` terminal (panic details ride stderr only) with the
   in-flight guard released; history eviction never picks a non-terminal job,
   so a running record survives until its terminal event (the cap holds by
-  evicting the oldest *terminal* job — per-harness exclusion guarantees one
+  evicting the oldest *terminal* job ― per-harness exclusion guarantees one
   exists once the registry is over cap); and degraded id generation folds a
   process-local counter into the clock nanos, so even a failed CSPRNG and a
   frozen clock cannot collide two jobs onto one record. Terminal events carry
@@ -194,7 +194,7 @@ server would serialize concurrent reads and block during `analyze`.
 - **Structured failure report (no trip to the terminal)**: A failure the
   browser only learns as "failed" sends the user to the server's stderr to
   find out why, so every failure that reaches stderr also reaches the page as
-  a `failure` object — `category` (what went wrong), `action` (what to do
+  a `failure` object ― `category` (what went wrong), `action` (what to do
   next), `retryable`, and a redacted one-line `cause`
   (`src/web/failure.rs`). Classification is typed, never prose: the error
   chain's `rusqlite` codes (`DatabaseBusy` / `DatabaseLocked` → `store_busy`,
@@ -211,7 +211,7 @@ server would serialize concurrent reads and block during `analyze`.
   registry, because the replay history would otherwise hold the raw text for
   every late subscriber: the store path and home directory are replaced
   verbatim (`[store]`, `[home]`) and remaining path shapes masked (`[path]`)
-  by `redact_paths` — the same rule the SQL error scrub uses — then the
+  by `redact_paths` ― the same rule the SQL error scrub uses ― then the
   cause is capped at 300 characters. An analyze cause is the redacted error
   chain (I/O and SQLite errors carry paths at most); a plan cause is the
   typed safe message only, because advisor output can carry prompt bodies
@@ -220,10 +220,10 @@ server would serialize concurrent reads and block during `analyze`.
   offending source line and a relative value on it (`db = "clients/…"`) is
   not path-shaped enough to mask. Failures outside a job reach the page too:
   `GET /api/meta` carries `config_error` when `config.toml` could not be
-  read (the best-effort degrade above), and `health` — the most recent
+  read (the best-effort degrade above), and `health` ― the most recent
   server-internal faults (accept errors and listener rebuilds, thread spawn
   failures, apply temp-file cleanup failures; bounded to 8, redacted on
-  record) — so a degraded server shows a banner rather than only a stderr
+  record) ― so a degraded server shows a banner rather than only a stderr
   line. Each `health` record also carries `recorded_at_ms` (epoch
   milliseconds, stamped only at the record moment in `record_server_fault`):
   the banner states how long ago the latest fault happened, so a fault that
@@ -318,7 +318,7 @@ unjustified dependency cost.
     reader thread itself is detached and lives until the body completes or
     the socket closes: the deadline frees the request worker, not the
     reader, so a client that never stops sending pins only its own reader
-    thread and socket — bounded by the peer, acceptable for a loopback-only
+    thread and socket ― bounded by the peer, acceptable for a loopback-only
     server behind the token gate.
   - Long-lived SSE streams (`GET /api/jobs/:id/events`, Slice 3 Task 1 ―
     Landed) run on a separate bounded pool (max 4 concurrent streams, enforced
@@ -367,7 +367,7 @@ DNS rebinding) and local argv snooping:
      `history.replaceState`, calls `POST /api/auth/exchange` once to trade the
      code for the real session token, and keeps the session token in JS
      memory plus that tab's `sessionStorage` (key `saniwalens:session`), sent
-     as `X-Saniwalens-Token: <hex>` on every `/api/*` request — never as a
+     as `X-Saniwalens-Token: <hex>` on every `/api/*` request ― never as a
      cookie, never in a URL.
    - `--no-open` prints a single-use exchange URL on stderr; tests and manual
      re-opens can also request/pass the token via the same exchange contract.
@@ -377,7 +377,7 @@ DNS rebinding) and local argv snooping:
      designs were weighed. A server-side re-issue endpoint would have to hand
      a fresh credential to a caller that presents none; `Host` / `Origin`
      checks stop pages of other origins (CSRF, DNS rebinding) but not another
-     local process or user, which forges both headers freely — so any
+     local process or user, which forges both headers freely ― so any
      credential-free re-issue collapses the token into "whoever can reach
      loopback", the very argv-snooping threat the exchange code exists to
      block. Re-issue is therefore not offered. Tab-scoped `sessionStorage`
@@ -391,7 +391,7 @@ DNS rebinding) and local argv snooping:
      the tab but not bounded by it: duplicating a tab copies the tab's
      `sessionStorage` into the new one, and browser session restore can
      write it to the user's profile on disk and bring it back after the
-     browser restarts — both stay inside the user's own account, the trust
+     browser restarts ― both stay inside the user's own account, the trust
      boundary the loopback server already assumes. There is no logout: the
      page drops the stored token only when the server answers `401`, and
      stopping the server is what ends a session. The residual risk is
@@ -412,7 +412,7 @@ DNS rebinding) and local argv snooping:
      analyze rejoins its stream, a plan offers to fetch its result) while a
      stopped server lands here instead of on a generic failure. The screen
      drops the dead token, offers a retry, and keeps the launch-URL paste
-     field — a restarted server holds a secret the browser
+     field ― a restarted server holds a secret the browser
      has never seen, so its new launch URL is the one unavoidable trip to the
      terminal.
    - Token verification compares fixed-length decoded bytes in **constant time**
@@ -449,7 +449,7 @@ DNS rebinding) and local argv snooping:
      `index.html` must carry no src-less `<script>` element: all page scripts
      load as external `/assets/*` files served from the `ASSETS` table. The
      boot progress logic (phase display, elapsed seconds, the 15 s
-     "reload this tab" recovery hint) lives in `/assets/boot.js` — a plain,
+     "reload this tab" recovery hint) lives in `/assets/boot.js` ― a plain,
      dependency-free, non-module script placed at the body end before the app
      module, so it runs under the strict CSP and cleans up its intervals once
      the boot screen goes away. Invariant tests in `src/web/assets.rs` pin
@@ -458,7 +458,7 @@ DNS rebinding) and local argv snooping:
      15 s hint / `clearInterval` markers, and `script-src` staying exactly
      `'self'`. Adding a new page script means adding it to `ASSETS` and the
      enumeration tests together; loosening the CSP to "fix" a dead inline
-     script is never an option — externalize the script instead.
+     script is never an option ― externalize the script instead.
 7. **Privacy, path-traversal, & output hygiene**:
    - Raw transcript secrets are never added to the store
      (`.claude/rules/session-data-privacy.md`).
@@ -498,10 +498,10 @@ DNS rebinding) and local argv snooping:
 - **Visual design system (`styles.css` tokens)**: The dashboard is a dense
   local tool, so the visual system is built from a handful of tokens instead of
   ad-hoc values, and every styling change should reach for them first.
-  - **Type scale**: exactly three body sizes as custom properties —
+  - **Type scale**: exactly three body sizes as custom properties ―
     `--text-xs` (13px: labels, pills, table headers, captions, chart legends),
     `--text-sm` (14px: body, tables, controls), `--text-md` (16px: section,
-    card, and sub-heading titles) — differentiated further by weight and color
+    card, and sub-heading titles) ― differentiated further by weight and color
     only. No rendered text sits below 13px; the sole larger steps are display
     numerals (`.kpi-value`, `.workflow-num`) and the navbar wordmark. UI labels
     and table headers are sentence case (beat tags ride the dictionary's own
@@ -530,7 +530,7 @@ DNS rebinding) and local argv snooping:
     size instead of being stretched by the old 720-unit viewBox, and chart
     bars lengthen with the wider plot while labels keep a fixed column.
   - **Topbar discipline**: the control bar stays a single compact line on
-    desktop — the sessions/projects counts share one pill, and the scope
+    desktop ― the sessions/projects counts share one pill, and the scope
     select is width-capped (`#control-scope`) so long transcript-derived
     project paths clip inside the control instead of stretching the bar.
   - **Copy separators**: UI copy carries no em-dashes; a label joins its
@@ -542,7 +542,7 @@ DNS rebinding) and local argv snooping:
   for an older harness/condition that repaints a newer screen destroys trust
   in every number shown. Every async route (view loads, SQL runs, plan
   streams, briefing fetches) therefore verifies, before writing state or
-  repainting, that it still belongs to the newest request generation —
+  repainting, that it still belongs to the newest request generation ―
   through one pure helper pair (`isStaleGeneration`, `isCurrentPlanJob`) so
   the rule has exactly one home and no route can quietly skip it. A response
   under a superseded generation, or a plan result whose jobId is no longer
@@ -560,10 +560,10 @@ DNS rebinding) and local argv snooping:
   state alone while the add button follows the field in place, and the
   briefing settle that an add queued hands focus back to the emptied editor
   for the next order. Enter on the editor belongs to the composition first:
-  an IME confirm Enter — keyed while the event still reports the
+  an IME confirm Enter ― keyed while the event still reports the
   composition (`isComposing`), carrying the `229` processing code, or
   landing after the browser already reported the composition ended (the
-  tracked flag clears one frame late to cover that order) — adds nothing,
+  tracked flag clears one frame late to cover that order) ― adds nothing,
   and only a composition-free Enter adds the order. Pinned by
   `tests/web_asset_contracts.rs`.
 - **Briefing draft editing (`src/web/assets/optimize.js`, diff summary and
@@ -584,17 +584,17 @@ DNS rebinding) and local argv snooping:
 - **Workflow band & in-page analyze (`src/web/assets/workflow.js`)**: The
   Overview opens with a four-step band (prepare → read → dig → optimize) that
   gives a session a working order, not another metric. Only step 1 carries a
-  machine completion condition — `/api/meta`'s `session_count`, the
+  machine completion condition ― `/api/meta`'s `session_count`, the
   filter-independent store count (the doctor's numbers are post-filter and
-  would make the step lie) — while steps 2-4 are position with jump links, and
+  would make the step lie) ― while steps 2-4 are position with jump links, and
   a one-line locator under the nav takes over on every other tab; the two
   never coexist. The in-page analyze keeps its job in one module-level slot:
   `POST /api/analyze` → 202 with a job id → the shared job SSE, whose
-  `progress` digest frames (above) paint a `.workflow-progress` line — the
+  `progress` digest frames (above) paint a `.workflow-progress` line ― the
   stage copy (`progress.stage_*`, the read stage naming the harness's unit
   noun via `progress.unit_*`), its counts, and the seconds spent in the stage
-  — beside the overall elapsed-seconds copy. Both run on a 500 ms client
-  timer whose interval paints only while its node stays mounted — an
+  ― beside the overall elapsed-seconds copy. Both run on a 500 ms client
+  timer whose interval paints only while its node stays mounted ― an
   unmounted band (another tab) stops the timer instead of ticking into a
   detached node, and the next band render restarts it from `startedAt`. The
   stage and counts change only on server frames; the stage seconds run on
@@ -604,18 +604,18 @@ DNS rebinding) and local argv snooping:
   sessions / events / surfaces summary (`workflow.summary`) until the next
   run starts. A page never loses a run it did not start: at boot
   `/api/meta`'s `running_jobs` names the analyze or plan holding the
-  harness, and the page rejoins its stream at once — no click — so a reload
+  harness, and the page rejoins its stream at once ― no click ― so a reload
   mid-run shows the digest again within the 2-second promise (the replayed
   history restates the current stage, and the next heartbeat follows within
   1.5 s). The 2-second promise is a silence bound, not a paint deadline: it
   is measured from the running display's first paint (a reload or a click
   may take longer than 2 s to mount it on a loaded machine), and it caps the
-  longest gap between successive digest updates after that first paint —
+  longest gap between successive digest updates after that first paint ―
   which the 1.5 s heartbeat and the locally ticking elapsed seconds keep
   under the bound. The reload-family e2e records how long that first paint
   actually takes: the elapsed page time from the post-reload document's
-  navigation start — 0 in the page's own `performance.now()` clock, so no
-  Node-side time is ever mixed in — to the digest's first painted content
+  navigation start ― 0 in the page's own `performance.now()` clock, so no
+  Node-side time is ever mixed in ― to the digest's first painted content
   (an empty mount is not a paint), attached to the junit result as a
   `first-paint-ms` annotation. The duration is a record only, never a pass
   condition: the pass window stays a generous 15-second expect, and when
@@ -627,10 +627,10 @@ DNS rebinding) and local argv snooping:
   counts the band's elapsed seconds from the server's `started_at_ms`, not
   from the join, so a rejoin never restarts the clock at 0. The remaining
   409 answers (`already_running` for a plan,
-  `frozen_mode`, `harness_locked`) render as guidance — they name a state, not a failure —
+  `frozen_mode`, `harness_locked`) render as guidance ― they name a state, not a failure ―
   404 as a lost-job alert, and an `error` terminal as a `.workflow-failure`
   block: the category's cause, the recommended action, the redacted detail
-  (`failureCopy` in `src/web/assets/i18n.js`), and a retry — the page
+  (`failureCopy` in `src/web/assets/i18n.js`), and a retry ― the page
   explains the failure instead of sending the user to stderr. The terminal
   route (`workflow.cli_alt`) is a side note, never the main path: a
   collapsed `<details>` under the empty state, opened only when the in-page
@@ -655,7 +655,7 @@ DNS rebinding) and local argv snooping:
   resolves to exactly one emphasized next-step CTA (`.workflow-cta`, the only
   `btn-primary` it adds); every other action on the band, locator, and empty
   states is quiet. `guide.js` is import-free and DOM-free: `deriveAppStatus`
-  folds the page's data into one state — `no_store`, `empty`, `running`,
+  folds the page's data into one state ― `no_store`, `empty`, `running`,
   `failed`, `done` (fresh results nobody opened), `findings` / `healthy` (the
   health check was opened, with or without flagged waste), `planning`,
   `planned`, or `unknown`. A finished analyze whose health check is still
@@ -713,14 +713,14 @@ DNS rebinding) and local argv snooping:
   The clipboard is the one route a rendered command takes into the user's
   shell, so every value interpolated into a copyable command must survive a
   paste. One rule owns the quoting on each side, mirrored: the client's pure
-  helper (`shellQuoteArg`) and the server's `shell_quote` agree — a
+  helper (`shellQuoteArg`) and the server's `shell_quote` agree ― a
   non-empty run of ASCII alphanumerics and `_-./:` stays bare; anything else
   goes out in single quotes with inner quotes doubled (`'\''`), so the
   shell peels the quoting back off and one intact argument reaches the
   command. Every project-scoped command builder (health story cards, the
   explain panel) routes its `--scope project:…` value through the client
   helper, and the server's repro command (`cli_command`) routes `--scope`
-  through `shell_quote` exactly like `--directive` — a transcript-sourced
+  through `shell_quote` exactly like `--directive` ― a transcript-sourced
   project slug may carry shell metacharacters, and the whole `project:…`
   label is quoted, so both sides emit the same command for the same input.
   Pinned by `tests/web_asset_contracts.rs` (client) and the
@@ -735,15 +735,15 @@ DNS rebinding) and local argv snooping:
     (`saniwalens-<harness>-<YYYY-MM-DD>.html`). Every string entering the
     snapshot is redacted to strip session tokens, exchange codes, token header
     names, loopback hosts, and absolute URLs so the file is safe to share.
-  - **Shareable project names**: Project strings are transcript-derived —
+  - **Shareable project names**: Project strings are transcript-derived ―
     absolute/`~`/drive-letter paths (opencode session directories) or
-    home-folded dash slugs (`-Users-<user>-…`, claude) — and both carry the
+    home-folded dash slugs (`-Users-<user>-…`, claude) ― and both carry the
     local user name. One pure rule (`shareableProjectName`) owns the
     share-safe form applied at every project emit point (waste wedges,
     failures, stuck episodes, sessions): concrete paths collapse to their
     final segment (separators are unambiguous), home-folded slugs lose only
     their home prefix (`-Users-alice-p-my-repo` → `p-my-repo`), and anything
-    else passes through untouched — the slug remainder is never re-split,
+    else passes through untouched ― the slug remainder is never re-split,
     because dashes double as in-name characters and splitting would invent a
     name that was never the project's. (Limit: a user whose home directory
     name contains dashes can leave a dash-joined residue; the remainder is
@@ -787,7 +787,7 @@ body).
   best-effort from the live `config.toml`: a missing file is the normal empty
   case, and a file that cannot be read or parsed degrades to empty profiles
   after being recorded on stderr and in `config_error` (a `failure`, omitted
-  when the file is fine) — the dashboard page must load without a config
+  when the file is fine) ― the dashboard page must load without a config
   file, but never silently. `health` lists recent server-internal faults
   (omitted when there are none), each stamped with `recorded_at_ms` (epoch
   ms at the record moment); the dashboard shows both as banners, the health
@@ -852,24 +852,24 @@ body).
   under `--frozen`. Failures are classified through the typed
   `SqlQueryError` (`src/store/mod.rs`), not string matching: a timeout is
   `408 Request Timeout` (`query_timeout`), while a read-only violation and an
-  invalid or failed query are deliberately one class — `400 BadRequest` with
+  invalid or failed query are deliberately one class ― `400 BadRequest` with
   `code: sql_error` and a message scrubbed of local paths
-  (`sanitize_sql_error`, `src/web/api.rs`) — the resolved store path and the
+  (`sanitize_sql_error`, `src/web/api.rs`) ― the resolved store path and the
   home directory are replaced verbatim (`[store]`, `[home]`; a verbatim
   replace survives whitespace inside a path, which the token heuristic
   cannot), then whole path-shaped tokens are masked (`[path]`), an embedded
   path after punctuation is cut from its separator, and the slash-bearing
   continuation of a whitespace-split path is masked (prose with a slash right
-  after a path is over-masked — the safe side of the ambiguity) — so the wire
+  after a path is over-masked ― the safe side of the ambiguity) ― so the wire
   cannot reveal which SQLite internals rejected the statement or where the
   store lives.
 
 ### Action Endpoints (Slice 3 ― Landed)
 - `POST /api/analyze` + `GET /api/jobs/:id/events` (Slice 3 Task 1 ― Landed):
   Trigger incremental `analyze` for the selected harness (`202 Accepted` with
-  `{ "job_id" }`; `409 Conflict` with `already_running` — plus the running
+  `{ "job_id" }`; `409 Conflict` with `already_running` ― plus the running
   job's `job_id`, `job_kind` (`analyze` / `plan`; the per-harness guard is
-  shared by both), and `job_started_at_ms` (epoch ms) — / `frozen_mode` / `harness_locked`) and stream `started`, digest `progress` frames
+  shared by both), and `job_started_at_ms` (epoch ms) ― / `frozen_mode` / `harness_locked`) and stream `started`, digest `progress` frames
   (`stage`, `done`/`total`, `elapsed_ms`, `heartbeat`, `folded`, `details`
   when the frame batches tool markers, and a plain
   English `text`), then `done` with the stats as `text/event-stream` frames
@@ -879,7 +879,7 @@ body).
   returns the file's own values plus the resolved effective defaults and is
   allowed under `--frozen`. The `resolved_*` fields answer what the file
   alone resolves to (same precedence, flags and locale aside); the startup
-  vote — `--language`, the process locale — lives in `GET /api/meta`.
+  vote ― `--language`, the process locale ― lives in `GET /api/meta`.
   Unlike `/api/meta`'s best-effort read, this surface is strict: a file
   that cannot be read or parsed is a `500 internal_error`, because the
   editing surface must not pretend a broken file exists. Both endpoints
@@ -911,7 +911,7 @@ body).
   guidance banner points at re-previewing, the input keeps focus through the
   redraw, and a panel without a preview never redraws while typing), and the
   apply verifies the parsed keep against the armed preview's own `keep`
-  before deleting — the banner count always equals the deleted count.
+  before deleting ― the banner count always equals the deleted count.
 - `POST /api/optimize/briefing`, `POST /api/optimize/plan`,
   `POST /api/optimize/apply`, `POST /api/optimize/rollback` (Slice 4):
   Preview briefings, run headless plan generation with SSE streaming, review
@@ -1003,16 +1003,16 @@ body).
   in the prompt;
   a failed plan run is a structured SSE `error` whose kind is mapped from
   typed causes, never from prose: `plan_timeout` (the headless deadline
-  type), `plan_interrupted` (the server-shutdown type — an interruption,
+  type), `plan_interrupted` (the server-shutdown type ― an interruption,
   never a deadline), `plan_over_budget` (the run-budget refusal of the
   bounded reader, or the plan text over the parse budget via the exhaustive
-  `PlanParseError` mapping — a fold would dress a future parse failure up
+  `PlanParseError` mapping ― a fold would dress a future parse failure up
   as a byte count), `plan_format` (readable final text but no change
-  block), `plan_truncated_log` (no plan text arrived within the read cap —
+  block), `plan_truncated_log` (no plan text arrived within the read cap ―
   the read keeps the raw log's tail, the stream's end where the advisor's
   final message lives, and drops the head; on success the saved plan instead
   carries the same truncation marker the CLI handoff appends), `empty_plan` (no readable
-  text at all — the only error kind that also carries the run's per-kind
+  text at all ― the only error kind that also carries the run's per-kind
   event statistics, `stats: {events, by_kind, text_events}`, aggregated by
   a pure function over the classified line stream in `src/web/optimize.rs`,
   so "tools ran, text never did" is distinguishable on screen from "nothing
