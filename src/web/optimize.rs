@@ -197,7 +197,9 @@ fn check_harness_lock(state: &WebState, harness: Harness) -> Result<(), WebError
 /// one request cannot park an unbounded buffer in temp or hand the advisor
 /// an unbounded document. The request body cap (`MAX_BODY_BYTES`, 512 KiB)
 /// sits above it with room for JSON escaping, so an over-cap briefing is
-/// refused here with `briefing_too_large`, never by the transport.
+/// refused here with `briefing_too_large` in any realistic document; only
+/// one built almost entirely of escaped characters can outgrow the
+/// transport cap and reach its `413` first.
 pub(crate) const BRIEFING_OVERRIDE_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(serde::Deserialize)]

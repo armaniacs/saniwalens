@@ -1127,6 +1127,7 @@ fn briefing_override_body_validation_over_http() {
     // Byte cap: 256 KiB + 1 fits under the 512 KiB body cap, so the
     // handler's 400 (not the transport's 413) is the observable, and the
     // message names the true limit like directive_too_long does.
+    // Mirrors crate-private `BRIEFING_OVERRIDE_MAX_BYTES`; bump both at once.
     let over = "x".repeat(256 * 1024 + 1);
     let resp = post_optimize(
         addr,

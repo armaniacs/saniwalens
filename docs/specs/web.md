@@ -433,8 +433,12 @@ DNS rebinding) and local argv snooping:
      pre-check in `src/web/server.rs`); exceeding the cap fails immediately
      with `413 Payload Too Large`. The cap sits at twice the largest single
      field any endpoint consumes (the 256 KiB briefing override), so JSON
-     escaping never pushes a valid document into `413` territory and the
-     handler's own `briefing_too_large` stays the observable refusal.
+     escaping does not push a realistic document into `413` territory and
+     the handler's own `briefing_too_large` stays the observable refusal
+     for it. The residual case is a document built almost entirely of
+     escaped characters (quotes, backslashes, control bytes): its escaped
+     JSON form can exceed the transport cap and reach `413` before the
+     handler's ladder runs.
 6. **Strict offline CSP & headers**:
    - Responses carry (`apply_security_headers` in `src/web/http.rs`):
      - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`
@@ -562,7 +566,8 @@ DNS rebinding) and local argv snooping:
   tracked flag clears one frame late to cover that order) — adds nothing,
   and only a composition-free Enter adds the order. Pinned by
   `tests/web_asset_contracts.rs`.
-- **Briefing draft editing (`src/web/assets/optimize.js`)**: The briefing
+- **Briefing draft editing (`src/web/assets/optimize.js`, diff summary and
+  headings check in `src/web/assets/briefing-diff.js`)**: The briefing
   preview stays read-only; an edit affordance swaps it for a textarea (mono,
   spellcheck off) with apply and cancel. The draft is ephemeral web-side
   state ― no storage, gone on reload ― and its keystrokes ride state alone
