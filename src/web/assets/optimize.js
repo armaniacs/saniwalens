@@ -982,5 +982,54 @@ export function renderOptimizeTab(state, actions, next = null) {
   sec.append(renderBriefingCard(state, actions, next));
   sec.append(renderPlanCard(state, actions, next));
   sec.append(renderHistoryCard(state, actions));
+  // The armed briefing confirm, rendered last like the apply modal: the
+  // overlay covers the page, so nothing behind it can change while the
+  // user decides.
+  const ask = renderConfirmAskModal(state, actions);
+  if (ask) sec.append(ask);
   return sec;
+}
+
+/**
+ * The armed briefing confirm (`state.optimize.confirmAsk`): the same
+ * role=dialog overlay the apply preview uses, with the affirmative copy the
+ * armed kind picked. Accept runs the stored action (`onOptimizeConfirmAccept`);
+ * Back and an outside click close it having changed nothing.
+ */
+function renderConfirmAskModal(state, actions) {
+  const { lang } = state;
+  const ask = state.optimize.confirmAsk;
+  if (!ask) return null;
+  const copy =
+    ask.kind === "briefing_discard"
+      ? {
+          title: "optimize.briefing_discard_title",
+          body: "optimize.briefing_discard_body",
+          ok: "optimize.briefing_discard_ok",
+        }
+      : {
+          title: "optimize.briefing_skeleton_title",
+          body: "optimize.briefing_skeleton_body",
+          ok: "optimize.briefing_skeleton_ok",
+        };
+  const overlay = el("div", "modal-overlay");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", t(lang, copy.title));
+  const card = el("div", "modal-card");
+  card.append(el("h3", "section-title", t(lang, copy.title)));
+  card.append(el("p", "section-desc", t(lang, copy.body)));
+  const row = el("div", "settings-actions");
+  const ok = el("button", "btn-primary", t(lang, copy.ok));
+  ok.type = "button";
+  ok.addEventListener("click", () => actions.onOptimizeConfirmAccept());
+  const back = el("button", "btn-secondary", t(lang, "optimize.confirm_cancel"));
+  back.type = "button";
+  back.addEventListener("click", () => actions.onOptimizeConfirmClose());
+  row.append(ok, back);
+  card.append(row);
+  overlay.append(card);
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) actions.onOptimizeConfirmClose();
+  });
+  return overlay;
 }

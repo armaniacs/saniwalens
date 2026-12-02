@@ -63,18 +63,11 @@ async function openOptimize(page: Page) {
   await expect(page.locator(".directives-box")).toBeVisible();
 }
 
-/** One dialog with a per-call verdict: decline first, flip `accept` to pass. */
-function collectDialogs(page: Page, accept: { value: boolean }) {
-  const dialogs: { type: string; message: string }[] = [];
-  page.on("dialog", (dialog) => {
-    dialogs.push({ type: dialog.type(), message: dialog.message() });
-    if (accept.value) {
-      void dialog.accept();
-    } else {
-      void dialog.dismiss();
-    }
-  });
-  return dialogs;
+async function applyDraft(page: Page, edited: string) {
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".briefing-edit-textarea").fill(edited);
+  await page.getByRole("button", { name: "Use this text" }).click();
+  await expect(page.locator(".briefing-preview .pill")).toHaveText("Edited");
 }
 
 test("an applied draft shows the badge and diff and plans with the briefing body", async ({
@@ -144,31 +137,31 @@ test("an edit that keeps none of the generated headings warns and confirms the p
   await page.getByRole("button", { name: "Generate briefing" }).click();
   await expect(page.locator(".briefing-text")).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
   const edited = "plain notes only\n- no headings here";
-  await page.locator(".briefing-edit-textarea").fill(edited);
-  await page.getByRole("button", { name: "Use this text" }).click();
+  await applyDraft(page, edited);
 
   const warn = page.locator(".briefing-skeleton-warn");
   await expect(warn).toBeVisible();
   await expect(warn).toContainText("## headings");
 
-  const accept = { value: false };
-  const dialogs = collectDialogs(page, accept);
   const planButton = page.getByRole("button", { name: "Generate plan from the edited briefing" });
+  const modal = page.locator(".modal-overlay[role=dialog]");
 
-  // Declining the confirm never starts the run.
+  // Declining the confirm never starts the run: Back closes it, and no
+  // plan request goes out.
   await planButton.click();
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("## headings");
+  await modal.getByRole("button", { name: "Back" }).click();
+  await expect(modal).toHaveCount(0);
   expect(planRequests).toHaveLength(0);
-  expect(dialogs).toHaveLength(1);
-  expect(dialogs[0].type).toBe("confirm");
-  expect(dialogs[0].message).toContain("## headings");
 
   // Accepting runs the plan with the edited text as-is (never refused).
-  accept.value = true;
   await planButton.click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole("button", { name: "Generate the plan anyway" }).click();
   await expect.poll(() => planRequests.length).toBe(1);
-  expect(dialogs).toHaveLength(2);
+  await expect(modal).toHaveCount(0);
   expect(planRequests[0].briefing).toBe(edited);
 });
 
@@ -180,26 +173,27 @@ test("regenerating over a dirty draft confirms the discard, then swaps the previ
   await page.getByRole("button", { name: "Generate briefing" }).click();
   await expect(page.locator(".briefing-text")).toContainText("## Current state");
 
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await page.locator(".briefing-edit-textarea").fill("# saniwalens analysis\n\n## Mine\n- edited");
-  await page.getByRole("button", { name: "Use this text" }).click();
-  await expect(page.locator(".briefing-preview .pill")).toHaveText("Edited");
+  await applyDraft(page, "# saniwalens analysis\n\n## Mine\n- edited");
 
-  const accept = { value: false };
-  const dialogs = collectDialogs(page, accept);
   const genButton = page.getByRole("button", { name: "Generate briefing" });
+  const modal = page.locator(".modal-overlay[role=dialog]");
 
-  // Declining keeps the draft: the badge stays, nothing is re-rendered.
+  // Declining keeps the draft: Back closes the modal, the badge stays, and
+  // nothing is re-rendered.
   await genButton.click();
-  expect(dialogs).toHaveLength(1);
-  expect(dialogs[0].message).toContain("Discard the edited briefing");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("will be discarded and the briefing regenerated");
+  await modal.getByRole("button", { name: "Back" }).click();
+  await expect(modal).toHaveCount(0);
   expect(briefRequests).toHaveLength(1);
   await expect(page.locator(".briefing-preview .pill")).toHaveText("Edited");
 
   // Accepting discards the draft and lands the freshly generated text.
-  accept.value = true;
   await genButton.click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole("button", { name: "Discard and regenerate" }).click();
   await expect(page.locator(".briefing-text")).toContainText("## Current state v2");
   await expect(page.locator(".briefing-preview .pill")).toHaveCount(0);
-  expect(dialogs).toHaveLength(2);
+  await expect(modal).toHaveCount(0);
+  expect(briefRequests).toHaveLength(2);
 });

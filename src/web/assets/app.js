@@ -123,6 +123,10 @@ const state = {
     briefingDraft: null,
     briefingEditing: false,
     briefingEditInput: "",
+    // The armed briefing confirm (`{ kind: "briefing_discard" |
+    // "plan_skeleton" }`), the way `preview` arms the apply modal: rendered
+    // as the shared role=dialog overlay, run only by its accept.
+    confirmAsk: null,
     plan: null,
     planLoading: false,
     result: null,
@@ -834,6 +838,51 @@ function parseKeepRaw(raw) {
   return num;
 }
 
+/**
+ * The plan run itself, shared by the direct start and the skeleton confirm's
+ * accept: the confirm gate lives in the action, the run lives here (the same
+ * split as `runOptimizeBriefing`).
+ */
+async function startPlanRun() {
+  const opt = state.optimize;
+  // The in-flight guard travels with the run, not with the trigger: the
+  // direct action and the confirm's accept both land here, and a run that is
+  // already going must never be double-started.
+  if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
+  clearFreshResults();
+  if (planStreamController) {
+    planStreamController.abort();
+    planStreamController = null;
+  }
+  opt.planLoading = true;
+  opt.resultError = null;
+  rerender();
+  let accepted = null;
+  try {
+    accepted = await startPlan({
+      ...optimizeTarget(),
+      briefing: opt.briefingDraft !== null ? opt.briefingDraft : undefined,
+    });
+  } catch (err) {
+    opt.planLoading = false;
+    if (err instanceof ApiError && err.status === 401) {
+      handleError(err);
+      return;
+    }
+    opt.plan = { jobId: null, status: "error", events: 0, error: apiDetail(err) };
+    rerender();
+    return;
+  }
+  opt.planLoading = false;
+  const jobId = accepted && accepted.job_id;
+  const startedAt = Date.now();
+  opt.plan = runningPlanState(jobId, startedAt, 0);
+  opt.result = null;
+  opt.selected = [];
+  rerender();
+  await followPlan(jobId, startedAt);
+}
+
 const actions = {
   onHarnessChange(harness) {
     state.filter.harness = harness;
@@ -1223,6 +1272,7 @@ const actions = {
     state.optimize.briefingDraft = null;
     state.optimize.briefingEditing = false;
     state.optimize.briefingEditInput = "";
+    state.optimize.confirmAsk = null;
     state.optimize.plan = null;
     state.optimize.result = null;
     state.optimize.resultError = null;
@@ -1289,12 +1339,11 @@ const actions = {
     const opt = state.optimize;
     if (opt.briefingDraft !== null) {
       // Re-rendering replaces the preview wholesale, so a dirty draft must be
-      // given up first: the confirm's yes is the discard, and the plan
-      // outcome follows the draft out. Declining changes nothing at all.
-      if (!window.confirm(t(state.lang, "optimize.briefing_discard_confirm"))) return;
-      opt.briefingDraft = null;
-      invalidatePlanOutcome();
+      // given up first. Arming the confirm runs nothing: only its accept
+      // discards and re-renders, declining closes without a fetch.
+      opt.confirmAsk = { kind: "briefing_discard" };
       rerender();
+      return;
     }
     runOptimizeBriefing();
   },
@@ -1336,6 +1385,27 @@ const actions = {
     }
     rerender();
   },
+  onOptimizeConfirmAccept() {
+    const opt = state.optimize;
+    const ask = opt.confirmAsk;
+    if (!ask) return;
+    opt.confirmAsk = null;
+    if (ask.kind === "briefing_discard") {
+      // The accepted discard: the draft goes, the plan outcome follows it,
+      // and the re-render the user asked for starts.
+      opt.briefingDraft = null;
+      invalidatePlanOutcome();
+      rerender();
+      runOptimizeBriefing();
+      return;
+    }
+    // plan_skeleton: the armed accept runs the plan with the edited text.
+    void startPlanRun();
+  },
+  onOptimizeConfirmClose() {
+    state.optimize.confirmAsk = null;
+    rerender();
+  },
   async onOptimizePlan() {
     const opt = state.optimize;
     if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
@@ -1344,45 +1414,16 @@ const actions = {
     if (
       opt.briefingDraft !== null &&
       generated !== null &&
-      lostAllBriefingHeadings(generated, opt.briefingDraft) &&
-      // The skeleton warning never blocks: accepted, the plan runs with the
-      // edited text as-is; declined, nothing starts. No third path.
-      !window.confirm(t(state.lang, "optimize.briefing_skeleton_confirm"))
+      lostAllBriefingHeadings(generated, opt.briefingDraft)
     ) {
-      return;
-    }
-    clearFreshResults();
-    if (planStreamController) {
-      planStreamController.abort();
-      planStreamController = null;
-    }
-    opt.planLoading = true;
-    opt.resultError = null;
-    rerender();
-    let accepted = null;
-    try {
-      accepted = await startPlan({
-        ...optimizeTarget(),
-        briefing: opt.briefingDraft !== null ? opt.briefingDraft : undefined,
-      });
-    } catch (err) {
-      opt.planLoading = false;
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      opt.plan = { jobId: null, status: "error", events: 0, error: apiDetail(err) };
+      // The skeleton warning never blocks by itself: arm the confirm and
+      // stop. Accepted, the plan runs with the edited text as-is; declined,
+      // no request goes out. No third path.
+      opt.confirmAsk = { kind: "plan_skeleton" };
       rerender();
       return;
     }
-    opt.planLoading = false;
-    const jobId = accepted && accepted.job_id;
-    const startedAt = Date.now();
-    opt.plan = runningPlanState(jobId, startedAt, 0);
-    opt.result = null;
-    opt.selected = [];
-    rerender();
-    await followPlan(jobId, startedAt);
+    await startPlanRun();
   },
   onOptimizeCancel() {
     if (planStreamController) {
