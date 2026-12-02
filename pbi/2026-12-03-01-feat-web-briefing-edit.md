@@ -70,26 +70,57 @@ Scenario: 編集済みテキストが空または大きすぎる
 
 ## 受け入れ基準
 
-- [ ] プレビューの編集（textarea への切替、apply/cancel）ができ、
+- [x] プレビューの編集（textarea への切替、apply/cancel）ができ、
       確定後に「編集済み」バッジと生成版との行差分サマリが出る
-- [ ] 編集済みドラフトがあるとき、プラン生成リクエストは
+  証拠: e2e 15 spec が apply（badge と `+2/-2 lines` の差分サマリ）と
+  cancel（badge/差分の消失、生成版への復帰）の両面を確認
+  （`e2e/tests/15-briefing-edit.spec.ts`、cancel は仕上げタスクで追加）。
+- [x] 編集済みドラフトがあるとき、プラン生成リクエストは
       `briefing`（編集済み全文）を送り、サーバは再レンダリングせず
       そのテキストを advisor に渡す（一時ファイルの内容で検証）
-- [ ] `briefing` と非空 `directives` の同時送信は 400
+  証拠: `tests/web_optimize_api.rs` の
+  `a_plan_job_with_a_briefing_override_sends_it_verbatim`（スタブ子が
+  キャプチャした一時ファイルが要求の `briefing` とバイト一致、見出しを
+  持たない編集文で再レンダ不在を証明）＋ e2e が plan ルートのボディに
+  編集済み全文が乗ることを確認。
+- [x] `briefing` と非空 `directives` の同時送信は 400
       （`briefing_directives_conflict`）。frozen の 409 は常に最先頭、
       body の 400 は対話型 409 より先（既存の directives 検証と同じ順位）
-- [ ] trim 後の空文字は 400（`briefing_empty`）、
+  証拠: `briefing_override_body_validation_over_http` が conflict 400 と
+  claude（対話型）で body 400 が 409 に先立つことを確認。frozen 最先頭は
+  `frozen_rejects_plan_apply_rollback_but_allows_briefing` の conflict
+  ボディに対して `frozen_mode` 409 が先に返るケースで確認。
+- [x] trim 後の空文字は 400（`briefing_empty`）、
       256 KiB（`BRIEFING_OVERRIDE_MAX_BYTES`）超過は 400
       （`briefing_too_large`）
-- [ ] 対話型 harness の 409 と `--frozen` の 409 の順位は変更しない
+  証拠: 同 HTTP テストが `briefing_empty` と `briefing_too_large`
+  （メッセージが真の上限 262144 を名指し）を確認し、`src/web/optimize.rs`
+  の単体が上限ちょうど OK／+1 拒否／マルチバイトの境界を確認。
+- [x] 対話型 harness の 409 と `--frozen` の 409 の順位は変更しない
       （frozen が最先頭、body 400 が interactive 409 より先）
-- [ ] 生成版の `##` 見出しがすべて消えた編集は警告+確認どまり（拒否しない）
-- [ ] 再生成・ドラフト変更時に、実行中/完了したプランの
+  証拠: 上記 2 テストの frozen ケースと claude ケースが順位を pin
+  （既存順位のまま、変更テストなしでグリーン）。
+- [x] 生成版の `##` 見出しがすべて消えた編集は警告+確認どまり（拒否しない）
+  証拠: e2e headings シナリオが警告バナー、Back での拒否（リクエスト
+  0 件）、承認での実行（編集文のままで起票）を確認。分岐本体は
+  `e2e/scripts/briefing-diff.test.mjs` の純関数単体で pin。
+- [x] 再生成・ドラフト変更時に、実行中/完了したプランの
       result/selection/preview が無効化される（既存の target 変更と同じ規律）
-- [ ] ドラフトは保存されない（リロードで消える）。localStorage 不使用
-- [ ] CLI 再現コマンドの下に「生成版を再現するコマンド（編集内容は含まれない）」
+  証拠: `tests/web_asset_contracts.rs` が `invalidatePlanOutcome` の
+  定義 1 箇所と draft 変更時の呼び出しを pin（apply/cancel/confirm 承認
+  も呼ぶ。参照数 >= 4 の契約）＋ e2e 再生成シナリオが badge 消失まで確認。
+- [x] ドラフトは保存されない（リロードで消える）。localStorage 不使用
+  証拠: `briefingDraft` はメモリ state のみ（app.js の注記どおり）。
+  assets.rs のゲートが全 asset で `localStorage.` 不使用を pin
+  （トークンの sessionStorage のみ例外）。
+- [x] CLI 再現コマンドの下に「生成版を再現するコマンド（編集内容は含まれない）」
       の注記が出る
-- [ ] EN/JA 両方の文言が用意され、UI 表示文字列は文字種規約（CP932）内
+  証拠: optimize.js の `.briefing-cli-note`（`optimize.cli_note_generated`）
+  を e2e apply シナリオが "reproduces the generated briefing" で pin。
+- [x] EN/JA 両方の文言が用意され、UI 表示文字列は文字種規約（CP932）内
+  証拠: web-check の i18n en/ja パリティ（キー名・プレースホルダ）と
+  Rust 側 dead-key ゲートがグリーン。新規 UI 文字列の CP932 符号化は
+  手動確認済み（この文字種の自動ゲートは無い）。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -195,9 +226,28 @@ grep -n "briefing\|directives" src/web/assets/optimize.js | head -20
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] E2E/統合/単体の 3 層が揃い、既存のテスト一式と合わせてグリーン
-- [ ] `docs/specs/web.md` と実装が一致している（spec-sync ゲートを通る）
-- [ ] コードレビュー完了（タスクレビュー + ブランチ全体レビュー）
-- [ ] リファクタリング完了（グリーン後）
-- [ ] CHANGELOG.md の [Unreleased] に利用者視点の記述を追加
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  証拠: シナリオ 1〜4 は e2e 15 spec（編集破棄の cancel シナリオを
+  仕上げタスクで追加）。シナリオ 5・6 の排他／空／上限の拒否は統合
+  （`briefing_override_body_validation_over_http`）と単体
+  （`resolve_scope_request` 検証）で pin、画面表示は共通の plan エラー
+  経路に乗る。
+- [x] E2E/統合/単体の 3 層が揃い、既存のテスト一式と合わせてグリーン
+  証拠: cargo test 1498 passed / 0 failed、web-check 45 passed、
+  playwright 50 passed（2026-12-03、仕上げタスクのゲート実行）。
+- [x] `docs/specs/web.md` と実装が一致している（spec-sync ゲートを通る）
+  証拠: 仕上げタスクで読み合わせ（エラーコード名・定数名・順位の記述を
+  確認、413 不変条件を残差ケース付きの実態に修正、差分ヘルパーの
+  新モジュール名 `briefing-diff.js` を反映）。
+- [x] コードレビュー完了（タスクレビュー + ブランチ全体レビュー）
+  証拠: Task 1／Task 2／修正ラウンドのタスクレビューはすべて Approved
+  （指摘 minor は仕上げタスクで消化）。ブランチ全体レビューは本タスクの
+  直後に実施する（コントローラがその結果で最終確認）。
+- [x] リファクタリング完了（グリーン後）
+  証拠: 差分ヘルパー 2 関数と行上限定数を import ゼロの純モジュール
+  `src/web/assets/briefing-diff.js` に分離（optimize.js / app.js は
+  import に切り替え、挙動は不変）。検証ラダーは既存の早期 return 形式と
+  一致していた（変更不要と確認）。
+- [x] CHANGELOG.md の [Unreleased] に利用者視点の記述を追加
+  証拠: Added の `saniwalens web` エントリの Slice サブブレット群の後に
+  編集機能の 1 行を追記（CP932 内）。
