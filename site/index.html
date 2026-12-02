@@ -13,12 +13,12 @@
     } catch (e) {}
   </script>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
-  <meta name="theme-color" content="#1a1a24">
+  <meta name="theme-color" content="#191922">
   <link rel="alternate" hreflang="ja" href="./index_ja.html">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
 </head>
-<body>
+<body class="page-home">
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
@@ -64,23 +64,55 @@
   </header>
 
   <main id="main">
-    <h1>A lens onto your coding-agent usage</h1>
-    <figure class="hero">
-      <img class="hero-logo" src="./assets/logo.svg" alt="SANIWA LENS logo" width="800" height="600" fetchpriority="high" decoding="async">
-    </figure>
-    <p class="lead">
-      <code>saniwalens</code> reads your agent session transcripts and live
-      configuration, extracts them into a local SQLite store, and shows
-      <strong>where time, tokens, and effort are being wasted ― and how to fix it</strong>:
-      unused or heavy config, recurring tool failures, where the work gets stuck,
-      and the cost picture behind it all.
-    </p>
-    <p>
-      Nothing is sent anywhere; the store is a local file. Analysis is read-only
-      and incremental. Full detail lives in the
-      <a href="https://github.com/armaniacs/saniwalens/tree/main/docs/specs">design specs</a>
-      and the <a href="./docs.html">docs page</a>.
-    </p>
+    <div class="masthead">
+      <div class="masthead-inner">
+        <div class="masthead-text">
+          <h1>A lens onto your coding-agent usage</h1>
+          <p class="lead">
+            <code>saniwalens</code> reads your agent session transcripts and live
+            config into a local SQLite store, and shows
+            <strong>where time, tokens, and effort are wasted, and how to fix it</strong>.
+          </p>
+          <div class="install" aria-label="Install saniwalens">
+            <div class="install-row">
+              <div class="install-label">
+                <span class="install-name">Homebrew</span>
+                <span class="install-note">macOS and Linux, Intel and arm</span>
+              </div>
+              <code class="install-cmd">brew install armaniacs/saniwalens/saniwalens</code>
+            </div>
+            <div class="install-row">
+              <div class="install-label">
+                <span class="install-name">Cargo</span>
+                <span class="install-note">from crates.io; bundled SQLite needs a C compiler</span>
+              </div>
+              <code class="install-cmd">cargo install saniwalens</code>
+            </div>
+            <div class="install-row">
+              <div class="install-label">
+                <span class="install-name">Nix</span>
+                <span class="install-note">run without installing</span>
+              </div>
+              <code class="install-cmd">nix run github:armaniacs/saniwalens -- doctor</code>
+            </div>
+            <div class="install-row">
+              <div class="install-label">
+                <span class="install-name">Nix</span>
+                <span class="install-note">install <code>saniwalens</code> onto PATH</span>
+              </div>
+              <code class="install-cmd">nix profile install github:armaniacs/saniwalens</code>
+            </div>
+          </div>
+          <p class="masthead-note">
+            Local and read-only: nothing is sent anywhere; the store is a single
+            SQLite file, and unchanged transcripts are skipped on re-reads.
+          </p>
+        </div>
+        <div class="masthead-art">
+          <img src="./assets/lens.svg" alt="" width="320" height="400" decoding="async">
+        </div>
+      </div>
+    </div>
 
     <section aria-labelledby="name-heading">
       <h2 id="name-heading">Why the name</h2>
@@ -92,23 +124,6 @@
         oracles ― the thoughts and code flowing out of your agents. A scope for peering into
         the black box.
       </p>
-    </section>
-
-    <section aria-labelledby="install-heading">
-      <h2 id="install-heading">Install / build</h2>
-      <figure>
-        <figcaption id="install-homebrew">With Homebrew (macOS and Linux, Intel and arm):</figcaption>
-        <pre role="region" aria-labelledby="install-homebrew" tabindex="0"><code>brew install armaniacs/saniwalens/saniwalens</code></pre>
-      </figure>
-      <figure>
-        <figcaption id="install-cargo">With Cargo, from crates.io (bundled SQLite needs a C compiler):</figcaption>
-        <pre role="region" aria-labelledby="install-cargo" tabindex="0"><code>cargo install saniwalens</code></pre>
-      </figure>
-      <figure>
-        <figcaption id="install-nix">With Nix (no toolchain to set up):</figcaption>
-        <pre role="region" aria-labelledby="install-nix" tabindex="0"><code>nix run github:armaniacs/saniwalens -- doctor   # run without installing
-nix profile install github:armaniacs/saniwalens  # install `saniwalens` onto PATH</code></pre>
-      </figure>
     </section>
 
     <section aria-labelledby="quickstart-heading">
@@ -193,9 +208,19 @@ saniwalens optimize --scope global</code></pre>
       </div>
     </section>
 
+    <section aria-labelledby="web-heading">
+      <h2 id="web-heading">Web dashboard (in development)</h2>
+      <p>
+        <code>saniwalens web</code> opens a local Web dashboard over the store: a
+        visual health check, the overhead picture, and a catalog × usage explorer.
+        It binds strictly to <code>127.0.0.1</code>. It is under development, so
+        its screens and options may change between releases.
+      </p>
+    </section>
+
     <section aria-labelledby="links-heading">
       <h2 id="links-heading">Go deeper</h2>
-      <ul>
+      <ul class="link-list">
         <li><a href="./docs.html">Docs ― commands, views, and the spec map</a></li>
         <li><a href="./specs.html">Design specs</a> ― the why and the contract, mirrored from <code>docs/specs/</code></li>
         <li><a href="./cli.html">CLI reference</a> ― generated from <code>--help</code> output</li>

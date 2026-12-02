@@ -1,19 +1,22 @@
-/* saniwalens docs site — vanilla CSS, no build, no external requests. */
+/* saniwalens docs site — vanilla CSS, no build, no external requests.
+   Design: an optical instrument. A constant ink bezel (header, masthead,
+   footer) frames a porcelain reading field; one rose accent, drawn from the
+   lens art's red light path, marks interactivity. */
 
 /* ---- Tokens: light-dark() with a prefers-color-scheme fallback ---- */
 :root {
-  --bg-light: #ffffff;
-  --bg-dark: #121417;
-  --ink-light: #1a1d21;
-  --ink-dark: #e8eaed;
-  --muted-light: #5b626b;
-  --muted-dark: #a8b0b9;
-  --line-light: #e1e4e8;
-  --line-dark: #2c3138;
-  --accent-light: #0b5fff;
-  --accent-dark: #8ab4ff;
-  --code-bg-light: #f4f5f7;
-  --code-bg-dark: #1d2126;
+  --bg-light: #fcfcfa;
+  --bg-dark: #131320;
+  --ink-light: #20202b;
+  --ink-dark: #eceaf2;
+  --muted-light: #5d5d69;
+  --muted-dark: #a3a2b0;
+  --line-light: #e7e7e2;
+  --line-dark: #2b2b3a;
+  --accent-light: #b6174f;
+  --accent-dark: #ff7d9c;
+  --code-bg-light: #efefea;
+  --code-bg-dark: #22222f;
 
   --bg: var(--bg-light);
   --ink: var(--ink-light);
@@ -38,9 +41,25 @@
   --accent: light-dark(var(--accent-light), var(--accent-dark));
   --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
 
+  /* The bezel is ink in both color schemes: header, masthead, footer. */
+  --bar: #191922;
+  --bar-ink: #f0eff4;
+  --bar-strong: #d9d8e2;
+  --bar-muted: #9d9caa;
+  --bar-line: rgb(255 255 255 / 0.14);
+  --bar-divider: rgb(255 255 255 / 0.07);
+  --bar-hover: rgb(255 255 255 / 0.05);
+  --bar-panel: #1f1f2b;
+  --bar-accent: #ff8fa9;
+
+  /* Code blocks echo the bezel in light mode too. */
+  --pre-bg: light-dark(#191922, #0e0e18);
+  --pre-ink: #e9e9f0;
+  --pre-line: rgb(255 255 255 / 0.08);
+
   /* Base MUST stay `light dark` so the meta override below can pin it. */
   color-scheme: light dark;
-  scrollbar-color: var(--muted) transparent;
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent;
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -56,54 +75,64 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
 }
 
 body {
   margin: 0;
+  overflow-x: clip; /* the masthead bleeds to the viewport edges */
   background: var(--bg);
   color: var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans",
+    "Noto Sans JP", "Yu Gothic UI", sans-serif;
   font-size: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
   line-height: 1.65;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 main {
   inline-size: min(68ch, 100% - 2rem);
   margin-inline: auto;
-  padding-block: 1.5rem 4rem;
+  padding-block: 2.25rem 4rem;
+}
+
+.page-home main {
+  padding-block-start: 0; /* the masthead continues the header's ink */
 }
 
 h1 {
-  font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem);
-  line-height: 1.2;
+  font-size: clamp(1.9rem, 1.5rem + 1.8vw, 2.6rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
 h2 {
-  margin-block-start: 2.5rem;
+  margin-block: 2.75rem 0.6rem;
+  font-size: 1.22rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
-.hero {
-  margin-inline: 0;
-}
-
-.hero-logo {
-  inline-size: min(100%, 30rem);
-  block-size: auto;
-  border-radius: 1rem;
-  border: 1px solid var(--line);
-  background: #1a1a24;
+h3 {
+  margin-block: 1.75rem 0.4rem;
+  font-size: 1.02rem;
 }
 
 .lead {
   font-size: clamp(1.05rem, 1rem + 0.4vw, 1.25rem);
+  line-height: 1.55;
   color: var(--ink);
 }
 
 a {
   color: var(--accent);
   text-underline-offset: 0.15em;
+  transition: color 140ms ease;
 }
 
 a:hover {
@@ -116,19 +145,35 @@ a:hover {
   border-radius: 2px;
 }
 
-/* ---- Header / navigation (one tree, popover when narrow, inline when wide) ---- */
+/* On ink surfaces the porcelain-leaning rose ring reads better. */
+.site-header :focus-visible,
+.site-menu :focus-visible,
+.masthead :focus-visible,
+footer :focus-visible {
+  outline-color: var(--bar-accent);
+}
+
+/* ---- Header / navigation: a constant ink bezel ---- */
 .site-header {
-  border-block-end: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  border-block-end: 1px solid var(--bar-line);
+  background: var(--bar);
+  color: var(--bar-ink);
+}
+
+.page-home .site-header {
+  border-block-end-color: transparent; /* seamless with the masthead */
 }
 
 .header-inner {
   display: flex;
   align-items: center;
   gap: 1rem;
-  inline-size: min(68ch, 100% - 2rem);
+  inline-size: min(54rem, 100% - 2rem); /* wider than the 68ch column: the JA labels need the room */
   margin-inline: auto;
-  padding-block: 0.75rem;
+  padding-block: 0.7rem;
   overflow-x: clip;
 }
 
@@ -146,18 +191,20 @@ a:hover {
 }
 
 .site-logo {
-  font-weight: 700;
-  color: var(--ink);
+  font-weight: 800;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+  color: var(--bar-ink);
   text-decoration: none;
   margin-inline-end: auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.55rem;
 }
 
 .site-logo img {
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: 26px;
+  block-size: 26px;
 }
 
 .site-nav {
@@ -169,19 +216,25 @@ a:hover {
   align-items: center;
   gap: 0.4rem;
   font: inherit;
-  color: var(--ink);
+  font-size: 0.92em;
+  color: var(--bar-ink);
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--bar-line);
   border-radius: 0.5rem;
   padding: 0.35rem 0.7rem;
   cursor: pointer;
   anchor-name: --menu-button;
+  transition: background 140ms ease;
+}
+
+.menu-button:hover {
+  background: var(--bar-hover);
 }
 
 .site-menu {
   position: fixed;
   inset: auto;
-  inset-block-start: 4.75rem; /* fallback without anchor(): header height */
+  inset-block-start: 4.6rem; /* fallback without anchor(): header height */
   inset-block-start: anchor(--menu-button bottom);
   inset-inline-end: 1rem;
   inline-size: min(80dvw, 24rem);
@@ -190,28 +243,34 @@ a:hover {
   max-block-size: calc(100dvh - 6rem);
   margin-block-start: 0.5rem;
   overflow: auto;
-  background: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--line);
+  background: var(--bar-panel);
+  color: var(--bar-ink);
+  border: 1px solid var(--bar-line);
   border-radius: 0.75rem;
   padding: 0.5rem;
   list-style: none;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.4);
 }
 
 .site-menu a {
   display: block;
   padding: 0.45rem 0.7rem;
   border-radius: 0.5rem;
-  color: var(--ink);
+  color: var(--bar-ink);
   text-decoration: none;
 }
 
-/* Current page: underline + weight, never color alone. */
+.site-menu a:hover {
+  background: var(--bar-hover);
+}
+
+/* Current page: weight + underline + accent, never color alone. */
 .site-menu a[aria-current="page"] {
   font-weight: 700;
   text-decoration: underline;
-  text-underline-offset: 0.2em;
+  text-underline-offset: 0.25em;
   text-decoration-thickness: 2px;
+  text-decoration-color: var(--bar-accent);
 }
 
 .site-header.is-wide .menu-button {
@@ -235,6 +294,28 @@ a:hover {
   box-shadow: none;
 }
 
+.site-header.is-wide .site-menu a {
+  font-size: 0.92em;
+  color: var(--bar-muted);
+  border-radius: 0.4rem;
+  padding: 0.3rem 0.55rem;
+}
+
+.site-header.is-wide .site-menu a:hover {
+  color: var(--bar-ink);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  text-decoration-thickness: 2px;
+}
+
+.site-header.is-wide .site-menu a[aria-current="page"] {
+  color: var(--bar-ink);
+  background: transparent;
+  text-decoration: underline;
+  text-decoration-color: var(--bar-accent);
+}
+
 .site-header.is-wide .site-menu::backdrop {
   display: none;
 }
@@ -249,7 +330,10 @@ a:hover {
   transition-behavior: allow-discrete;
 }
 
-.site-menu:not(:is(:popover-open, .\:popover-open)) {
+/* Closed state supplies the from-side of the open transition. Only while the
+   element is an actual popover: in the wide inline layout app.js removes the
+   attribute, and the nav must stay visible (this rule once hid it — bug). */
+.site-menu[popover]:not(:is(:popover-open, .\:popover-open)) {
   opacity: 0;
   translate: 0 -0.4rem;
 }
@@ -264,13 +348,18 @@ a:hover {
 /* ---- Theme toggle: show only the action that changes something ---- */
 .theme-toggle {
   font: inherit;
-  color: var(--ink);
+  color: var(--bar-ink);
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--bar-line);
   border-radius: 0.5rem;
   padding: 0.35rem 0.6rem;
   cursor: pointer;
   line-height: 1;
+  transition: background 140ms ease;
+}
+
+.theme-toggle:hover {
+  background: var(--bar-hover);
 }
 
 .theme-toggle svg {
@@ -282,17 +371,20 @@ a:hover {
 /* Language switch: a plain link, always visible in the header. */
 .lang-toggle {
   font: inherit;
-  color: var(--ink);
+  font-size: 0.92em;
+  color: var(--bar-ink);
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--bar-line);
   border-radius: 0.5rem;
   padding: 0.35rem 0.6rem;
   text-decoration: none;
   line-height: 1;
   white-space: nowrap;
+  transition: background 140ms ease;
 }
 
 .lang-toggle:hover {
+  background: var(--bar-hover);
   text-decoration: underline;
   text-underline-offset: 0.15em;
   text-decoration-thickness: 2px;
@@ -320,12 +412,127 @@ a:hover {
   }
 }
 
+/* ---- Masthead (home): the instrument panel ---- */
+.masthead {
+  position: relative;
+  overflow: clip;
+  margin-inline: calc(50% - 50vw); /* full bleed from the 68ch column */
+  background:
+    radial-gradient(52rem 26rem at 82% 10%, rgb(255 255 255 / 0.05), transparent 62%),
+    var(--bar);
+  color: var(--bar-ink);
+  border-block-end: 1px solid var(--bar-divider);
+}
+
+.masthead-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1.5rem 3.5rem;
+  align-items: center;
+  inline-size: min(64rem, 100% - 2.5rem);
+  margin-inline: auto;
+  padding-block: clamp(3rem, 7vw, 5rem) clamp(3.5rem, 8vw, 5.75rem);
+}
+
+.masthead-text {
+  max-inline-size: 40rem;
+}
+
+.masthead h1 {
+  margin: 0 0 1.1rem;
+  font-size: clamp(2.5rem, 1.6rem + 4.5vw, 4.2rem);
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+
+.masthead .lead {
+  color: var(--bar-strong);
+  margin: 0;
+}
+
+.masthead .lead code,
+.masthead-note code,
+.install-note code {
+  background: rgb(255 255 255 / 0.09);
+  color: var(--bar-ink);
+  border-radius: 0.35em;
+  padding: 0.08em 0.35em;
+}
+
+.masthead-art {
+  justify-self: center;
+  inline-size: clamp(170px, 18vw, 270px);
+  opacity: 0.92;
+}
+
+.masthead-art img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+/* Install workbench: hairline rows, no boxed card cage. */
+.install {
+  margin-block-start: 2.4rem;
+  border-block: 1px solid var(--bar-line);
+}
+
+.install-row {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr;
+  gap: 0.1rem 1.5rem;
+  align-items: baseline;
+  padding: 0.75rem 0.5rem;
+  border-block-end: 1px solid var(--bar-divider);
+  transition: background 140ms ease;
+}
+
+.install-row:last-child {
+  border-block-end: 0;
+}
+
+.install-row:hover {
+  background: var(--bar-hover);
+}
+
+.install-name {
+  display: block;
+  font-size: 0.925rem;
+  font-weight: 650;
+  color: var(--bar-ink);
+}
+
+.install-note {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--bar-muted);
+}
+
+.install-cmd {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  font-style: normal;
+  color: var(--bar-ink);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+
+.masthead-note {
+  margin: 1.1rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--bar-muted);
+}
+
 /* ---- Content ---- */
 pre {
-  background: var(--code-bg);
-  border: 1px solid var(--line);
+  background: var(--pre-bg);
+  color: var(--pre-ink);
+  border: 1px solid var(--pre-line);
   border-radius: 0.6rem;
-  padding: 0.9rem 1rem;
+  padding: 0.9rem 1.1rem;
   overflow: auto;
   max-inline-size: 100%;
 }
@@ -333,6 +540,13 @@ pre {
 code {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+}
+
+:not(pre) > code {
+  background: var(--code-bg);
+  border-radius: 0.35em;
+  padding: 0.08em 0.35em;
 }
 
 pre code {
@@ -345,8 +559,21 @@ figure {
 
 figcaption {
   color: var(--muted);
-  font-size: 0.95rem;
-  margin-block-end: 0.4rem;
+  font-size: 0.8125rem;
+  margin-block-end: 0.45rem;
+}
+
+blockquote {
+  margin-inline: 0;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--line);
+  color: var(--muted);
+}
+
+hr {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  margin-block: 2.5rem;
 }
 
 /* Responsive tables: scroll region with keyboard access (see tabindex in HTML). */
@@ -361,12 +588,14 @@ table {
   inline-size: 100%;
   min-inline-size: 34rem;
   font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
 }
 
 caption {
   text-align: start;
   padding: 0.7rem 0.9rem;
   color: var(--muted);
+  font-size: 0.8125rem;
   border-block-end: 1px solid var(--line);
 }
 
@@ -378,13 +607,44 @@ td {
   vertical-align: top;
 }
 
+thead th {
+  font-size: 0.875rem;
+  border-block-end: 2px solid var(--ink);
+}
+
 tbody tr:last-child th,
 tbody tr:last-child td {
   border-block-end: 0;
 }
 
+/* Guided tour: a genuine sequence, so the markers may carry the accent. */
+ol li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+li {
+  margin-block: 0.35rem;
+}
+
+/* Hairline link lists (hand-written index pages). */
+.link-list,
+.spec-list {
+  list-style: none;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.link-list li,
 .spec-list li {
-  margin-block: 0.4rem;
+  margin-block: 0;
+  padding-block: 0.55rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.link-list li:first-child,
+.spec-list li:first-child {
+  border-block-start: 1px solid var(--line);
 }
 
 /* Prev / index / next across the per-spec pages. */
@@ -400,15 +660,21 @@ tbody tr:last-child td {
 }
 
 footer {
-  border-block-start: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.95rem;
+  border-block-start: 1px solid var(--bar-line);
+  background: var(--bar);
+  color: var(--bar-muted);
+  font-size: 0.8125rem;
+  line-height: 1.7;
 }
 
 footer p {
   inline-size: min(68ch, 100% - 2rem);
   margin-inline: auto;
-  padding-block: 1.25rem;
+  padding-block: 2rem;
+}
+
+footer a {
+  color: var(--bar-accent);
 }
 
 /* ---- Accessibility helpers ---- */
@@ -416,12 +682,12 @@ footer p {
   position: absolute;
   inset-block-start: 0.5rem;
   inset-inline-start: 0.5rem;
-  background: var(--ink);
-  color: var(--bg);
+  z-index: 10;
+  background: var(--bar-ink);
+  color: var(--bar);
   padding: 0.5rem 0.9rem;
   border-radius: 0.5rem;
   translate: 0 -300%;
-  z-index: 10;
 }
 
 .skip-link:focus-visible {
@@ -435,6 +701,43 @@ footer p {
   overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* ---- Motion ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .masthead-text > *,
+  .masthead-art {
+    animation: masthead-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .masthead-text > :nth-child(1) { animation-delay: 0.05s; }
+  .masthead-text > :nth-child(2) { animation-delay: 0.14s; }
+  .masthead-text > :nth-child(3) { animation-delay: 0.23s; }
+  .masthead-text > :nth-child(4) { animation-delay: 0.3s; }
+  .masthead-art { animation-delay: 0.18s; }
+}
+
+@keyframes masthead-rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+@media (max-width: 860px) {
+  .masthead-inner {
+    grid-template-columns: 1fr;
+  }
+
+  .masthead-art {
+    inline-size: clamp(150px, 42vw, 220px);
+    margin-block-start: 1.25rem;
+  }
+
+  .install-row {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
