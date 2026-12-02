@@ -89,7 +89,12 @@ Scenario: 編集済みテキストが空または大きすぎる
   証拠: `briefing_override_body_validation_over_http` が conflict 400 と
   claude（対話型）で body 400 が 409 に先立つことを確認。frozen 最先頭は
   `frozen_rejects_plan_apply_rollback_but_allows_briefing` の conflict
-  ボディに対して `frozen_mode` 409 が先に返るケースで確認。
+  ボディに対して `frozen_mode` 409 が先に返るケースで確認。シナリオ 5 の
+  表示節（排他エラーの画面表示）は e2e も自動化:
+  `e2e/tests/15-briefing-edit.spec.ts` の
+  `a draft and a directive together refuse the plan start and keep both`
+  が、400 の error 形で応答したときのプラン節エラー表示、非実行
+  （進行バー／ジョブ取得なし）、ドラフトと注文の双方の存続を確認。
 - [x] trim 後の空文字は 400（`briefing_empty`）、
       256 KiB（`BRIEFING_OVERRIDE_MAX_BYTES`）超過は 400
       （`briefing_too_large`）
@@ -228,10 +233,13 @@ grep -n "briefing\|directives" src/web/assets/optimize.js | head -20
 
 - [x] 全 BDD シナリオが自動テストとして実装されパスする
   証拠: シナリオ 1〜4 は e2e 15 spec（編集破棄の cancel シナリオを
-  仕上げタスクで追加）。シナリオ 5・6 の排他／空／上限の拒否は統合
+  仕上げタスクで追加）。シナリオ 5 の排他拒否は統合
   （`briefing_override_body_validation_over_http`）と単体
-  （`resolve_scope_request` 検証）で pin、画面表示は共通の plan エラー
-  経路に乗る。
+  （`resolve_scope_request` 検証）で pin、表示節は e2e も自動化
+  （15 spec の
+  `a draft and a directive together refuse the plan start and keep both`:
+  排他バナー、非実行、両文書の存続）。シナリオ 6 の空／上限の拒否は
+  同じ統合・単体で pin、画面表示は共通の plan エラー経路に乗る。
 - [x] E2E/統合/単体の 3 層が揃い、既存のテスト一式と合わせてグリーン
   証拠: cargo test 1498 passed / 0 failed、web-check 45 passed、
   playwright 50 passed（2026-12-03、仕上げタスクのゲート実行）。

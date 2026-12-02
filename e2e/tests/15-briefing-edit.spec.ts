@@ -227,3 +227,70 @@ test("canceling the editor reverts the preview to the generated text", async ({
   await expect(page.locator(".briefing-text")).toContainText("## Current state");
   await expect(page.locator(".briefing-text")).not.toContainText("## Mine");
 });
+
+test("a draft and a directive together refuse the plan start and keep both", async ({
+  page,
+}) => {
+  const briefRequests = await stubBriefing(page);
+  const planRequests: Record<string, unknown>[] = [];
+  await page.route("**/api/optimize/plan", async (route) => {
+    planRequests.push((route.request().postDataJSON() ?? {}) as Record<string, unknown>);
+    // The server's real exclusive-verdict shape (the same body the UI's
+    // failure-display path consumes: code + message under `error`).
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: {
+          code: "briefing_directives_conflict",
+          message: "send either an edited briefing or directives, not both",
+        },
+      }),
+    });
+  });
+  const jobRequests: number[] = [];
+  await page.route("**/api/jobs/**", async (route) => {
+    jobRequests.push(jobRequests.length + 1);
+    await route.abort();
+  });
+  await openOptimize(page);
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  // The draft is applied first, then the order joins it. The add rebuilds
+  // the briefing (second render), and the draft keeps the rebuilt base's
+  // "## Current state v2" heading, so the headings-lost confirm (the
+  // separate skeleton scenario) stays out of this refusal path.
+  const edited = "# saniwalens analysis\n\n## Current state v2\n- edited";
+  await applyDraft(page, edited);
+  const input = page.locator(".directive-input");
+  await input.fill("keep skills");
+  await input.press("Enter");
+  await expect(page.locator(".directives-list .directive-text")).toHaveText("keep skills");
+  await expect.poll(() => briefRequests.length).toBe(2);
+  // Adding the order never dropped the applied draft.
+  await expect(page.locator(".briefing-preview .pill")).toHaveText("Edited");
+
+  await page.getByRole("button", { name: "Generate plan from the edited briefing" }).click();
+
+  // The start really carried both documents, and the structured error came
+  // back onto the plan error region.
+  await expect.poll(() => planRequests.length).toBe(1);
+  expect(planRequests[0].briefing).toBe(edited);
+  expect(planRequests[0].directives).toEqual(["keep skills"]);
+  await expect(page.locator(".banner-danger")).toHaveCount(1);
+  await expect(page.locator(".banner-danger")).toContainText(
+    "Plan failed: send either an edited briefing or directives, not both",
+  );
+  // No run ever started: no progress track, no job polling, and the plan
+  // button is ready again.
+  await expect(page.locator(".progress-track")).toHaveCount(0);
+  expect(jobRequests).toHaveLength(0);
+  await expect(
+    page.getByRole("button", { name: "Generate plan from the edited briefing" }),
+  ).toBeVisible();
+  // The refusal never touches the documents themselves: draft and directive
+  // both survive it.
+  await expect(page.locator(".briefing-preview .pill")).toHaveText("Edited");
+  await expect(page.locator(".directives-list .directive-row")).toHaveCount(1);
+});
