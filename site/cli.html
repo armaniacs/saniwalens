@@ -91,6 +91,7 @@ Commands:
   optimize   Act on the findings: opens an advisor session pre-loaded with the full analysis, which investigates each problem and proposes concrete config fixes (interactively under Claude Code, headless under opencode)
   tui        Step-by-step guide to the typical patterns (doctor / waste / failures). Needs an interactive terminal; without one it refuses instead of hanging
   cleanup    List or prune the `--apply` handoff&#x27;s saved plans and backups. Needs no store: it only reads (and, with `--keep`, deletes) under $XDG_STATE_HOME/saniwalens/plans/ and .../backups/
+  web        Interactive local Web dashboard (visual health check, overhead, and catalog x usage explorer). Binds strictly to 127.0.0.1. In development: screens and options may change between releases
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -344,18 +345,19 @@ Options:
 Usage: saniwalens optimize [OPTIONS]
 
 Options:
-      --harness &lt;HARNESS&gt;    Which agent harness to analyze: claude (default) | opencode | kilocode. Global so every command resolves its store and input roots through it. See `docs/specs/harness.md`
-      --projects &lt;PROJECTS&gt;  Transcript root (default: $CLAUDE_CONFIG_DIR/projects, or ~/.claude/projects)
-      --db &lt;DB&gt;              Store to analyze into / read from (default: $XDG_STATE_HOME/saniwalens/saniwalens.db)
-      --profile &lt;PROFILE&gt;    Named preset from the config file to run under. Global so every command resolves through it; an explicit --harness or --db still wins over whatever the profile sets. See `docs/specs/cli.md`
-      --language &lt;LANGUAGE&gt;  Advisor output language: en (the default) | ja. Global so every command resolves it through the same flag-beats-file order; only `optimize` renders it into a prompt today. See `docs/specs/cli.md`
-      --scope &lt;SCOPE&gt;        Optimize one config layer only: global (~/.claude) | project | project:&lt;slug&gt;
-      --frozen               Use the existing store as-is; skip the analyze step
-      --print                Print the composed prompt instead of launching the advisor
-      --verbose              Stream the advisor&#x27;s raw output instead of the quiet render (headless opencode runs log raw output to a file by default)
-      --apply                Save the headless plan under $XDG_STATE_HOME/saniwalens/plans/ and open the harness&#x27;s own interactive session to apply it (headless only)
-      --timeout &lt;DURATION&gt;   Stop a headless advisor after this long (e.g. 30s, 2m, 500ms)
-  -h, --help                 Print help</code></pre>
+      --harness &lt;HARNESS&gt;       Which agent harness to analyze: claude (default) | opencode | kilocode. Global so every command resolves its store and input roots through it. See `docs/specs/harness.md`
+      --projects &lt;PROJECTS&gt;     Transcript root (default: $CLAUDE_CONFIG_DIR/projects, or ~/.claude/projects)
+      --db &lt;DB&gt;                 Store to analyze into / read from (default: $XDG_STATE_HOME/saniwalens/saniwalens.db)
+      --profile &lt;PROFILE&gt;       Named preset from the config file to run under. Global so every command resolves through it; an explicit --harness or --db still wins over whatever the profile sets. See `docs/specs/cli.md`
+      --language &lt;LANGUAGE&gt;     Advisor output language: en (the default) | ja. Global so every command resolves it through the same flag-beats-file order; only `optimize` renders it into a prompt today. See `docs/specs/cli.md`
+      --scope &lt;SCOPE&gt;           Optimize one config layer only: global (~/.claude) | project | project:&lt;slug&gt;
+      --directive &lt;DIRECTIVES&gt;  Extra order appended to the briefing, e.g. &quot;skills look unused but must stay enabled&quot;. Repeatable, up to 20
+      --frozen                  Use the existing store as-is; skip the analyze step
+      --print                   Print the composed prompt instead of launching the advisor
+      --verbose                 Stream the advisor&#x27;s raw output instead of the quiet render (headless opencode runs log raw output to a file by default)
+      --apply                   Save the headless plan under $XDG_STATE_HOME/saniwalens/plans/ and open the harness&#x27;s own interactive session to apply it (headless only)
+      --timeout &lt;DURATION&gt;      Stop a headless advisor after this long (e.g. 30s, 2m, 500ms)
+  -h, --help                    Print help</code></pre>
     </figure>
     <figure>
       <figcaption id="cli-15"><code>saniwalens tui --help</code></figcaption>
@@ -382,6 +384,22 @@ Options:
       --profile &lt;PROFILE&gt;    Named preset from the config file to run under. Global so every command resolves through it; an explicit --harness or --db still wins over whatever the profile sets. See `docs/specs/cli.md`
       --format &lt;FORMAT&gt;      Output format: table | markdown | json
       --language &lt;LANGUAGE&gt;  Advisor output language: en (the default) | ja. Global so every command resolves it through the same flag-beats-file order; only `optimize` renders it into a prompt today. See `docs/specs/cli.md`
+  -h, --help                 Print help</code></pre>
+    </figure>
+    <figure>
+      <figcaption id="cli-17"><code>saniwalens web --help</code></figcaption>
+      <pre role="region" aria-labelledby="cli-17" tabindex="0"><code>Interactive local Web dashboard (visual health check, overhead, and catalog x usage explorer). Binds strictly to 127.0.0.1. In development: screens and options may change between releases
+
+Usage: saniwalens web [OPTIONS]
+
+Options:
+      --harness &lt;HARNESS&gt;    Which agent harness to analyze: claude (default) | opencode | kilocode. Global so every command resolves its store and input roots through it. See `docs/specs/harness.md`
+      --port &lt;PORT&gt;          Loopback port to bind on 127.0.0.1 (0 picks an OS-assigned ephemeral port) [default: 0]
+      --no-open              Print the authenticated launch URL on stderr without launching a browser
+      --profile &lt;PROFILE&gt;    Named preset from the config file to run under. Global so every command resolves through it; an explicit --harness or --db still wins over whatever the profile sets. See `docs/specs/cli.md`
+      --frozen               Skip startup refresh, open the existing store read-only, and reject mutating endpoints
+      --language &lt;LANGUAGE&gt;  Advisor output language: en (the default) | ja. Global so every command resolves it through the same flag-beats-file order; only `optimize` renders it into a prompt today. See `docs/specs/cli.md`
+      --db &lt;DB&gt;              Store path (default: $XDG_STATE_HOME/saniwalens/saniwalens.db)
   -h, --help                 Print help</code></pre>
     </figure>
   </main>
