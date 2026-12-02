@@ -440,6 +440,49 @@ fn directive_typing_does_not_rebuild_the_dashboard() {
     );
 }
 
+// ---- the briefing editor must survive its own keystrokes ----
+
+/// The briefing textarea rides the same discipline as the directives editor:
+/// typing goes to state through `onOptimizeBriefingInput` and nothing else,
+/// because a repaint there would destroy the textarea under the user's
+/// cursor the same way. Regression pin for the edit feature (the behavior
+/// landed with it; this holds it in place against future edits).
+#[test]
+fn briefing_typing_does_not_rebuild_the_dashboard() {
+    let app = asset("/assets/app.js");
+    let action = between(
+        app.as_str(),
+        "onOptimizeBriefingInput(value) {",
+        "onOptimizeBriefingApply() {",
+    );
+    assert!(
+        !action.contains("rerender()"),
+        "typing the draft must stay in state alone (the textarea would be destroyed mid-keystroke)"
+    );
+    assert!(
+        action.contains("state.optimize.briefingEditInput = value"),
+        "the typed text must land in the mirrored edit state"
+    );
+
+    // The editor side: the textarea wires its input event to the state-only
+    // action and handles no keydown of its own (an IME confirm Enter is a
+    // plain newline here, unlike the directives editor).
+    let opt = asset("/assets/optimize.js");
+    let editor = between(
+        opt.as_str(),
+        "function renderBriefingEditor",
+        "function diffLineClass",
+    );
+    assert!(
+        editor.contains("actions.onOptimizeBriefingInput(ta.value)"),
+        "the textarea must feed the state-only input action"
+    );
+    assert!(
+        !editor.contains("keydown"),
+        "the textarea must not handle keydown"
+    );
+}
+
 // ---- the directive editor must not swallow IME confirm Enter ----
 
 /// A Japanese IME spends Enter to confirm the kana-to-kanji conversion.

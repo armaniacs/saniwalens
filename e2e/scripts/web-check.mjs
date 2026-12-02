@@ -48,12 +48,19 @@ const testFiles = [
   // Health-banner elapsed display (PBI 2026-12-01-04): imports the real
   // i18n.js asset for the pure elapsed formatter.
   "elapsed.test.mjs",
+  // Briefing-edit helpers (PBI 2026-12-03-01): imports the real pure
+  // briefing-diff.js asset for the row-diff and headings-lost branches.
+  "briefing-diff.test.mjs",
 ].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const tests = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...testFiles], {
   stdio: "inherit",
 });
 if (tests.status !== 0) {
-  console.error("[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed) failed");
+  console.error(
+    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff) failed",
+  );
   process.exit(tests.status ?? 1);
 }
-console.log("[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed) ok");
+console.log(
+  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff) ok",
+);

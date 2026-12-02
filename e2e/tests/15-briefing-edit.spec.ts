@@ -197,3 +197,33 @@ test("regenerating over a dirty draft confirms the discard, then swaps the previ
   await expect(modal).toHaveCount(0);
   expect(briefRequests).toHaveLength(2);
 });
+
+test("canceling the editor reverts the preview to the generated text", async ({
+  page,
+}) => {
+  await stubBriefing(page);
+  await openOptimize(page);
+  await page.getByRole("button", { name: "Generate briefing" }).click();
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  // Canceling a first edit leaves no draft: the generated text stays, with
+  // no edited badge and no diff summary.
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".briefing-edit-textarea").fill("half-typed nonsense");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".briefing-edit-textarea")).toHaveCount(0);
+  await expect(page.locator(".briefing-preview .pill")).toHaveCount(0);
+  await expect(page.locator(".briefing-diff")).toHaveCount(0);
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+
+  // Canceling an edit opened over an applied draft discards the draft too:
+  // badge and diff go, and the preview reverts to the generated version.
+  await applyDraft(page, "# saniwalens analysis\n\n## Mine\n- edited");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".briefing-edit-textarea").fill("revert this as well");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".briefing-preview .pill")).toHaveCount(0);
+  await expect(page.locator(".briefing-diff")).toHaveCount(0);
+  await expect(page.locator(".briefing-text")).toContainText("## Current state");
+  await expect(page.locator(".briefing-text")).not.toContainText("## Mine");
+});
