@@ -586,7 +586,10 @@ DNS rebinding) and local argv snooping:
   before discarding it. Applying or discarding a draft invalidates the
   current plan's result/selection/preview like any target change. External
   repaints during editing (a briefing settle, a target change) restore the
-  editor's focus and caret the way the directives editor does. When the
+  editor's focus and caret the way the directives editor does (the caret is
+  captured at the settle repaint, so edits made before the fetch started
+  land on the repaint default rather than their original caret position).
+  When the
   edited text is blank, the skeleton confirm's copy says the briefing body
   will be empty and that the server will refuse the plan; the UI still
   sends, and the 400 `briefing_empty` comes back through the shared error
