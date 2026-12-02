@@ -2,7 +2,7 @@
  * Pure briefing-edit analysis helpers for the optimize screen (Slice 4's
  * briefing edit, PBI 2026-12-03-01): the row-diff summary an applied draft
  * shows against its generated base, and the all-headings-lost check that
- * drives the skeleton warning. No imports, no DOM, no state — pure functions
+ * drives the skeleton warning. No imports, no DOM, no state ― pure functions
  * over strings, so plain Node imports this file directly for unit tests
  * (`e2e/scripts/briefing-diff.test.mjs`), the same way it imports i18n.js.
  */

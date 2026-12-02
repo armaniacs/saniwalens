@@ -90,7 +90,7 @@ browser, no `npm install`, seconds to run:
    real `src/web/assets/i18n.js` and asserts en/ja parity **by key name, not
    count**, the junit aggregation tests from PBI 06 (`junitagg.test.mjs`
    for the pure core, `junit-shape.test.mjs` for the pinned real-output
-   fixtures — fixture-based, so safe before `npm ci`),
+   fixtures ― fixture-based, so safe before `npm ci`),
    `first-paint.test.mjs` from PBI 07 (pure first-paint measurement unit
    tests, importing the TypeScript helper `helpers/first-paint.ts` directly
    through Node's built-in type stripping — the spawn passes
