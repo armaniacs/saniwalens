@@ -34,6 +34,7 @@ import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName 
 import { failureCopy, t } from "/assets/i18n.js";
 import {
   fetchPlanResult,
+  lostAllBriefingHeadings,
   postApply,
   postBriefing,
   postRollback,
@@ -116,6 +117,12 @@ const state = {
     briefing: null,
     briefingLoading: false,
     briefingError: null,
+    // The client-edited briefing: `briefingDraft` is the applied text (dirty
+    // flag, diffed against the generated text), `briefingEditing`/`EditInput`
+    // hold the open textarea. Memory only, gone on reload.
+    briefingDraft: null,
+    briefingEditing: false,
+    briefingEditInput: "",
     plan: null,
     planLoading: false,
     result: null,
@@ -1213,6 +1220,9 @@ const actions = {
     };
     state.optimize.briefing = null;
     state.optimize.briefingError = null;
+    state.optimize.briefingDraft = null;
+    state.optimize.briefingEditing = false;
+    state.optimize.briefingEditInput = "";
     state.optimize.plan = null;
     state.optimize.result = null;
     state.optimize.resultError = null;
@@ -1276,11 +1286,71 @@ const actions = {
     runOptimizeBriefing();
   },
   onOptimizeBriefing() {
+    const opt = state.optimize;
+    if (opt.briefingDraft !== null) {
+      // Re-rendering replaces the preview wholesale, so a dirty draft must be
+      // given up first: the confirm's yes is the discard, and the plan
+      // outcome follows the draft out. Declining changes nothing at all.
+      if (!window.confirm(t(state.lang, "optimize.briefing_discard_confirm"))) return;
+      opt.briefingDraft = null;
+      invalidatePlanOutcome();
+      rerender();
+    }
     runOptimizeBriefing();
+  },
+  onOptimizeBriefingEdit() {
+    const opt = state.optimize;
+    if (opt.briefingEditing || !opt.briefing) return;
+    const generated = typeof opt.briefing.briefing === "string" ? opt.briefing.briefing : "";
+    opt.briefingEditInput = opt.briefingDraft !== null ? opt.briefingDraft : generated;
+    opt.briefingEditing = true;
+    rerender();
+  },
+  onOptimizeBriefingInput(value) {
+    // Typing the draft rides state alone (the directiveInput discipline):
+    // a repaint here destroys the textarea under the user's cursor
+    // mid-keystroke. The value only becomes a draft on apply.
+    state.optimize.briefingEditInput = value;
+  },
+  onOptimizeBriefingApply() {
+    const opt = state.optimize;
+    if (!opt.briefingEditing) return;
+    opt.briefingDraft = String(opt.briefingEditInput ?? "");
+    opt.briefingEditing = false;
+    opt.briefingEditInput = "";
+    // The plan's diffs were computed against the generated briefing; an
+    // edited one invalidates them like any target change.
+    invalidatePlanOutcome();
+    rerender();
+  },
+  onOptimizeBriefingCancel() {
+    const opt = state.optimize;
+    if (!opt.briefingEditing) return;
+    opt.briefingEditing = false;
+    opt.briefingEditInput = "";
+    if (opt.briefingDraft !== null) {
+      // Cancel reverts to the generated version: an applied draft is
+      // discarded, and the plan outcome follows it out.
+      opt.briefingDraft = null;
+      invalidatePlanOutcome();
+    }
+    rerender();
   },
   async onOptimizePlan() {
     const opt = state.optimize;
     if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
+    const generated =
+      opt.briefing && typeof opt.briefing.briefing === "string" ? opt.briefing.briefing : null;
+    if (
+      opt.briefingDraft !== null &&
+      generated !== null &&
+      lostAllBriefingHeadings(generated, opt.briefingDraft) &&
+      // The skeleton warning never blocks: accepted, the plan runs with the
+      // edited text as-is; declined, nothing starts. No third path.
+      !window.confirm(t(state.lang, "optimize.briefing_skeleton_confirm"))
+    ) {
+      return;
+    }
     clearFreshResults();
     if (planStreamController) {
       planStreamController.abort();
@@ -1291,7 +1361,10 @@ const actions = {
     rerender();
     let accepted = null;
     try {
-      accepted = await startPlan(optimizeTarget());
+      accepted = await startPlan({
+        ...optimizeTarget(),
+        briefing: opt.briefingDraft !== null ? opt.briefingDraft : undefined,
+      });
     } catch (err) {
       opt.planLoading = false;
       if (err instanceof ApiError && err.status === 401) {

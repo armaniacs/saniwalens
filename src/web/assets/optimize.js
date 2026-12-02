@@ -46,12 +46,16 @@ export function postBriefing({ harness, scope, language, directives }) {
   return apiPostJson("/api/optimize/briefing", body);
 }
 
-export function startPlan({ harness, scope, language, directives }) {
+export function startPlan({ harness, scope, language, directives, briefing }) {
   const body = {};
   if (harness) body.harness = harness;
   if (scope) body.scope = scope;
   if (language) body.language = language;
   if (Array.isArray(directives) && directives.length > 0) body.directives = directives;
+  // The client-edited briefing rides verbatim, empty string included: the
+  // server owns the empty / too-large / directives-conflict verdicts, so the
+  // UI pre-checks nothing and renders its structured error instead.
+  if (typeof briefing === "string") body.briefing = briefing;
   return apiPostJson("/api/optimize/plan", body);
 }
 
@@ -311,6 +315,62 @@ export function defaultOptimizeDraft(filter, lang) {
   };
 }
 
+/* ---- Briefing draft edit (memory only, gone on reload) ---- */
+
+/** Line cap past which the diff summary stops matching lines and only counts. */
+export const BRIEFING_DIFF_MAX_LINES = 1000;
+
+/**
+ * Row-diff summary of an edited briefing against its generated base: one
+ * pass per side counts which edited lines the base still has (a multiset,
+ * not an alignment). Linear throughout — no nested comparison a huge pasted
+ * text could push into O(n²) — and past the line cap it degrades to plain
+ * line-count arithmetic, so the summary always answers. Pure: mutates
+ * nothing, `max` injectable for tests.
+ */
+export function summarizeLineDiff(baseText, editText, { max = BRIEFING_DIFF_MAX_LINES } = {}) {
+  const base = String(baseText ?? "").split("\n");
+  const edit = String(editText ?? "").split("\n");
+  if (base.length > max || edit.length > max) {
+    return {
+      added: Math.max(0, edit.length - base.length),
+      removed: Math.max(0, base.length - edit.length),
+      capped: true,
+    };
+  }
+  const counts = new Map();
+  for (const line of base) counts.set(line, (counts.get(line) || 0) + 1);
+  let kept = 0;
+  for (const line of edit) {
+    const have = counts.get(line) || 0;
+    if (have > 0) {
+      counts.set(line, have - 1);
+      kept += 1;
+    }
+  }
+  return { added: edit.length - kept, removed: base.length - kept, capped: false };
+}
+
+/**
+ * Whether the edit keeps none of the generated briefing's `##` headings (the
+ * sections the advisor plan is organized by). Trimmed whole-line match; a
+ * generated text without headings never warns, since there is nothing to
+ * lose. Pure.
+ */
+export function lostAllBriefingHeadings(baseText, editText) {
+  const base = String(baseText ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("## "));
+  if (base.length === 0) return false;
+  const kept = new Set(
+    String(editText ?? "")
+      .split("\n")
+      .map((line) => line.trim()),
+  );
+  return !base.some((heading) => kept.has(heading));
+}
+
 /* ---- Optimize tab renderer ---- */
 
 function selectorField(id, labelText, options, current, onChange) {
@@ -478,15 +538,88 @@ function renderBriefingCard(state, actions, next) {
   );
   sec.append(modeRow);
 
+  // The generated text stays the diff base forever; the draft (a plain
+  // string in memory, never stored) replaces only what the preview shows.
+  const generated = data.briefing || "";
+  const draft = typeof opt.briefingDraft === "string" ? opt.briefingDraft : null;
+
   const details = el("details", "briefing-preview");
   details.open = true;
-  details.append(el("summary", "", t(lang, "optimize.briefing_title")));
-  details.append(el("pre", "mono briefing-text", data.briefing || ""));
+  const summary = el("summary", "", t(lang, "optimize.briefing_title"));
+  if (draft !== null) {
+    summary.append(el("span", "pill pill-accent", t(lang, "optimize.briefing_edited_badge")));
+  }
+  details.append(summary);
+  if (opt.briefingEditing) {
+    details.append(renderBriefingEditor(state, actions, String(opt.briefingEditInput ?? "")));
+  } else {
+    details.append(el("pre", "mono briefing-text", draft ?? generated));
+    const edit = el("button", "btn-secondary", t(lang, "optimize.briefing_edit"));
+    edit.type = "button";
+    edit.addEventListener("click", () => actions.onOptimizeBriefingEdit());
+    details.append(edit);
+  }
   sec.append(details);
+
+  if (draft !== null) {
+    if (lostAllBriefingHeadings(generated, draft)) {
+      // Warning only: the plan start confirms, but never refuses — the text
+      // is the user's, and the advisor takes what it is given.
+      const warn = el("div", "banner banner-warn briefing-skeleton-warn");
+      warn.setAttribute("role", "status");
+      warn.textContent = t(lang, "optimize.briefing_skeleton_warn");
+      sec.append(warn);
+    }
+    const diff = summarizeLineDiff(generated, draft);
+    const diffBox = el("details", "briefing-diff");
+    diffBox.append(
+      el(
+        "summary",
+        "",
+        t(lang, "optimize.briefing_diff_summary", { added: diff.added, removed: diff.removed }),
+      ),
+    );
+    const noteKey = diff.capped ? "optimize.briefing_diff_capped" : "optimize.briefing_diff_note";
+    diffBox.append(el("p", "section-desc", t(lang, noteKey)));
+    sec.append(diffBox);
+  }
 
   sec.append(el("h3", "settings-subhead", t(lang, "optimize.cli_command")));
   sec.append(cliBox(data.cli_command || "", lang));
+  if (draft !== null) {
+    // The CLI command re-runs the renderer, so it can never carry the edit.
+    sec.append(el("p", "section-desc briefing-cli-note", t(lang, "optimize.cli_note_generated")));
+  }
   return sec;
+}
+
+/**
+ * The in-place editor that replaces the read-only `<pre>`: a plain textarea
+ * (mono, spellcheck off) plus apply/cancel. Typing rides state alone through
+ * `onOptimizeBriefingInput` — no repaint, no keydown handling — so the field
+ * survives its own keystrokes, an IME's Enter stays a plain newline, and a
+ * repaint from another route (a plan frame, a briefing settle) rebuilds the
+ * field from the mirrored state instead of dropping the typed text.
+ */
+function renderBriefingEditor(state, actions, text) {
+  const { lang } = state;
+  const box = el("div", "briefing-edit-box");
+  const ta = el("textarea", "mono briefing-edit-textarea");
+  ta.value = text;
+  ta.rows = 14;
+  ta.spellcheck = false;
+  ta.setAttribute("aria-label", t(lang, "optimize.briefing_edit_label"));
+  ta.addEventListener("input", () => actions.onOptimizeBriefingInput(ta.value));
+  const row = el("div", "filter-row briefing-edit-actions");
+  const apply = el("button", "btn-primary", t(lang, "optimize.briefing_edit_apply"));
+  apply.type = "button";
+  apply.addEventListener("click", () => actions.onOptimizeBriefingApply());
+  const cancel = el("button", "btn-secondary", t(lang, "optimize.briefing_edit_cancel"));
+  cancel.type = "button";
+  cancel.addEventListener("click", () => actions.onOptimizeBriefingCancel());
+  row.append(apply, cancel);
+  box.append(ta, row);
+  return box;
 }
 
 /** Explicit kind -> class mapping so the add/del/same branches stay greppable. */
@@ -522,10 +655,15 @@ function renderPlanCard(state, actions, next) {
   const running = Boolean(plan && plan.status === "running");
 
   const row = el("div", "filter-row");
+  const dirty = typeof opt.briefingDraft === "string";
   const run = el(
     "button",
     "btn-primary",
-    opt.planLoading || running ? t(lang, "optimize.plan_running") : t(lang, "optimize.plan_run"),
+    opt.planLoading || running
+      ? t(lang, "optimize.plan_running")
+      : dirty
+        ? t(lang, "optimize.plan_run_edited")
+        : t(lang, "optimize.plan_run"),
   );
   run.type = "button";
   run.disabled = Boolean(opt.planLoading || running || frozen);
