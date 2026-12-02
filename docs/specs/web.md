@@ -473,10 +473,14 @@ DNS rebinding) and local argv snooping:
 ## Frontend Architecture & Packaging
 
 - **Zero-build vanilla ES Modules**: Flat modular files under
-  `src/web/assets/` (`index.html`, `styles.css`, `app.js`, `api.js`, `i18n.js`,
-  `charts.js`, `charts_extra.js`, `views.js`, `views_extra.js`, `export.js`)
-  embedded in the binary via `include_str!` in `src/web/assets.rs` and served
-  under `/` (`/index.html`) and `/assets/*`.
+  `src/web/assets/` embedded in the binary via `include_str!` in
+  `src/web/assets.rs` and served under `/` (`/index.html`) and `/assets/*`.
+  The canonical asset list is the `ASSETS` constant in `src/web/assets.rs`
+  (new assets are registered there with an `include_str!` body); the
+  enumeration below mirrors it: `index.html`, `boot.js`, `styles.css`,
+  `app.js`, `api.js`, `briefing-diff.js`, `i18n.js`, `charts.js`, `views.js`,
+  `views_extra.js`, `charts_extra.js`, `export.js`, `optimize.js`,
+  `workflow.js`, `guide.js`.
 - **Nix / crate packaging contract**: Because `craneLib.filterCargoSources`
   only keeps Cargo/Rust files, `flake.nix`'s `proseSources` filter includes
   `src/web/assets` and `src/web/assets/` so `nix build` matches `cargo build`.
