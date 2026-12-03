@@ -66,18 +66,33 @@ Scenario: unknown kind は skeleton copy を装わない
 
 ## 受け入れ基準
 
-- [ ] 両モーダルで Escape = decline。既存の outside-click/decline/
+- [x] 両モーダルで Escape = decline。既存の outside-click/decline/
       accept の挙動は不変
-- [ ] 両モーダルで Tab 循環と初期フォーカス（安全側）。
+  証拠: wireConfirmDialog がオーバーレイ配線で双方のモーダルに適用
+  （optimize.js、5c3be9c）。outside-click 経路は原文のまま再 pin
+  （web_asset_contracts.rs:1036-1051、レビュー確認）
+- [x] 両モーダルで Tab 循環と初期フォーカス（安全側）。
       モーダルを閉じたら直前のフォーカス位置へ戻る
-- [ ] nav 離脱で arm を解除（`preview` arm と confirmAsk の双方）。
+  証拠: 境界ラップ型トラップ（optimize.js:826-843）、初期フォーカスは
+  cancel（safeButton）。arm 時トリガー id 捕捉 + 4 閉鎖経路で復元
+  （app.js、レビューが 4 経路すべて確認）。e2e 4 ラップ点を pin
+- [x] nav 離脱で arm を解除（`preview` arm と confirmAsk の双方）。
       既存の apply 確認の使用感を壊さない（再クリックで再度 arm される）
-- [ ] `confirmOpen` デッドフィールドを除去
-- [ ] confirm 文言選択を明示的な 2 way match にし、unknown で
+  証拠: onNavChange で same-tab ガード後・loadTab 前に解除
+  （app.js:1250-1252、契約テストが順序を pin:1173-1191）。
+  離脱後に着地した in-flight dry-run も破棄（e2e pin 6）
+- [x] `confirmOpen` デッドフィールドを除去
+  証拠: assets/e2e の grep で参照ゼロ、契約テストの否定 assert のみ
+- [x] confirm 文言選択を明示的な 2 way match にし、unknown で
       skeleton を装わない
-- [ ] e2e で Escape・Tab 循環・nav 離脱解除を pin
-- [ ] i18n に新規文字列があれば EN/JA 対称、ja は CP932 内
+  証拠: 既知 2 kind の分岐 + unknown は console.warn して非描画
+  （optimize.js:991-1003、レビュー確認）
+- [x] e2e で Escape・Tab 循環・nav 離脱解除を pin
+  証拠: e2e/tests/16-confirm-modal-keys.spec.ts 6 pin（664a236）。
+  Escape はリクエスト数 0 を route カウントで assert
+- [x] i18n に新規文字列があれば EN/JA 対称、ja は CP932 内
       （web-check の cp932 ゲートが走る）
+  証拠: 新規文字列なし（既存キーを再利用）。条款は充足なしで成立
 
 ## テスト戦略
 
@@ -110,9 +125,19 @@ Scenario: unknown kind は skeleton copy を装わない
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] full cargo test / web-check / e2e（15 spec + 追加分）がグリーン
-- [ ] コードレビュー完了
-- [ ] CHANGELOG の [Unreleased] に利用者視点の 1 行追記
-- [ ] docs/specs/web.md の該当 bullet（Briefing draft editing /
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  証拠: 契約テスト 4 pin（RED→GREEN 17/17）+ e2e 6 pin
+- [x] full cargo test / web-check / e2e（15 spec + 追加分）がグリーン
+  証拠: cargo 1504（46 suites）/ web-check ok / e2e 59 passed
+  （11-progress-digest は本ラウンド以前からの既知 flaky、リトライ グリーン、
+  差分は reload/digest/boot に非接触で無関係を確認）
+- [x] コードレビュー完了
+  証拠: タスクレビュー spec 準拠（Important 1 = コメント em dash 4 行、
+  e1d7421 で解消済み）。ラウンド全体レビューは doc 1 行修正 2 件のみを
+  fix-before-merge と判定（5266327 で解消済み、コードは merge-ready）
+- [x] CHANGELOG の [Unreleased] に利用者視点の 1 行追記
+  証拠: Fixed 行（8598ec3、全体レビューが差分と突き合わせて正確と確認）
+- [x] docs/specs/web.md の該当 bullet（Briefing draft editing /
       Frontend Architecture）と実装が一致（spec-sync）
+  証拠: Confirm-dialogs bullet + Briefing-draft bullet（8598ec3）。
+  閉鎖経路の句は全体レビュー指摘を 5266327 で修正済み

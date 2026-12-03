@@ -57,17 +57,34 @@ Scenario: 非文字列値は黙って無視されない
 
 ## 受け入れ基準
 
-- [ ] ゲートの walk が i18n.js の全 ja 表示文字列を網羅する。
+- [x] ゲートの walk が i18n.js の全 ja 表示文字列を網羅する。
       網羅の機械的証拠（ja 文字列の全ソース位置の列挙と walk 対象の
       対照表）を報告に残す
-- [ ] 実現方式（マップの export、DICTIONARIES/GLOSSARY への集約、
+  証拠: 対照表 8 ソース/593 文字列（pbi06-report.md、行番号ズレ 1 行は
+  修正済み）。レビュアーが jaDisplayEntries を実辞書で独立再実行
+  （ファミリー別計数が完全一致）+ i18n.js の CJK 行スキャンで
+  全走査位置が 8 ファミリーのいずれかに写像されることを確認
+- [x] 実現方式（マップの export、DICTIONARIES/GLOSSARY への集約、
       登録レジストリ等）は実装者が決め、零ビルド規約と
       assets 構成の最小変更で行う
-- [ ] 非文字列値への遭遇がシグナルになる
-- [ ] web-check レベルの失敗経路を常設テストで pin する
-- [ ] .mjs コメントの em dash 6 行を解消
-- [ ] 新規 npm 依存ゼロ。assets を触るためフル cargo test をコミット前に
+  証拠: 関数ローカル ja マップ 4 種をモジュールレベル export 6 本へ
+  hoist（en 側は変更なし・ゲート対象外を維持）。i18n.js のみ assets 触り、
+  新規依存なし（レビュー確認）
+- [x] 非文字列値への遭遇がシグナルになる
+  証拠: {key, nonString} の失敗行（key で重複排除）。
+  ソース消失は 8 個の undefined シグナル = カバレッジ縮小は失敗する
+  （cp932.test.mjs:179-197）
+- [x] web-check レベルの失敗経路を常設テストで pin する
+  証拠: cp932-fixture.test.mjs が web-check testFiles に登録済み。
+  植えた U+2014 を旧 walk が素通し・新 walk が key+文字を列挙する
+  ことを deepEqual で assert（レビュアーが新旧差分を再現）
+- [x] .mjs コメントの em dash 6 行を解消
+  証拠: 変更 .mjs 6 ファイルの U+2014 スキャン = コメント 0 件
+  （残存はテストが assert 対象として植えた文字列データのみ）
+- [x] 新規 npm 依存ゼロ。assets を触るためフル cargo test をコミット前に
       1 回
+  証拠: package.json 無変更。cargo 1504（46 suites）を asset 変更後と
+  doc 編集後の 2 回実行
 
 ## テスト戦略
 
@@ -91,8 +108,17 @@ Scenario: 非文字列値は黙って無視されない
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] web-check 全項目 + フル cargo test がグリーン
-- [ ] コードレビュー完了
-- [ ] PBI 2026-12-03-03 のレビュー Important 1 が解消したことを
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  証拠: cp932 15/15（旧 9 + 新規 6: 非文字列シグナル、walk 組み込み、
+  en 除外、ソース消失シグナル等）+ cp932-fixture 1 + web-check 61/61
+- [x] web-check 全項目 + フル cargo test がグリーン
+  証拠: web-check 61/61（cp932 + cp932 fixture を含む一覧が結果 banner
+  に反映）/ cargo 1504（46 suites）×2
+- [x] コードレビュー完了
+  証拠: タスクレビュー spec 準拠・Approved（Critical/Important なし、
+  Minor 4 件は記録または修正済み）。ラウンド全体レビュー Ship-ready 相当
+  （e2e/README.md の系列一覧追記のみ fix-before-merge、5266327 で解消）
+- [x] PBI 2026-12-03-03 のレビュー Important 1 が解消したことを
       報告が示す
+  証拠: 関数ローカル ja マップ 4 種がすべて walk 対象入り
+  （対照表 + レビュアーの独立検証）。PBI 03 Important 1 解消
