@@ -1895,9 +1895,11 @@ fn stalled_body_clients_do_not_starve_other_requests() {
 /// probe loop: the handoff deadline itself is wall-clock and
 /// environment-proof, but every other step of this test inflates ~11x in
 /// the macOS nix sandbox (see the known-red note in
-/// pbi/2026-12-03-00-backlog.md), so the release must not be read through a well-timed HTTP probe. One
-/// storm batch backs the writers up, the slot count is polled with a
-/// generous budget, and a single subscription attempt pins the
+/// pbi/2026-12-03-00-backlog.md), so the release must not be read
+/// through a well-timed HTTP probe. A continuing storm backs the
+/// writers up (how much a socket absorbs before backing up is
+/// environment-sized; see the inline comment), the slot count is polled
+/// with a generous budget, and a single subscription attempt pins the
 /// user-visible 200.
 #[test]
 fn stalled_sse_readers_release_stream_slots() {
@@ -1938,30 +1940,32 @@ fn stalled_sse_readers_release_stream_slots() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    // One storm batch backs the writers up: 200 frames of ~10 KB exceed
-    // any loopback socket buffer, and fewer (larger) frames keep the
-    // storm cheap on an inflated sandbox — the old loop's own steps
-    // (1000 small pushes plus a 2s HTTP probe per iteration) consumed
-    // the 15s budget before a second probe could observe the release.
-    // The stalled channels are unbounded, so past the backup the storm
-    // would only pile up memory.
+    // Keep the storm going until the slot count moves. How much a socket
+    // absorbs before the writer blocks is environment-sized: Linux
+    // auto-tunes its loopback buffers into the megabyte range and
+    // swallowed the whole first version of this storm (200 frames of
+    // ~10 KB, one batch) without ever blocking a writer, while macOS
+    // backs up inside the same batch. No single batch size can be
+    // calibrated against that, so the storm repeats. Memory stays
+    // bounded while it does: the pipeline between push_event and the
+    // socket is bounded (4-slot subscriber channels with a blocking
+    // send, a 4-slot writer channel, capped history), and a push that
+    // blocks on a full subscriber channel is the backlog arriving at
+    // the stream — from there the per-write handoff deadline (a
+    // wall-clock 150ms) abandons the stalled stream and frees the slot.
+    // If this assert fires despite the continuing storm, the abandonment
+    // path itself failed — a different diagnosis than a slow probe.
     let frame = bulk_progress(&job_id, 5000);
-    for _ in 0..200 {
-        state.jobs.push_event(&job_id, frame.clone());
-    }
-
-    // Observe the release directly through the slot count: the per-write
-    // handoff deadline is a wall-clock 150ms, but an inflated sandbox
-    // delays every other step, so the release must not be read through
-    // a well-timed HTTP probe. The budget stays generous for the same
-    // reason; if this assert fires, the abandonment path itself failed
-    // in that environment — a different diagnosis than a slow probe.
     let started = Instant::now();
     while state.jobs.sse_in_use() == MAX_SSE_CONNECTIONS {
         assert!(
             started.elapsed() < Duration::from_secs(60),
-            "the stalled readers never released a stream slot within 60s"
+            "the stalled readers never released a stream slot within 60s \
+             despite the continuing storm"
         );
+        for _ in 0..200 {
+            state.jobs.push_event(&job_id, frame.clone());
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 
