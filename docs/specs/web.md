@@ -881,9 +881,11 @@ body).
 ### Action Endpoints (Slice 3 ― Landed)
 - `POST /api/analyze` + `GET /api/jobs/:id/events` (Slice 3 Task 1 ― Landed):
   Trigger incremental `analyze` for the selected harness (`202 Accepted` with
-  `{ "job_id" }`; `409 Conflict` with `already_running` ― plus the running
-  job's `job_id`, `job_kind` (`analyze` / `plan`; the per-harness guard is
-  shared by both), and `job_started_at_ms` (epoch ms) ― / `frozen_mode` / `harness_locked`) and stream `started`, digest `progress` frames
+  `{ "job_id" }`; `409 Conflict` with `already_running` / `frozen_mode` /
+  `harness_locked` ― an `already_running` refusal carries the running job's
+  `job_id`, `job_kind` (`analyze` / `plan`; the per-harness guard is shared
+  by both), and `job_started_at_ms` (epoch ms) so a reloaded page can rejoin
+  the stream) and streams `started`, digest `progress` frames
   (`stage`, `done`/`total`, `elapsed_ms`, `heartbeat`, `folded`, `details`
   when the frame batches tool markers, and a plain
   English `text`), then `done` with the stats as `text/event-stream` frames
