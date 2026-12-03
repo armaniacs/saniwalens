@@ -499,6 +499,26 @@ DNS rebinding) and local argv snooping:
   `src/web/assets/views_extra.js` (including curated SQL presets and a schema
   drawer), interactive glossary `?` popovers, and keyboard accessibility
   (`Escape` / click-outside dismissal). Zero external libraries or CDNs.
+- **Confirm dialogs (`src/web/assets/optimize.js`)**: The apply preview modal
+  and the armed briefing confirm share one keyboard contract with a single
+  home (`wireConfirmDialog`, wired on the overlay element, so the listeners
+  exist only while a modal is in the DOM and the app's other Escape behavior
+  is untouched). `Escape` takes the same decline path an outside click takes;
+  `Tab`/`Shift+Tab` cycle inside the dialog (boundary-wrapping the focusable
+  controls) instead of reaching the page behind the overlay; the initial
+  focus lands on the safe-side (cancel) button, so a stray Enter declines
+  rather than confirming. Arming a confirm repaints and destroys the trigger
+  button, so each arm records the trigger's element id and every close
+  (Escape, Back, outside click, a finished apply whose error path keeps the
+  modal open) restores focus to the re-created trigger. The armed confirm's
+  copy is an explicit match on the armed kind: each known kind owns a branch,
+  and an unknown kind renders nothing (with a `console.warn`) instead of
+  wearing another kind's copy. Leaving the optimize tab expires the armed
+  apply preview and the armed confirm (a fresh click re-arms either) and
+  drops the return-focus anchor; an apply preview whose response lands after
+  the departure does not arm either. The open briefing editor is content,
+  not an armed action, and survives the tab switch. Pinned by
+  `tests/web_asset_contracts.rs` and `e2e/tests/16-confirm-modal-keys.spec.ts`.
 - **Visual design system (`styles.css` tokens)**: The dashboard is a dense
   local tool, so the visual system is built from a handful of tokens instead of
   ad-hoc values, and every styling change should reach for them first.
@@ -584,7 +604,10 @@ DNS rebinding) and local argv snooping:
   note that it reproduces only the generated rendering. When no generated
   `##` heading survives the edit, a warning banner appears and plan start
   asks for confirmation; re-rendering the briefing with a dirty draft asks
-  before discarding it. Applying or discarding a draft invalidates the
+  before discarding it (that confirm and every other confirm dialog follows
+  the shared keyboard contract: Escape declines, Tab cycles, the safe-side
+  button holds the initial focus, and a close hands focus back to the
+  trigger that armed it). Applying or discarding a draft invalidates the
   current plan's result/selection/preview like any target change. External
   repaints during editing (a briefing settle, a target change) restore the
   editor's focus and caret the way the directives editor does (the caret is
