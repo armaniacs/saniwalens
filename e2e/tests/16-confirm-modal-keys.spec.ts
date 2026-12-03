@@ -84,7 +84,7 @@ async function switchTab(page: Page, tab: string) {
 /**
  * The whole plan pipeline in routes: a start that accepts at once, an event
  * stream that ends as soon as it opens, and a result with one applicable
- * change. The apply route counts what the client sent — the dry-run preview
+ * change. The apply route counts what the client sent ― the dry-run preview
  * is expected, a real apply must never happen in these tests. `delayMs`
  * holds the dry-run response back so a test can leave the tab while it is
  * in flight.

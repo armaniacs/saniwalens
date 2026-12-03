@@ -807,7 +807,7 @@ function renderChange(change, selected, lang, actions) {
  * rule has exactly one home: Escape declines (the same path an outside
  * click takes), Tab cycles inside the dialog instead of reaching the page
  * behind the overlay, and the safe-side (cancel) button the caller passes
- * holds the initial focus — a stray Enter on a confirmation must decline,
+ * holds the initial focus ― a stray Enter on a confirmation must decline,
  * never run the destructive action. The listeners ride the overlay element,
  * so they exist only while a modal is in the DOM; the app's other Escape
  * behavior (the glossary popover) never sees them.
@@ -996,7 +996,7 @@ function renderConfirmAskModal(state, actions) {
   if (!ask) return null;
   // The copy is an explicit two-way match on the armed kind: each known
   // kind owns a branch, and anything else renders nothing below. A new
-  // kind must add its branch here — falling through to the skeleton copy
+  // kind must add its branch here ― falling through to the skeleton copy
   // would make the modal confirm an action its text never described.
   let copy = null;
   if (ask.kind === "briefing_discard") {

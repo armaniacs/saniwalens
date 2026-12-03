@@ -946,7 +946,7 @@ fn leaving_the_optimize_tab_expires_the_armed_confirms() {
 
 /// The armed confirm's copy is selected by an explicit two-way match: each
 /// known kind owns a branch, and an unknown kind renders nothing (with a
-/// console warn) instead of wearing the skeleton confirm's copy — a silent
+/// console warn) instead of wearing the skeleton confirm's copy ― a silent
 /// fallback could make the modal confirm an action its text never described.
 #[test]
 fn the_armed_confirm_copy_is_an_explicit_two_way_match() {
