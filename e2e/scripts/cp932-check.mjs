@@ -4408,8 +4408,9 @@ export function jaDisplayEntries(i18n) {
  * a classic (non-module) script that cannot import i18n.js (zero-dependency
  * rule, CSP), so the gate checks its literals by reading them out of the
  * source instead of walking a module namespace. The key is the 1-based line
- * the literal opens on (`L22`, with `#n` added for the second and later
- * literal on one line), so a failure names where the copy lives. This is not
+ * the literal opens on (`L22`, with `#n` numbering the kept CJK literals on
+ * one line from the second onward), so a failure names where the copy lives.
+ * This is not
  * a full JS tokenizer: line and block comments, single-quoted strings and
  * template literals are skipped with escape handling so their quotes cannot
  * open a bogus literal, regex literals are not modeled, and only
