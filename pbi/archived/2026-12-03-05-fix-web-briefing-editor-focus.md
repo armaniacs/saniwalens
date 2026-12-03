@@ -58,15 +58,26 @@ Scenario: テキスト保持の既存契約は壊れない
 
 ## 受け入れ基準
 
-- [ ] 編集 textarea が、settle 再描画・target 変更再描画の後も
+- [x] 編集 textarea が、settle 再描画・target 変更再描画の後も
       フォーカスとキャレット位置を保持する
-- [ ] directives エディタと同型の復元機構であり、新規の機構を
+  証拠: 24748ec。settle は finally 内 capture→rerender→restore、
+  target 変更も同型。e2e は実応答（500ms 遅延）下で
+  focus/selectionStart/End/テキストを pin
+- [x] directives エディタと同型の復元機構であり、新規の機構を
       作らない（重複実装の禁止）
-- [ ] 空白のみのドラフトの confirm 文言に「本文が空になる」旨が
+  証拠: briefingEditorCaret/restoreBriefingEditorCaret が
+  directiveEditorRefocus と同居・同型、refocus 優先とは else で合成
+  （契約 pin が順序を pin）
+- [x] 空白のみのドラフトの confirm 文言に「本文が空になる」旨が
       入る（EN/JA。i18n 追加は両言語対称、ja は CP932 内）
-- [ ] クライアント側の事前検査（空判定の送信止め）を持ち込まない
-- [ ] 契約テスト（web_asset_contracts.rs）にフォーカス復元の pin が
+  証拠: 578d662、briefing_skeleton_empty_body を EN/JA 対称で追加、
+  iconv CP932 検証済み（レビュー確認）
+- [x] クライアント側の事前検査（空判定の送信止め）を持ち込まない
+  証拠: 空フラグは文言選択のみに使用。e2e が空白ドラフトを
+  そのまま送信し 400 `briefing_empty` がバナーに出ることを pin
+- [x] 契約テスト（web_asset_contracts.rs）にフォーカス復元の pin が
       追加され、既存 pin は無変更でグリーン
+  証拠: 差分は純追加、既存 pin のアンカー変更なし（レビュー確認）
 
 ## テスト戦略
 
@@ -98,9 +109,18 @@ Scenario: テキスト保持の既存契約は壊れない
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 既存の契約テストが無変更でグリーン（弱化なし）
-- [ ] full cargo test / web-check / 15 spec がグリーン
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  証拠: シナリオ 1 は e2e（実応答下の保持）、2 は文言 assert + 400 経路、
+  3 は契約 pin。15 spec 8/8
+- [x] 既存の契約テストが無変更でグリーン（弱化なし）
+  証拠: レビューが差分の純追加を確認
+- [x] full cargo test / web-check / 15 spec がグリーン
       （assets 触りのため embedded-assets 規約どおり）
-- [ ] コードレビュー完了
-- [ ] CHANGELOG の [Unreleased] に利用者視点の 1 行追記
+  証拠: コミットごとに cargo 1500 passed、web-check グリーン、
+  15 spec 8/8、fmt/clippy クリーン
+- [x] コードレビュー完了
+  証拠: タスクレビュー Approved（Critical/Important なし）。
+  Minor 1 の境界は spec に織り込み済み（49dd0f2）。
+  ラウンド全体レビュー Ship-ready
+- [x] CHANGELOG の [Unreleased] に利用者視点の 1 行追記
+  証拠: [Unreleased] Fixed に追記（サーバ判定を維持する旨を含む）

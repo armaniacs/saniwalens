@@ -42,11 +42,17 @@ Scenario: 意味は一切変わらない
 
 ## 受け入れ基準
 
-- [ ] `grep -n $'\u2014' docs/specs/web.md` が 0 件
-- [ ] 差分が置換のみ（行の増減なし。git diff --numstat で +n/-n 対称）
-- [ ] prose 関連の既存ゲート（doctor prose 等）がグリーン
-- [ ] コードブロック内の記号を誤って置換していない
+- [x] `grep -n $'\u2014' docs/specs/web.md` が 0 件
+  証拠: 9c0d5e4 後の全文 grep で 0 行（置換前 55 か所/50 行）。
+  U+2015 行数は 28 → 78 で置換数と一致
+- [x] 差分が置換のみ（行の増減なし。git diff --numstat で +n/-n 対称）
+  証拠: numstat 50/50、かつ独立に計算した期待結果とバイト一致
+- [x] prose 関連の既存ゲート（doctor prose 等）がグリーン
+  証拠: prose_reference_gate 11 passed、doctor_prose_sanitized 3 passed
+- [x] コードブロック内の記号を誤って置換していない
       （置換前にコードブロック内出現の有無を確認すること）
+  証拠: 置換対象全行の列挙と目視確認を pbi02-report.md に記録、
+  ハンクは散文の 1:1 置換のみ（ラウンド全体レビューも確認）
 
 ## テスト戦略
 
@@ -68,8 +74,13 @@ Scenario: 意味は一切変わらない
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが検証手順として実行され、証拠（コマンド出力）が残る
-- [ ] 既存テスト一式と合わせてグリーン
-- [ ] コードレビュー完了
-- [ ] 変更は本ファイル 1 件のみ（CHANGELOG への記載は不要の判断を
+- [x] 全 BDD シナリオが検証手順として実行され、証拠（コマンド出力）が残る
+  証拠: pbi02-report.md（grep 0 件、numstat 対称、prose gate 出力）
+- [x] 既存テスト一式と合わせてグリーン
+  証拠: prose 系ゲート + ラウンド全体レビューでの web.md 全文確認
+- [x] コードレビュー完了
+  証拠: コントローラによる機械 diff 検査 + ラウンド全体レビュー
+  （Ship-ready、agenda 1 で掃除後の整合を確認）
+- [x] 変更は本ファイル 1 件のみ（CHANGELOG への記載は不要の判断を
       実装者が報告に明記）
+  証拠: pbi02-report.md に CHANGELOG 未更新の判断を明記

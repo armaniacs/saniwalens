@@ -45,10 +45,16 @@ Scenario: 新規 asset を追加する開発者が手順をたどれる
 
 ## 受け入れ基準
 
-- [ ] 列挙が ASSETS の全エントリと一致する（照合コマンドの証拠を残す）
-- [ ] 列挙の直前に「実体は ASSETS 定数」の参照注記がある
-- [ ] 差分は docs のみ。実装コードは触らない
-- [ ] prose/doctor 系の既存ゲートがグリーン
+- [x] 列挙が ASSETS の全エントリと一致する（照合コマンドの証拠を残す）
+  証拠: 8fd7679、ASSETS 抽出との照合 15/15 同順（pbi04-report.md）。
+  ラウンド全体レビューでも src/web/assets.rs:19-114 と照合
+- [x] 列挙の直前に「実体は ASSETS 定数」の参照注記がある
+  証拠: "The canonical asset list is the `ASSETS` constant..." の
+  参照注記と配線手順（新規 asset は ASSETS に include_str! で登録）を追記
+- [x] 差分は docs のみ。実装コードは触らない
+  証拠: numstat 8/4、docs/specs/web.md のみ
+- [x] prose/doctor 系の既存ゲートがグリーン
+  証拠: prose_reference_gate + doctor_prose_sanitized 14 passed
 
 ## テスト戦略
 
@@ -70,7 +76,13 @@ Scenario: 新規 asset を追加する開発者が手順をたどれる
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが検証手順として実行され、証拠が残る
-- [ ] 既存テスト一式と合わせてグリーン
-- [ ] コードレビュー完了
-- [ ] 変更は docs のみ（コード・テストに影響がないことの確認を報告に明記）
+- [x] 全 BDD シナリオが検証手順として実行され、証拠が残る
+  証拠: pbi04-report.md（ASSETS vs 列挙の対照表。初回の抽出
+  正規表現の誤りを訂正した経緯も記録）
+- [x] 既存テスト一式と合わせてグリーン
+  証拠: prose 系ゲート 14 passed
+- [x] コードレビュー完了
+  証拠: コントローラ検査 + ラウンド全体レビュー（agenda 1 で
+  15/15 同順と U+2014 ゼロを確認）
+- [x] 変更は docs のみ（コード・テストに影響がないことの確認を報告に明記）
+  証拠: レビュー agenda 6（should-not-ship）で実装コード無変更を確認
