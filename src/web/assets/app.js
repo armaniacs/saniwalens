@@ -135,7 +135,6 @@ const state = {
     selected: [],
     preview: null,
     previewLoading: false,
-    confirmOpen: false,
     applying: false,
     applyError: null,
     lastApplied: null,
@@ -174,6 +173,26 @@ function restoreBriefingEditorCaret(caret) {
   if (!ta) return;
   ta.focus();
   ta.setSelectionRange(caret.start, caret.end);
+}
+
+// The confirm dialogs' return focus. Arming a confirm repaints (arming is
+// state), and that repaint destroys the trigger button, so the arm records
+// the trigger's id here and every close hands focus back to the re-created
+// button. null while no confirm is open.
+let confirmReturnFocusId = null;
+
+/**
+ * Focus the re-created trigger after a confirm dialog closes (Escape, Back,
+ * an outside click, a finished accept). A trigger that is gone or disabled
+ * (the flow moved on, e.g. a finished apply with nothing selected) keeps
+ * the browser's focus: focusing it would be a no-op either way.
+ */
+function restoreConfirmReturnFocus() {
+  const id = confirmReturnFocusId;
+  confirmReturnFocusId = null;
+  if (!id) return;
+  const trigger = document.getElementById(id);
+  if (trigger && !trigger.disabled) trigger.focus();
 }
 
 /**
@@ -1222,6 +1241,15 @@ const actions = {
     }
     state.tab = tab;
     state.errorMsg = null;
+    // Leaving the optimize tab expires its armed, unconfirmed context: the
+    // apply preview and the briefing confirm were computed against
+    // conditions this screen no longer shows, so neither survives the round
+    // trip and neither re-arms itself (a fresh click re-arms either). The
+    // return-focus anchor goes with them: no dialog, no restore. The open
+    // briefing editor is content, not an armed action, and keeps its state.
+    state.optimize.preview = null;
+    state.optimize.confirmAsk = null;
+    confirmReturnFocusId = null;
     loadTab(tab);
     state.navFocus = null;
   },
@@ -1371,7 +1399,9 @@ const actions = {
     if (opt.briefingDraft !== null) {
       // Re-rendering replaces the preview wholesale, so a dirty draft must be
       // given up first. Arming the confirm runs nothing: only its accept
-      // discards and re-renders, declining closes without a fetch.
+      // discards and re-renders, declining closes without a fetch. The arm
+      // records the trigger it came from, for the close to focus again.
+      confirmReturnFocusId = "opt-briefing-run";
       opt.confirmAsk = { kind: "briefing_discard" };
       rerender();
       return;
@@ -1427,15 +1457,21 @@ const actions = {
       opt.briefingDraft = null;
       invalidatePlanOutcome();
       rerender();
+      restoreConfirmReturnFocus();
       runOptimizeBriefing();
       return;
     }
     // plan_skeleton: the armed accept runs the plan with the edited text.
+    // The run's own repaint disables the trigger, so the restore below is
+    // inert there and the browser keeps the focus; it still runs first so
+    // the dialog never closes without handing focus back.
+    restoreConfirmReturnFocus();
     void startPlanRun();
   },
   onOptimizeConfirmClose() {
     state.optimize.confirmAsk = null;
     rerender();
+    restoreConfirmReturnFocus();
   },
   async onOptimizePlan() {
     const opt = state.optimize;
@@ -1452,7 +1488,8 @@ const actions = {
       // no request goes out. No third path. A blank draft arms the
       // empty-result copy instead: the server still owns the verdict, so
       // accepting sends the text and its 400 briefing_empty lands in the
-      // plan error area.
+      // plan error area. The arm records the trigger it came from.
+      confirmReturnFocusId = "opt-plan-run";
       opt.confirmAsk = { kind: "plan_skeleton", empty: !opt.briefingDraft.trim() };
       rerender();
       return;
@@ -1522,7 +1559,16 @@ const actions = {
     rerender();
     try {
       const preview = await postApply({ harness: optimizeTarget().harness, items, dryRun: true });
-      opt.preview = preview;
+      // The screen may have moved on while the preview ran (the user left
+      // the optimize tab, where the nav departure already cleared any earlier
+      // arm): an arm computed for a gone context must not greet them on
+      // return, so it lands only while this tab is still the current one.
+      if (state.tab === "optimize") {
+        // The preview arms the apply modal; the apply button it was clicked
+        // from is the close's return focus.
+        confirmReturnFocusId = "opt-apply";
+        opt.preview = preview;
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         opt.previewLoading = false;
@@ -1562,10 +1608,14 @@ const actions = {
       opt.applyError = apiDetail(err);
     }
     rerender();
+    // Only a finished apply closes the modal; an error keeps it open with
+    // its banner, so the restore sits behind the closed guard.
+    if (!opt.preview) restoreConfirmReturnFocus();
   },
   onOptimizeModalClose() {
     state.optimize.preview = null;
     rerender();
+    restoreConfirmReturnFocus();
   },
   async onOptimizeRollback(generation) {
     const opt = state.optimize;

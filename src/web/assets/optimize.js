@@ -451,12 +451,15 @@ function renderBriefingCard(state, actions, next) {
   sec.append(renderDirectivesEditor(state, actions));
 
   // Quiet unless it is the next step: the plan run is this tab's main action.
+  // The id is the confirm dialogs' return-focus anchor: arming a confirm
+  // repaints (destroying this button), and the close refocuses it by id.
   const run = el(
     "button",
     next && next.id === "preview_briefing" ? "btn-primary" : "btn-secondary",
     opt.briefingLoading ? t(lang, "optimize.briefing_running") : t(lang, "optimize.briefing_run"),
   );
   run.type = "button";
+  run.id = "opt-briefing-run";
   run.disabled = Boolean(opt.briefingLoading);
   run.addEventListener("click", () => actions.onOptimizeBriefing());
   markNextStep(run, next, "preview_briefing");
@@ -611,6 +614,7 @@ function renderPlanCard(state, actions, next) {
         : t(lang, "optimize.plan_run"),
   );
   run.type = "button";
+  run.id = "opt-plan-run";
   run.disabled = Boolean(opt.planLoading || running || frozen);
   run.addEventListener("click", () => actions.onOptimizePlan());
   markNextStep(run, next, "generate_plan");
@@ -739,6 +743,7 @@ function renderPlanCard(state, actions, next) {
     opt.applying ? t(lang, "optimize.apply_running") : t(lang, "optimize.apply", { count: selectedCount }),
   );
   applyBtn.type = "button";
+  applyBtn.id = "opt-apply";
   applyBtn.disabled = Boolean(opt.applying || frozen || selectedCount === 0);
   applyBtn.addEventListener("click", () => actions.onOptimizeApplyPreview());
   // A disabled Apply is never the CTA: with nothing selected the guide's next
@@ -797,11 +802,54 @@ function renderChange(change, selected, lang, actions) {
   return card;
 }
 
+/**
+ * The two confirm overlays share one keyboard contract, wired here so the
+ * rule has exactly one home: Escape declines (the same path an outside
+ * click takes), Tab cycles inside the dialog instead of reaching the page
+ * behind the overlay, and the safe-side (cancel) button the caller passes
+ * holds the initial focus — a stray Enter on a confirmation must decline,
+ * never run the destructive action. The listeners ride the overlay element,
+ * so they exist only while a modal is in the DOM; the app's other Escape
+ * behavior (the glossary popover) never sees them.
+ */
+function wireConfirmDialog(overlay, safeButton, decline) {
+  const focusable = () =>
+    Array.from(overlay.querySelectorAll("button, [href], input, select, textarea")).filter(
+      (node) => !node.disabled && node.tabIndex >= 0,
+    );
+  overlay.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      decline();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const list = focusable();
+    if (list.length === 0) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+    const current = document.activeElement;
+    const inside = Boolean(current) && overlay.contains(current);
+    // Only the boundaries need catching: between them the browser's own
+    // order already walks the dialog's controls.
+    if (!ev.shiftKey && (current === last || !inside)) {
+      ev.preventDefault();
+      first.focus();
+    } else if (ev.shiftKey && (current === first || !inside)) {
+      ev.preventDefault();
+      last.focus();
+    }
+  });
+  // The render returns before the overlay is appended, so the first focus
+  // waits one frame, the way the nav's keyboard focus does.
+  setTimeout(() => safeButton.focus(), 0);
+}
+
 function renderConfirmModal(state, actions) {
   const { lang } = state;
   const opt = state.optimize;
   const overlay = el("div", "modal-overlay");
   overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", t(lang, "optimize.confirm_title"));
   const card = el("div", "modal-card");
   card.append(el("h3", "section-title", t(lang, "optimize.confirm_title")));
@@ -835,6 +883,7 @@ function renderConfirmModal(state, actions) {
   overlay.addEventListener("click", (ev) => {
     if (ev.target === overlay) actions.onOptimizeModalClose();
   });
+  wireConfirmDialog(overlay, back, () => actions.onOptimizeModalClose());
   return overlay;
 }
 
@@ -945,25 +994,39 @@ function renderConfirmAskModal(state, actions) {
   const { lang } = state;
   const ask = state.optimize.confirmAsk;
   if (!ask) return null;
-  const copy =
-    ask.kind === "briefing_discard"
-      ? {
-          title: "optimize.briefing_discard_title",
-          body: "optimize.briefing_discard_body",
-          ok: "optimize.briefing_discard_ok",
-        }
-      : {
-          title: "optimize.briefing_skeleton_title",
-          // A blank draft's confirm announces the empty result (the server
-          // owns the briefing_empty verdict; the copy only says what
-          // accepting leads to).
-          body: ask.empty
-            ? "optimize.briefing_skeleton_empty_body"
-            : "optimize.briefing_skeleton_body",
-          ok: "optimize.briefing_skeleton_ok",
-        };
+  // The copy is an explicit two-way match on the armed kind: each known
+  // kind owns a branch, and anything else renders nothing below. A new
+  // kind must add its branch here — falling through to the skeleton copy
+  // would make the modal confirm an action its text never described.
+  let copy = null;
+  if (ask.kind === "briefing_discard") {
+    copy = {
+      title: "optimize.briefing_discard_title",
+      body: "optimize.briefing_discard_body",
+      ok: "optimize.briefing_discard_ok",
+    };
+  } else if (ask.kind === "plan_skeleton") {
+    copy = {
+      title: "optimize.briefing_skeleton_title",
+      // A blank draft's confirm announces the empty result (the server
+      // owns the briefing_empty verdict; the copy only says what
+      // accepting leads to).
+      body: ask.empty
+        ? "optimize.briefing_skeleton_empty_body"
+        : "optimize.briefing_skeleton_body",
+      ok: "optimize.briefing_skeleton_ok",
+    };
+  }
+  if (!copy) {
+    // An unknown kind is an internal contract break: it never dresses up
+    // as one of the known confirms, and it says so where a developer
+    // looks first.
+    console.warn(`saniwalens confirm: unknown armed kind, refusing to render: ${ask.kind}`);
+    return null;
+  }
   const overlay = el("div", "modal-overlay");
   overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", t(lang, copy.title));
   const card = el("div", "modal-card");
   card.append(el("h3", "section-title", t(lang, copy.title)));
@@ -981,5 +1044,6 @@ function renderConfirmAskModal(state, actions) {
   overlay.addEventListener("click", (ev) => {
     if (ev.target === overlay) actions.onOptimizeConfirmClose();
   });
+  wireConfirmDialog(overlay, back, () => actions.onOptimizeConfirmClose());
   return overlay;
 }
