@@ -71,6 +71,7 @@ reading.
 | `saniwalens analyze` | Load transcripts and config into the store (incremental). Read commands run it automatically. |
 | `saniwalens sql '<query>'` | Run any read-only SQL against the store. |
 | `saniwalens optimize` | Hand the findings to an advisor session to act on. |
+| `saniwalens web` | Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to `127.0.0.1`. **In development**; its screens and options may change between releases. |
 | `saniwalens cleanup` | List (`--list`, the default) or prune (`--keep [N]`, default 10) saved `--apply` plans and backups. Needs no store. |
 
 ### Guided entry

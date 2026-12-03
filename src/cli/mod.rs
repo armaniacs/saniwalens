@@ -303,6 +303,7 @@ enum Command {
     },
     /// Interactive local Web dashboard (visual health check, overhead, and
     /// catalog x usage explorer). Binds strictly to 127.0.0.1.
+    /// In development: screens and options may change between releases.
     Web(crate::web::WebArgs),
 }
 

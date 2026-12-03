@@ -3,8 +3,11 @@
 
 use std::fmt;
 
-/// Maximum request body size (64 KiB) accepted by the Web server.
-pub const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Maximum request body size (512 KiB) accepted by the Web server. Twice
+/// the largest single field any endpoint consumes (the 256 KiB briefing
+/// override in `web::optimize`), so JSON escaping and the envelope never
+/// push a valid document into `413` territory.
+pub const MAX_BODY_BYTES: usize = 512 * 1024;
 
 /// Strict offline Content-Security-Policy attached to all responses.
 pub const CSP_HEADER_VALUE: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";

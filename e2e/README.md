@@ -83,24 +83,33 @@ probe run it was captured from.
 zero-dependency gate for the buildless assets in `src/web/assets/` — no
 browser, no `npm install`, seconds to run:
 
-1. Syntax-checks every `src/web/assets/*.js` (12 today) through
+1. Syntax-checks every `src/web/assets/*.js` (13 today) through
    `node --input-type=module --check` on stdin.
 2. Runs the `node:test` files in `e2e/scripts/`: `keydiff.test.mjs` (pure
    `keyDiff(en, ja)` unit tests), `i18n-parity.test.mjs`, which imports the
    real `src/web/assets/i18n.js` and asserts en/ja parity **by key name, not
    count**, the junit aggregation tests from PBI 06 (`junitagg.test.mjs`
    for the pure core, `junit-shape.test.mjs` for the pinned real-output
-   fixtures — fixture-based, so safe before `npm ci`), and
+   fixtures ― fixture-based, so safe before `npm ci`),
    `first-paint.test.mjs` from PBI 07 (pure first-paint measurement unit
    tests, importing the TypeScript helper `helpers/first-paint.ts` directly
    through Node's built-in type stripping — the spawn passes
    `--experimental-strip-types`, default-on since Node 23.6, so Node 22.6+
-   runs the same way; dependency-free, safe before `npm ci`).
+   runs the same way; dependency-free, safe before `npm ci`), and
+   `briefing-diff.test.mjs` from PBI 2026-12-03-01 (row-diff cap and
+   headings-lost branches, importing the real pure
+   `src/web/assets/briefing-diff.js`), `elapsed.test.mjs` (pure
+   elapsed-bucket unit tests), and ― from PBI 2026-12-03-03/06 ― the CP932
+   suites `cp932.test.mjs` (generated-table lookups plus the
+   `jaDisplayEntries` walk that covers every ja display string in
+   `i18n.js`) and `cp932-fixture.test.mjs` (the pinned web-check-level
+   failure path).
 
-Only `i18n.js` is imported; every other asset is syntax-checked only, because
-they touch the DOM or run side effects and cannot load under plain Node. No
-`package.json` may ever be added under `src/web/assets` — the assets are
-embedded with `include_str!` and stay buildless.
+Only `i18n.js` and `briefing-diff.js` are imported; every other asset is
+syntax-checked only, because they touch the DOM or run side effects and
+cannot load under plain Node. No `package.json` may ever be added under
+`src/web/assets` ― the assets are embedded with `include_str!` and stay
+buildless.
 
 **Scope decision (GLOSSARY):** beyond the `DICTIONARIES` en/ja key sets, the
 gate also verifies every `GLOSSARY` entry carries non-empty `term` and `body`
@@ -135,6 +144,7 @@ Never commit the broken fixture; revert with git afterwards.
 - Chromium only. Retries: 1. Screenshots/video/traces: failures only.
 - Each spec spawns `saniwalens web --no-open --port 0` with an isolated temp home (synthetic empty state). `childEnv` in `helpers/seed.ts` pins every root the binary resolves (`HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`) inside that home, so a developer shell that exports them never points a spec at real transcripts or config. Spawn every saniwalens child with `childEnv(home)`, never `{ ...process.env }`.
 - Session tokens and exchange codes never land in test attachments or logs.
+- Prefer observable signals (route responses, request counts, DOM states) over fixed waits; when a fixed wait is unavoidable (asserting that nothing fires), update the authored delay in the route stub and the wait together.
 - `e2e/` is excluded from `cargo publish` via `Cargo.toml` `exclude` and is not referenced by `flake.nix` `proseSources`, so `nix build` and `cargo build` never need Node.
 
 ## CI

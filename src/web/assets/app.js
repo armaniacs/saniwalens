@@ -30,6 +30,7 @@ import {
   runSqlQuery,
   saveConfig,
 } from "/assets/api.js";
+import { lostAllBriefingHeadings } from "/assets/briefing-diff.js";
 import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
 import { failureCopy, t } from "/assets/i18n.js";
 import {
@@ -116,6 +117,16 @@ const state = {
     briefing: null,
     briefingLoading: false,
     briefingError: null,
+    // The client-edited briefing: `briefingDraft` is the applied text (dirty
+    // flag, diffed against the generated text), `briefingEditing`/`EditInput`
+    // hold the open textarea. Memory only, gone on reload.
+    briefingDraft: null,
+    briefingEditing: false,
+    briefingEditInput: "",
+    // The armed briefing confirm (`{ kind: "briefing_discard" |
+    // "plan_skeleton" }`), the way `preview` arms the apply modal: rendered
+    // as the shared role=dialog overlay, run only by its accept.
+    confirmAsk: null,
     plan: null,
     planLoading: false,
     result: null,
@@ -124,7 +135,6 @@ const state = {
     selected: [],
     preview: null,
     previewLoading: false,
-    confirmOpen: false,
     applying: false,
     applyError: null,
     lastApplied: null,
@@ -144,6 +154,46 @@ let planStreamController = null;
 // adding an order leaves the user mid-flow, so the settle must hand focus
 // back to the directive editor instead of stranding it on <body>.
 let directiveEditorRefocus = false;
+
+// The briefing editor's caret across a repaint, the counterpart of the flag
+// above for the open textarea: the briefing settle and the target change are
+// the two repaints that can fire mid-edit, and both rebuild the textarea from
+// the mirrored state (the text survives), so each captures the live caret
+// just before rerendering and hands focus and the caret back after. `null`
+// while the editor is closed, which leaves both steps inert.
+function briefingEditorCaret() {
+  if (!state.optimize.briefingEditing) return null;
+  const ta = document.querySelector(".briefing-edit-textarea");
+  return ta ? { start: ta.selectionStart, end: ta.selectionEnd } : null;
+}
+
+function restoreBriefingEditorCaret(caret) {
+  if (!caret) return;
+  const ta = document.querySelector(".briefing-edit-textarea");
+  if (!ta) return;
+  ta.focus();
+  ta.setSelectionRange(caret.start, caret.end);
+}
+
+// The confirm dialogs' return focus. Arming a confirm repaints (arming is
+// state), and that repaint destroys the trigger button, so the arm records
+// the trigger's id here and every close hands focus back to the re-created
+// button. null while no confirm is open.
+let confirmReturnFocusId = null;
+
+/**
+ * Focus the re-created trigger after a confirm dialog closes (Escape, Back,
+ * an outside click, a finished accept). A trigger that is gone or disabled
+ * (the flow moved on, e.g. a finished apply with nothing selected) keeps
+ * the browser's focus: focusing it would be a no-op either way.
+ */
+function restoreConfirmReturnFocus() {
+  const id = confirmReturnFocusId;
+  confirmReturnFocusId = null;
+  if (!id) return;
+  const trigger = document.getElementById(id);
+  if (trigger && !trigger.disabled) trigger.focus();
+}
 
 /**
  * Pure async-generation guard — the one convention every response path
@@ -280,10 +330,17 @@ async function runOptimizeBriefing() {
   } finally {
     opt.briefingPending = false;
     opt.briefingLoading = false;
+    // The settle is one of the two repaints that can fire mid-edit: capture
+    // the open editor's caret before the rebuild and hand focus and the
+    // caret back after. An added order hands focus to the directive editor
+    // instead, and wins.
+    const caret = briefingEditorCaret();
     rerender();
     if (directiveEditorRefocus) {
       directiveEditorRefocus = false;
       document.querySelector(".directive-input")?.focus();
+    } else {
+      restoreBriefingEditorCaret(caret);
     }
   }
 }
@@ -827,6 +884,51 @@ function parseKeepRaw(raw) {
   return num;
 }
 
+/**
+ * The plan run itself, shared by the direct start and the skeleton confirm's
+ * accept: the confirm gate lives in the action, the run lives here (the same
+ * split as `runOptimizeBriefing`).
+ */
+async function startPlanRun() {
+  const opt = state.optimize;
+  // The in-flight guard travels with the run, not with the trigger: the
+  // direct action and the confirm's accept both land here, and a run that is
+  // already going must never be double-started.
+  if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
+  clearFreshResults();
+  if (planStreamController) {
+    planStreamController.abort();
+    planStreamController = null;
+  }
+  opt.planLoading = true;
+  opt.resultError = null;
+  rerender();
+  let accepted = null;
+  try {
+    accepted = await startPlan({
+      ...optimizeTarget(),
+      briefing: opt.briefingDraft !== null ? opt.briefingDraft : undefined,
+    });
+  } catch (err) {
+    opt.planLoading = false;
+    if (err instanceof ApiError && err.status === 401) {
+      handleError(err);
+      return;
+    }
+    opt.plan = { jobId: null, status: "error", events: 0, error: apiDetail(err) };
+    rerender();
+    return;
+  }
+  opt.planLoading = false;
+  const jobId = accepted && accepted.job_id;
+  const startedAt = Date.now();
+  opt.plan = runningPlanState(jobId, startedAt, 0);
+  opt.result = null;
+  opt.selected = [];
+  rerender();
+  await followPlan(jobId, startedAt);
+}
+
 const actions = {
   onHarnessChange(harness) {
     state.filter.harness = harness;
@@ -1139,6 +1241,15 @@ const actions = {
     }
     state.tab = tab;
     state.errorMsg = null;
+    // Leaving the optimize tab expires its armed, unconfirmed context: the
+    // apply preview and the briefing confirm were computed against
+    // conditions this screen no longer shows, so neither survives the round
+    // trip and neither re-arms itself (a fresh click re-arms either). The
+    // return-focus anchor goes with them: no dialog, no restore. The open
+    // briefing editor is content, not an armed action, and keeps its state.
+    state.optimize.preview = null;
+    state.optimize.confirmAsk = null;
+    confirmReturnFocusId = null;
     loadTab(tab);
     state.navFocus = null;
   },
@@ -1213,6 +1324,10 @@ const actions = {
     };
     state.optimize.briefing = null;
     state.optimize.briefingError = null;
+    state.optimize.briefingDraft = null;
+    state.optimize.briefingEditing = false;
+    state.optimize.briefingEditInput = "";
+    state.optimize.confirmAsk = null;
     state.optimize.plan = null;
     state.optimize.result = null;
     state.optimize.resultError = null;
@@ -1249,7 +1364,11 @@ const actions = {
       // The target changed: the old plan's diffs must not be applicable to it.
       invalidatePlanOutcome();
     }
+    // The target change is the other repaint that can fire mid-edit: capture
+    // the open editor's caret before the rebuild and hand it back after.
+    const caret = briefingEditorCaret();
     rerender();
+    restoreBriefingEditorCaret(caret);
   },
   onOptimizeAddDirective() {
     const draft = optimizeDraft();
@@ -1276,40 +1395,106 @@ const actions = {
     runOptimizeBriefing();
   },
   onOptimizeBriefing() {
+    const opt = state.optimize;
+    if (opt.briefingDraft !== null) {
+      // Re-rendering replaces the preview wholesale, so a dirty draft must be
+      // given up first. Arming the confirm runs nothing: only its accept
+      // discards and re-renders, declining closes without a fetch. The arm
+      // records the trigger it came from, for the close to focus again.
+      confirmReturnFocusId = "opt-briefing-run";
+      opt.confirmAsk = { kind: "briefing_discard" };
+      rerender();
+      return;
+    }
     runOptimizeBriefing();
+  },
+  onOptimizeBriefingEdit() {
+    const opt = state.optimize;
+    if (opt.briefingEditing || !opt.briefing) return;
+    const generated = typeof opt.briefing.briefing === "string" ? opt.briefing.briefing : "";
+    opt.briefingEditInput = opt.briefingDraft !== null ? opt.briefingDraft : generated;
+    opt.briefingEditing = true;
+    rerender();
+  },
+  onOptimizeBriefingInput(value) {
+    // Typing the draft rides state alone (the directiveInput discipline):
+    // a repaint here destroys the textarea under the user's cursor
+    // mid-keystroke. The value only becomes a draft on apply.
+    state.optimize.briefingEditInput = value;
+  },
+  onOptimizeBriefingApply() {
+    const opt = state.optimize;
+    if (!opt.briefingEditing) return;
+    opt.briefingDraft = String(opt.briefingEditInput ?? "");
+    opt.briefingEditing = false;
+    opt.briefingEditInput = "";
+    // The plan's diffs were computed against the generated briefing; an
+    // edited one invalidates them like any target change.
+    invalidatePlanOutcome();
+    rerender();
+  },
+  onOptimizeBriefingCancel() {
+    const opt = state.optimize;
+    if (!opt.briefingEditing) return;
+    opt.briefingEditing = false;
+    opt.briefingEditInput = "";
+    if (opt.briefingDraft !== null) {
+      // Cancel reverts to the generated version: an applied draft is
+      // discarded, and the plan outcome follows it out.
+      opt.briefingDraft = null;
+      invalidatePlanOutcome();
+    }
+    rerender();
+  },
+  onOptimizeConfirmAccept() {
+    const opt = state.optimize;
+    const ask = opt.confirmAsk;
+    if (!ask) return;
+    opt.confirmAsk = null;
+    if (ask.kind === "briefing_discard") {
+      // The accepted discard: the draft goes, the plan outcome follows it,
+      // and the re-render the user asked for starts.
+      opt.briefingDraft = null;
+      invalidatePlanOutcome();
+      rerender();
+      restoreConfirmReturnFocus();
+      runOptimizeBriefing();
+      return;
+    }
+    // plan_skeleton: the armed accept runs the plan with the edited text.
+    // The run's own repaint disables the trigger, so the restore below is
+    // inert there and the browser keeps the focus; it still runs first so
+    // the dialog never closes without handing focus back.
+    restoreConfirmReturnFocus();
+    void startPlanRun();
+  },
+  onOptimizeConfirmClose() {
+    state.optimize.confirmAsk = null;
+    rerender();
+    restoreConfirmReturnFocus();
   },
   async onOptimizePlan() {
     const opt = state.optimize;
     if (opt.planLoading || (opt.plan && opt.plan.status === "running")) return;
-    clearFreshResults();
-    if (planStreamController) {
-      planStreamController.abort();
-      planStreamController = null;
-    }
-    opt.planLoading = true;
-    opt.resultError = null;
-    rerender();
-    let accepted = null;
-    try {
-      accepted = await startPlan(optimizeTarget());
-    } catch (err) {
-      opt.planLoading = false;
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      opt.plan = { jobId: null, status: "error", events: 0, error: apiDetail(err) };
+    const generated =
+      opt.briefing && typeof opt.briefing.briefing === "string" ? opt.briefing.briefing : null;
+    if (
+      opt.briefingDraft !== null &&
+      generated !== null &&
+      lostAllBriefingHeadings(generated, opt.briefingDraft)
+    ) {
+      // The skeleton warning never blocks by itself: arm the confirm and
+      // stop. Accepted, the plan runs with the edited text as-is; declined,
+      // no request goes out. No third path. A blank draft arms the
+      // empty-result copy instead: the server still owns the verdict, so
+      // accepting sends the text and its 400 briefing_empty lands in the
+      // plan error area. The arm records the trigger it came from.
+      confirmReturnFocusId = "opt-plan-run";
+      opt.confirmAsk = { kind: "plan_skeleton", empty: !opt.briefingDraft.trim() };
       rerender();
       return;
     }
-    opt.planLoading = false;
-    const jobId = accepted && accepted.job_id;
-    const startedAt = Date.now();
-    opt.plan = runningPlanState(jobId, startedAt, 0);
-    opt.result = null;
-    opt.selected = [];
-    rerender();
-    await followPlan(jobId, startedAt);
+    await startPlanRun();
   },
   onOptimizeCancel() {
     if (planStreamController) {
@@ -1374,7 +1559,16 @@ const actions = {
     rerender();
     try {
       const preview = await postApply({ harness: optimizeTarget().harness, items, dryRun: true });
-      opt.preview = preview;
+      // The screen may have moved on while the preview ran (the user left
+      // the optimize tab, where the nav departure already cleared any earlier
+      // arm): an arm computed for a gone context must not greet them on
+      // return, so it lands only while this tab is still the current one.
+      if (state.tab === "optimize") {
+        // The preview arms the apply modal; the apply button it was clicked
+        // from is the close's return focus.
+        confirmReturnFocusId = "opt-apply";
+        opt.preview = preview;
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         opt.previewLoading = false;
@@ -1414,10 +1608,14 @@ const actions = {
       opt.applyError = apiDetail(err);
     }
     rerender();
+    // Only a finished apply closes the modal; an error keeps it open with
+    // its banner, so the restore sits behind the closed guard.
+    if (!opt.preview) restoreConfirmReturnFocus();
   },
   onOptimizeModalClose() {
     state.optimize.preview = null;
     rerender();
+    restoreConfirmReturnFocus();
   },
   async onOptimizeRollback(generation) {
     const opt = state.optimize;

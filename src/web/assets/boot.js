@@ -4,6 +4,7 @@
 // module: `script-src 'self'` forbids inline script bodies, so this logic
 // lives in an external file to stay runnable under the strict CSP (PBI 22).
 // It must keep working with zero dependencies while app.js is still loading.
+// Its ja literals are CP932-checked by source extraction (e2e cp932 gate).
 (function () {
   var el = document.querySelector(".boot-loading");
   if (!el) return;

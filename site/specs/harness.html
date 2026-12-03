@@ -367,7 +367,7 @@ saniwalens [--harness claude|opencode|kilocode] &lt;command&gt;
 <p><code>adapter::transcript::CLAUDE_ANALYZER_META_KEY</code> / <code>CLAUDE_ANALYZER_VERSION</code>,</p>
 <p><code>OPENCODE_ANALYZER_*</code>, <code>KILOCODE_ANALYZER_*</code>. The store&#x27;s invalidation check</p>
 <p>takes the <code>(key, version)</code> it is given, so no harness&#x27;s key lives in</p>
-<p><code>store.rs</code> and a new harness adds its own without touching the store.</p>
+<p><code>store/mod.rs</code> and a new harness adds its own without touching the store.</p>
 <ul>
 <li>The surface catalog rides the same seam: <code>catalog_surfaces(harness, roots)</code></li>
 </ul>
@@ -391,6 +391,19 @@ saniwalens [--harness claude|opencode|kilocode] &lt;command&gt;
 <p>harness passes it unchanged; every other per-harness fact reaches the shell</p>
 <p>as seam data. Nothing in the Claude Code path moves ― that immobility is the</p>
 <p>contract this spec protects.</p>
+<p>The full touchpoint set for a new variant, measured in <code>adapter/harness.rs</code></p>
+<p>and enforced by exhaustive matches (a forgotten arm fails to compile): the</p>
+<p><code>HarnessFacts</code> aggregate (<code>facts()</code> ― label, display copy, config references,</p>
+<p>and input-unit strings) covers eleven one-arm static-copy methods, so adding a</p>
+<p>variant is one <code>facts()</code> arm plus the data it carries. Six methods</p>
+<p>intentionally stay as per-harness matches because they carry behavior, paths,</p>
+<p>or structured capability flags rather than static copy: <code>capabilities</code></p>
+<p>(returning <code>HarnessCapabilities</code> ― measured v1 telemetry support and</p>
+<p><code>gap_notes</code> surfaced by <code>GET /api/meta</code>), <code>launch_command</code>,</p>
+<p><code>interactive_launch_command</code>, <code>run_line_renderer</code>, <code>inventory_preamble</code>, and</p>
+<p><code>db_file_name</code> (plus <code>analyze</code>, <code>catalog_surfaces</code>, and <code>copy</code>, which are</p>
+<p>data/dispatch arms). <code>HarnessFacts</code> is adapter-local: the shell consumes the</p>
+<p>existing accessors unchanged.</p>
 <h2>Non-goals</h2>
 <p>DSH (DeepSeek harness app) and any fourth harness are not supported: no</p>
 <p><code>Harness</code> variant, no input route, no store name, no format spec. DSH is the</p>

@@ -81,7 +81,7 @@ export const GLOSSARY = {
     },
     body: {
       en: "A heavy surface (800+ static tokens) invoked only 1–2 times in the window. Consider trimming its body or splitting rare procedures into smaller references.",
-      ja: "800 トークン以上の大きさがありながら、対象期間中に 1〜2 回しか使われていない項目です。本文のスリム化や参照分割を検討する候補です。",
+      ja: "800 トークン以上の大きさがありながら、対象期間中に 1～2 回しか使われていない項目です。本文のスリム化や参照分割を検討する候補です。",
     },
   },
   "always-on-heavy": {
@@ -484,8 +484,26 @@ export const DICTIONARIES = {
     "optimize.cli_command": "Reproduce in the terminal",
     "optimize.mode_headless": "Headless harness: the plan can be generated right here.",
     "optimize.mode_interactive": "Interactive harness: copy the command below and run it in your terminal.",
+    "optimize.briefing_edit": "Edit",
+    "optimize.briefing_edit_apply": "Use this text",
+    "optimize.briefing_edit_cancel": "Cancel",
+    "optimize.briefing_edit_label": "Edit the briefing text",
+    "optimize.briefing_edited_badge": "Edited",
+    "optimize.briefing_diff_summary": "+{added}/-{removed} lines",
+    "optimize.briefing_diff_note": "Line counts against the generated briefing.",
+    "optimize.briefing_diff_capped": "Too many lines to match one by one; counts only.",
+    "optimize.briefing_skeleton_warn": "None of the generated briefing's ## headings remain in the edited text.",
+    "optimize.briefing_discard_title": "Confirm regeneration",
+    "optimize.briefing_discard_body": "The edited briefing will be discarded and the briefing regenerated.",
+    "optimize.briefing_discard_ok": "Discard and regenerate",
+    "optimize.briefing_skeleton_title": "Confirm plan generation",
+    "optimize.briefing_skeleton_body": "None of the generated briefing's ## headings remain in the edited text. The plan runs with the edited text as-is.",
+    "optimize.briefing_skeleton_empty_body": "None of the generated briefing's ## headings remain in the edited text. The edited text is blank, so the briefing body will be empty and the server will refuse the plan.",
+    "optimize.briefing_skeleton_ok": "Generate the plan anyway",
+    "optimize.cli_note_generated": "This command reproduces the generated briefing; your edits are not included.",
     "optimize.plan_title": "Advisor plan",
     "optimize.plan_run": "Generate plan",
+    "optimize.plan_run_edited": "Generate plan from the edited briefing",
     "optimize.plan_running": "Generating plan...",
     "optimize.plan_cancel": "Stop waiting",
     "optimize.plan_waiting": "Stopped waiting. The server job keeps running: fetch the result when it finishes.",
@@ -735,7 +753,7 @@ export const DICTIONARIES = {
     "health.kpi_waste_sub": "{count} 件で毎セッション {tokens} 削減可",
     "health.kpi_prompt_mix": "プロンプト傾向",
     "health.kpi_prompt_mix_none": "データなし",
-    "health.kpi_prompt_mix_sub": "誘導 {steer}% · 訂正 {correct}%",
+    "health.kpi_prompt_mix_sub": "誘導 {steer}% ・ 訂正 {correct}%",
     "health.degraded_unknown_modes": "不完全データの警告: {count} 件の設定で不明な load_mode（{labels}）が検出され、分類から除外されました。",
     "health.degraded_unresolved_rules": "不完全データの警告: {count} 件のルール（{rules}）で glob 評価予算を超過したため、未発火判定から除外されました。",
     "health.beat_fact": "何が起きているか",
@@ -995,15 +1013,33 @@ export const DICTIONARIES = {
     "optimize.cli_command": "ターミナルでの再現コマンド",
     "optimize.mode_headless": "Headless ハーネス: この画面のままプランを生成できます。",
     "optimize.mode_interactive": "Interactive ハーネス: 下のコマンドをコピーしてターミナルで実行してください。",
+    "optimize.briefing_edit": "編集する",
+    "optimize.briefing_edit_apply": "この内容で使う",
+    "optimize.briefing_edit_cancel": "キャンセル",
+    "optimize.briefing_edit_label": "ブリーフィング本文の編集",
+    "optimize.briefing_edited_badge": "編集済み",
+    "optimize.briefing_diff_summary": "+{added}/-{removed} 行",
+    "optimize.briefing_diff_note": "生成版との行数差分です。",
+    "optimize.briefing_diff_capped": "行数が多いため、増減した行数のみを数えています。",
+    "optimize.briefing_skeleton_warn": "編集済みテキストに生成版の ## 見出しが 1 つも残っていません。",
+    "optimize.briefing_discard_title": "再生成の確認",
+    "optimize.briefing_discard_body": "編集済みブリーフィングを破棄して、ブリーフィングを再生成します。",
+    "optimize.briefing_discard_ok": "破棄して再生成",
+    "optimize.briefing_skeleton_title": "プラン生成の確認",
+    "optimize.briefing_skeleton_body": "編集済みテキストに生成版の ## 見出しが 1 つも残っていません。編集済みのテキストのままでプランを生成します。",
+    "optimize.briefing_skeleton_empty_body": "編集済みテキストに生成版の ## 見出しが 1 つも残っていません。編集済みテキストが空白のみのため、本文は空になり、サーバがプラン生成を拒否します。",
+    "optimize.briefing_skeleton_ok": "このままプランを生成",
+    "optimize.cli_note_generated": "生成版を再現するコマンドです（編集内容は含まれません）。",
     "optimize.plan_title": "アドバイザーのプラン",
     "optimize.plan_run": "プランを生成",
+    "optimize.plan_run_edited": "編集済みブリーフィングでプランを生成",
     "optimize.plan_running": "プランを生成中...",
     "optimize.plan_cancel": "待機をやめる",
     "optimize.plan_waiting": "待機をやめました。サーバー側のジョブは継続中です。完了後に結果を取得してください。",
     "optimize.plan_fetch": "結果を取得",
     "optimize.plan_empty": "まだプランがありません。上で生成してください。",
     "optimize.plan_live_label": "助言者の動き",
-    "optimize.plan_elapsed": "経過 {seconds} 秒 · {events} イベント",
+    "optimize.plan_elapsed": "経過 {seconds} 秒 ・ {events} イベント",
     "optimize.plan_failed": "プラン生成に失敗しました: {detail}",
     "optimize.plan_stats": "{events} イベント：テキスト {text}、進捗 {progress}、無出力 {silent}",
     "optimize.plan_not_found": "このジョブの完成プランはまだありません。ストリーム完了後に再取得してください。",
@@ -1060,7 +1096,7 @@ export const DICTIONARIES = {
     "cleanup.load_failed": "ストレージ情報の読み込みに失敗しました",
     "cleanup.refresh": "更新",
     "cleanup.empty": "保存された plan・バックアップはありません。",
-    "cleanup.total": "{count} 件 · 合計 {size}",
+    "cleanup.total": "{count} 件 ・ 合計 {size}",
     "cleanup.col_name": "名前",
     "cleanup.col_size": "サイズ",
     "cleanup.col_modified": "更新日時",
@@ -1087,7 +1123,7 @@ export const DICTIONARIES = {
     "snapshot.inventory": "カタログ規模: {count} 項目",
     "snapshot.sessions_line": "{projects} プロジェクト・{sessions} セッション",
     "snapshot.overhead_line": "設定 {config} tok、下限 {floor} tok、残余 {residual} tok",
-    "footer.privacy": "127.0.0.1 ローカル完結 · 外部通信ゼロ · トークンはこのタブ内のみ保持",
+    "footer.privacy": "127.0.0.1 ローカル完結 ・ 外部通信ゼロ ・ トークンはこのタブ内のみ保持",
     "footer.store": "ストア: {path}",
     "workflow.band_label": "作業フロー",
     "workflow.step_prepare": "データを用意",
@@ -1165,11 +1201,11 @@ export const DICTIONARIES = {
     "next.reload": "再読み込み",
     "workflow.locator_label": "作業フローの現在地",
     "workflow.locator_here": "(ここ)",
-    "workflow.locator_done": "✓",
+    "workflow.locator_done": "完",
     "workflow.locator_back": "Overview に戻る",
-    "workflow.summary": "取り込み: {sessions} sessions（変更なし {skipped}）· {events} events · {surfaces} surfaces",
+    "workflow.summary": "取り込み: {sessions} sessions（変更なし {skipped}）・ {events} events ・ {surfaces} surfaces",
     "progress.line": "{label}{counts}（経過 {seconds}s）",
-    "progress.tally": " · {count} イベント",
+    "progress.tally": " ・ {count} イベント",
     "progress.stage_prepare": "準備中",
     "progress.stage_read": "{unit} 読込",
     "progress.stage_surfaces": "surfaces 収集中",
@@ -1181,6 +1217,28 @@ export const DICTIONARIES = {
   },
 };
 
+/**
+ * Fallback copy for a key without a dictionary entry: rendered instead of
+ * the raw key (see `t`). Kept module-level so the CP932 gate's walk covers
+ * it (PBI 2026-12-03-06).
+ */
+export const MISSING_LABEL_COPY = {
+  en: "(missing label)",
+  ja: "(表示ラベル未定義)",
+};
+
+/**
+ * Fill `{name}` placeholders from `params`; a missing param renders as an
+ * empty string, never a literal `{name}`. The one interpolation rule for
+ * the dictionary templates and the module-level label maps.
+ */
+function fillParams(template, params) {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
+    const val = params[name];
+    return val === undefined || val === null ? "" : String(val);
+  });
+}
+
 export function t(lang, key, params = {}) {
   const dict = DICTIONARIES[lang] || DICTIONARIES.en;
   const template = dict[key] !== undefined ? dict[key] : DICTIONARIES.en[key];
@@ -1189,12 +1247,9 @@ export function t(lang, key, params = {}) {
     // raw key string into the page: warn loudly for development and render
     // a defined placeholder instead.
     console.warn(`saniwalens i18n: missing copy for key "${key}"`);
-    return lang === "ja" ? "(表示ラベル未定義)" : "(missing label)";
+    return lang === "ja" ? MISSING_LABEL_COPY.ja : MISSING_LABEL_COPY.en;
   }
-  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
-    const val = params[name];
-    return val === undefined || val === null ? "" : String(val);
-  });
+  return fillParams(template, params);
 }
 
 /**
@@ -1244,6 +1299,18 @@ export function formatAnalyzedTime(iso) {
 }
 
 /**
+ * The bucket copy for `formatElapsed`, keyed by bucket in the ladder order.
+ * Kept module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); `{seconds}` / `{minutes}` fill from the bucket's count.
+ */
+export const ELAPSED_COPY = {
+  just_now: { en: "just now", ja: "たった今" },
+  seconds_ago: { en: "{seconds}s ago", ja: "{seconds} 秒前" },
+  minutes_ago: { en: "{minutes}m ago", ja: "{minutes} 分前" },
+  ceiling: { en: "10m+ ago", ja: "10 分以上前" },
+};
+
+/**
  * Render how long ago a server fault was recorded, from the elapsed
  * milliseconds the caller computes (`Date.now() - recorded_at_ms`): the
  * bucket ladder is just now / Xs / Xm / the 10m+ ceiling, because the banner
@@ -1260,16 +1327,16 @@ export function formatElapsed(lang, elapsedMs) {
   const elapsed = Number(elapsedMs);
   const seconds = Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) : 0;
   if (seconds < 2) {
-    return l === "ja" ? "たった今" : "just now";
+    return ELAPSED_COPY.just_now[l];
   }
   if (seconds < 60) {
-    return l === "ja" ? `${seconds} 秒前` : `${seconds}s ago`;
+    return fillParams(ELAPSED_COPY.seconds_ago[l], { seconds });
   }
   const minutes = Math.floor(seconds / 60);
   if (minutes < 10) {
-    return l === "ja" ? `${minutes} 分前` : `${minutes}m ago`;
+    return fillParams(ELAPSED_COPY.minutes_ago[l], { minutes });
   }
-  return l === "ja" ? "10 分以上前" : "10m+ ago";
+  return ELAPSED_COPY.ceiling[l];
 }
 
 export function glossaryEntry(lang, termKey) {
@@ -1299,16 +1366,22 @@ export function wedgeToGlossaryKey(wedge) {
   }
 }
 
+/**
+ * The ja wedge display names (`localizeWedge`). Kept module-level so the
+ * CP932 gate's walk covers it (PBI 2026-12-03-06). There is no en map by
+ * design: an unknown or en wedge renders as the raw wedge string itself.
+ */
+export const WEDGE_LABELS_JA = {
+  "UNUSED": "未使用",
+  "ALWAYS-ON HEAVY": "常時ロード肥大",
+  "COSTLY+RARE": "高コスト・低頻度",
+  "NEVER-FIRES": "未発火ルール",
+  "REDUNDANT": "重複目的",
+};
+
 export function localizeWedge(lang, wedge) {
-  const jaMap = {
-    "UNUSED": "未使用",
-    "ALWAYS-ON HEAVY": "常時ロード肥大",
-    "COSTLY+RARE": "高コスト・低頻度",
-    "NEVER-FIRES": "未発火ルール",
-    "REDUNDANT": "重複目的",
-  };
-  if (lang === "ja" && jaMap[wedge]) {
-    return `${jaMap[wedge]} (${wedge})`;
+  if (lang === "ja" && WEDGE_LABELS_JA[wedge]) {
+    return `${WEDGE_LABELS_JA[wedge]} (${wedge})`;
   }
   return wedge;
 }
@@ -1327,56 +1400,73 @@ export function loadModeGlossaryKey(mode) {
   }
 }
 
+/**
+ * The load-mode display labels (`localizeLoadMode`). Kept module-level so
+ * the CP932 gate's walk covers the ja side (PBI 2026-12-03-06); the en
+ * side stays out of the gate's scope.
+ */
+export const LOAD_MODE_LABELS = {
+  startup_full: {
+    en: "Always-on (full body at startup)",
+    ja: "常時ロード (起動時に全文)",
+  },
+  startup_description: {
+    en: "Startup description + on-demand body",
+    ja: "起動時は説明のみ + 本体はオンデマンド",
+  },
+  path_conditional: {
+    en: "Path-conditional (loads on matching glob)",
+    ja: "パス条件付き (一致時のみロード)",
+  },
+  on_demand: {
+    en: "On-demand (loads when invoked)",
+    ja: "オンデマンド (呼び出し時のみ)",
+  },
+  tool_schema: {
+    en: "Tool schema (always injected, unweighed)",
+    ja: "ツールスキーマ (毎回注入・重さ未計測)",
+  },
+};
+
 export function localizeLoadMode(lang, mode) {
-  const map = {
-    startup_full: {
-      en: "Always-on (full body at startup)",
-      ja: "常時ロード (起動時に全文)",
-    },
-    startup_description: {
-      en: "Startup description + on-demand body",
-      ja: "起動時は説明のみ + 本体はオンデマンド",
-    },
-    path_conditional: {
-      en: "Path-conditional (loads on matching glob)",
-      ja: "パス条件付き (一致時のみロード)",
-    },
-    on_demand: {
-      en: "On-demand (loads when invoked)",
-      ja: "オンデマンド (呼び出し時のみ)",
-    },
-    tool_schema: {
-      en: "Tool schema (always injected, unweighed)",
-      ja: "ツールスキーマ (毎回注入・重さ未計測)",
-    },
-  };
   const l = lang === "ja" ? "ja" : "en";
-  return (map[mode] && map[mode][l]) || mode || "-";
+  return (LOAD_MODE_LABELS[mode] && LOAD_MODE_LABELS[mode][l]) || mode || "-";
 }
+
+/**
+ * The surface-kind display labels (`localizeSurfaceKind`). Kept
+ * module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); the en side stays out of the gate's scope.
+ */
+export const SURFACE_KIND_LABELS = {
+  skill: { en: "skill", ja: "スキル" },
+  rule: { en: "rule", ja: "ルール" },
+  claude_md: { en: "instruction file", ja: "指示ファイル" },
+  mcp_server: { en: "MCP server", ja: "MCP サーバー" },
+  mcp_tool: { en: "MCP tool", ja: "MCP ツール" },
+  hook: { en: "hook", ja: "フック" },
+  agent: { en: "agent", ja: "エージェント" },
+  command: { en: "command", ja: "コマンド" },
+  permission: { en: "permission", ja: "権限ルール" },
+};
 
 export function localizeSurfaceKind(lang, kind) {
-  const map = {
-    skill: { en: "skill", ja: "スキル" },
-    rule: { en: "rule", ja: "ルール" },
-    claude_md: { en: "instruction file", ja: "指示ファイル" },
-    mcp_server: { en: "MCP server", ja: "MCP サーバー" },
-    mcp_tool: { en: "MCP tool", ja: "MCP ツール" },
-    hook: { en: "hook", ja: "フック" },
-    agent: { en: "agent", ja: "エージェント" },
-    command: { en: "command", ja: "コマンド" },
-    permission: { en: "permission", ja: "権限ルール" },
-  };
   const l = lang === "ja" ? "ja" : "en";
-  return (map[kind] && map[kind][l]) || kind;
+  return (SURFACE_KIND_LABELS[kind] && SURFACE_KIND_LABELS[kind][l]) || kind;
 }
 
-export function localizeFrictionSuggestion(lang, label, instructionFile) {
-  const file = instructionFile || "CLAUDE.md";
-  const enMap = {
+/**
+ * The friction-suggestion copy (`localizeFrictionSuggestion`), keyed by
+ * suggestion label; `{file}` fills with the harness's instruction file.
+ * Kept module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); the en side stays out of the gate's scope.
+ */
+export const FRICTION_SUGGESTIONS = {
+  en: {
     "edit-precondition": "re-read before editing; a stale or fuzzy match keeps failing",
     "blocked-by-hook": "a habit keeps hitting a rule/hook; align workflow or rule",
     "command-not-found": "missing tool binary; install it or note its absence",
-    "path-not-found": `paths are being guessed wrong; add a file map in ${file}`,
+    "path-not-found": "paths are being guessed wrong; add a file map in {file}",
     "compile-error": "recurring compile spikes; clarify build conventions",
     "test-failure": "flaky or brittle tests; stabilize or document test command",
     "timeout": "slow commands; raise timeout or split the work",
@@ -1385,12 +1475,12 @@ export function localizeFrictionSuggestion(lang, label, instructionFile) {
     "web-error": "fetched URL returned HTTP error; update or drop dead links",
     "binary-file": "reader refused binary file; exclude or convert",
     "mcp-error": "MCP server erroring (auth/validation/upstream)",
-  };
-  const jaMap = {
+  },
+  ja: {
     "edit-precondition": "編集前の再読み込みを徹底（古い内容や曖昧一致で失敗）",
     "blocked-by-hook": "フック/権限ルールに繰り返し引っかかっています",
     "command-not-found": "存在しないコマンドを実行。ツール導入か代替明記が必要",
-    "path-not-found": `ファイルパス推測ミス。${file} にディレクトリ構成図を書くと激減します`,
+    "path-not-found": "ファイルパス推測ミス。{file} にディレクトリ構成図を書くと激減します",
     "compile-error": "コンパイルエラーが頻発。ビルド手順や型前提の補強候補",
     "test-failure": "テスト失敗の反復。実行方法の明記または不安定テスト修正",
     "timeout": "コマンドのタイムアウト。分割実行またはタイムアウト見直し",
@@ -1399,9 +1489,14 @@ export function localizeFrictionSuggestion(lang, label, instructionFile) {
     "web-error": "参照先 URL が HTTP エラーを返しています",
     "binary-file": "バイナリファイルをテキスト読み込みしようとしています",
     "mcp-error": "MCP サーバー側で認証・検証エラーが発生しています",
-  };
-  const table = lang === "ja" ? jaMap : enMap;
-  return table[label] || label;
+  },
+};
+
+export function localizeFrictionSuggestion(lang, label, instructionFile) {
+  const file = instructionFile || "CLAUDE.md";
+  const table = lang === "ja" ? FRICTION_SUGGESTIONS.ja : FRICTION_SUGGESTIONS.en;
+  const copy = table[label];
+  return copy === undefined ? label : fillParams(copy, { file });
 }
 
 export function harnessCopyMeta(harness) {

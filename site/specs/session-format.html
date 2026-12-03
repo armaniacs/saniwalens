@@ -97,6 +97,11 @@
 
 
 </code></pre>
+<p>The whole tree is optional: a fresh environment (new user, fresh CI runner,</p>
+<p>nix sandbox) has no <code>projects/</code> directory at all, and <code>analyze</code> treats that as</p>
+<p>zero sessions ― the run succeeds and creates an empty store</p>
+<p>(<code>adapter/claude.rs</code>). Any other read error on the directory (an unexpected</p>
+<p>mode, a vanished parent) still fails loudly with the path named.</p>
 <ul>
 <li><code>&lt;cwd-slug&gt;</code> encodes the working directory (path separators → <code>-</code>). Worktree</li>
 </ul>
@@ -155,6 +160,23 @@
 <li><code>message.usage</code> ― token accounting: <code>input_tokens</code>,</li>
 </ul>
 <p><code>cache_read_input_tokens</code>, <code>cache_creation_input_tokens</code>, <code>output_tokens</code>.</p>
+<p>Each field is clamped at the ingestion boundary to a realistic per-field</p>
+<p>ceiling (<code>MAX_REALISTIC_TOKENS</code>, 10^9, <code>adapter/transcript.rs</code>): a corrupt or</p>
+<p>hostile transcript cannot overflow the token arithmetic (a wrap would make the</p>
+<p>measured context lie) nor fail the whole analyze at the <code>INTEGER</code> bind. A field</p>
+<p>over the ceiling reads as 0 and the run warns once on stderr; fields at or</p>
+<p>under it are byte-identical to before. Type-invalid values (negative, float,</p>
+<p>out-of-range) follow the same fate: the field reads as 0, the drop is counted,</p>
+<p>and the line itself keeps its events. A line whose JSONL bytes are not valid</p>
+<p>UTF-8 is skipped and counted with a stderr warning ― a corrupt file degrades</p>
+<p>the session it lives in instead of failing the whole analyze. These resiliency</p>
+<p>rules ship with <code>analyzer_version</code> 11 for the Claude route (the earlier</p>
+<p>version left type-invalid lines silently absent, so stores must re-analyze to</p>
+<p>see the healed rows). A transcript file over 512 MiB</p>
+<p>(<code>TRANSCRIPT_MAX_BYTES</code>, <code>adapter/claude.rs</code>) is refused at the discovery</p>
+<p>stage (stat only ― the file is never read) with a stderr warning naming the</p>
+<p>constant and the file; it is not stamped, so the warning repeats and a later</p>
+<p>trim resumes ordinary ingestion.</p>
 <ul>
 <li><strong>Prompt size</strong> at a request (the full context handed to the model) is</li>
 </ul>

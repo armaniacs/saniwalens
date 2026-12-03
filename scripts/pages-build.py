@@ -320,7 +320,7 @@ def build_specs() -> None:
     infos = [(name, *spec_source(name)) for name in SPEC_FILES]
 
     # Index: one h1, then the table of contents.
-    toc = ["    <ul>"]
+    toc = ['    <ul class="link-list">']
     for name, title_md, _ in infos:
         stem = name[:-3]
         toc.append(

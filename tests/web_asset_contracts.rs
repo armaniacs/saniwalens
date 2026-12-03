@@ -440,6 +440,118 @@ fn directive_typing_does_not_rebuild_the_dashboard() {
     );
 }
 
+// ---- the briefing editor must survive its own keystrokes ----
+
+/// The briefing textarea rides the same discipline as the directives editor:
+/// typing goes to state through `onOptimizeBriefingInput` and nothing else,
+/// because a repaint there would destroy the textarea under the user's
+/// cursor the same way. Regression pin for the edit feature (the behavior
+/// landed with it; this holds it in place against future edits).
+#[test]
+fn briefing_typing_does_not_rebuild_the_dashboard() {
+    let app = asset("/assets/app.js");
+    let action = between(
+        app.as_str(),
+        "onOptimizeBriefingInput(value) {",
+        "onOptimizeBriefingApply() {",
+    );
+    assert!(
+        !action.contains("rerender()"),
+        "typing the draft must stay in state alone (the textarea would be destroyed mid-keystroke)"
+    );
+    assert!(
+        action.contains("state.optimize.briefingEditInput = value"),
+        "the typed text must land in the mirrored edit state"
+    );
+
+    // The editor side: the textarea wires its input event to the state-only
+    // action and handles no keydown of its own (an IME confirm Enter is a
+    // plain newline here, unlike the directives editor).
+    let opt = asset("/assets/optimize.js");
+    let editor = between(
+        opt.as_str(),
+        "function renderBriefingEditor",
+        "function diffLineClass",
+    );
+    assert!(
+        editor.contains("actions.onOptimizeBriefingInput(ta.value)"),
+        "the textarea must feed the state-only input action"
+    );
+    assert!(
+        !editor.contains("keydown"),
+        "the textarea must not handle keydown"
+    );
+}
+
+// ---- the briefing editor keeps its focus and caret across repaints ----
+
+/// The two repaints that can fire mid-edit — the briefing settle and the
+/// target change — rebuild the briefing textarea from the mirrored state
+/// (the text survives, pinned above), so each must capture the live caret
+/// just before rerendering and hand focus and the caret back after. The
+/// restore is the directives editor's refocus shape, defined once.
+#[test]
+fn briefing_editor_repaints_restore_focus_and_caret() {
+    let app = asset("/assets/app.js");
+
+    // The restore rule is defined exactly once, like the refocus flag's
+    // single settle consumer.
+    assert_eq!(
+        app.matches("function restoreBriefingEditorCaret").count(),
+        1,
+        "the caret restore must be defined exactly once"
+    );
+
+    // Settle: capture before the finally's repaint, restore after it, and
+    // yield to the directives editor's refocus (an added order hands focus
+    // to that editor instead).
+    let settle = between(
+        app.as_str(),
+        "async function runOptimizeBriefing",
+        "async function finishPlanStream",
+    );
+    let tail = &settle[settle
+        .find("opt.briefingLoading = false")
+        .expect("the settle's finally block")..];
+    let capture = tail
+        .find("briefingEditorCaret()")
+        .expect("the settle must capture the open editor's caret before its repaint");
+    let repaint = tail.find("rerender()").expect("the settle repaint");
+    let restore = tail
+        .find("restoreBriefingEditorCaret(caret)")
+        .expect("the settle must hand focus and the caret back");
+    assert!(
+        capture < repaint && repaint < restore,
+        "the settle must capture before its repaint and restore after it"
+    );
+    let refocus = tail
+        .find("directiveEditorRefocus = false")
+        .expect("the directives refocus keeps its settle consumer");
+    assert!(
+        refocus < restore,
+        "the directives refocus must win: the caret restore yields to it"
+    );
+
+    // Target change: the draft fields that repaint (typing returns early)
+    // capture before and restore after the same rerender.
+    let draft = between(
+        app.as_str(),
+        "onOptimizeDraftChange(field, value)",
+        "onOptimizeAddDirective()",
+    );
+    let repaint = draft
+        .find("rerender()")
+        .expect("a changed optimize target must repaint");
+    assert!(
+        draft[..repaint].contains("briefingEditorCaret()"),
+        "the target change must capture the open editor's caret before its repaint"
+    );
+    assert!(
+        draft[repaint..].contains("restoreBriefingEditorCaret(caret)"),
+        "the target change must hand focus and the caret back after its repaint"
+    );
+}
+
 // ---- the directive editor must not swallow IME confirm Enter ----
 
 /// A Japanese IME spends Enter to confirm the kana-to-kanji conversion.
@@ -466,6 +578,46 @@ fn the_directive_editor_ignores_the_ime_confirm_enter() {
     assert!(
         editor.contains("requestAnimationFrame"),
         "the tracked flag must clear one frame late (the commit keydown can land after compositionend)"
+    );
+}
+
+// ---- the blank draft's confirm announces the empty result ----
+
+/// A whitespace-only draft always loses the skeleton confirm's headings, and
+/// the server refuses it with `briefing_empty`. The confirm copy says so —
+/// the empty verdict itself stays the server's: the arm carries only the
+/// copy flag, and accepting still sends the text (no client-side send
+/// block).
+#[test]
+fn the_blank_draft_confirm_announces_the_empty_result() {
+    let app = asset("/assets/app.js");
+    let arm = between(app.as_str(), "async onOptimizePlan()", "onOptimizeCancel()");
+    assert!(
+        arm.contains("opt.confirmAsk = { kind: \"plan_skeleton\", empty:"),
+        "the armed skeleton confirm must carry the blank-draft flag for its copy"
+    );
+    assert!(
+        arm.contains("briefingDraft.trim()"),
+        "the flag must mirror the server's own blankness verdict (trim-empty)"
+    );
+
+    // The copy selection switches on the flag, inside the confirm renderer.
+    let opt = asset("/assets/optimize.js");
+    let ask = &opt[opt
+        .find("function renderConfirmAskModal")
+        .expect("the armed confirm renderer")..];
+    assert!(
+        ask.contains("ask.empty") && ask.contains("\"optimize.briefing_skeleton_empty_body\""),
+        "the skeleton confirm must switch to the empty-result body for a blank draft"
+    );
+
+    // The empty-result body exists symmetrically in both dictionaries.
+    let i18n = asset("/assets/i18n.js");
+    assert_eq!(
+        i18n.matches("\"optimize.briefing_skeleton_empty_body\":")
+            .count(),
+        2,
+        "en and ja must both define the empty-result confirm body"
     );
 }
 
@@ -577,5 +729,270 @@ fn boot_resumes_the_stored_session_and_401_opens_the_reconnect_screen() {
     assert!(
         handle.contains("state.reconnect = { reason: \"refused\" }"),
         "{handle}"
+    );
+}
+
+// ---- PBI 2026-12-03-07: the confirm dialogs speak keyboard ----
+
+/// The two confirm overlays share one keyboard contract: Escape takes the
+/// same decline path an outside click takes, Tab cycles inside the dialog
+/// instead of reaching the page behind the overlay, and the safe-side
+/// (cancel) button holds the initial focus. The listeners ride the overlay
+/// element, so they exist only while a modal is in the DOM and the app's
+/// other Escape behavior (the glossary popover) is untouched.
+#[test]
+fn confirm_dialogs_decline_on_escape_and_trap_tab() {
+    let opt = asset("/assets/optimize.js");
+
+    // The contract is wired by one shared helper, defined exactly once.
+    assert_eq!(
+        opt.matches("function wireConfirmDialog").count(),
+        1,
+        "the keyboard contract must be defined exactly once"
+    );
+    let wiring = between(
+        opt.as_str(),
+        "function wireConfirmDialog",
+        "function renderConfirmModal",
+    );
+    assert!(
+        wiring.contains("\"Escape\""),
+        "the helper must handle Escape"
+    );
+    assert!(
+        wiring.contains("\"Tab\"") && wiring.contains("preventDefault()"),
+        "the helper must catch Tab and stop the browser from leaving the dialog"
+    );
+    assert!(
+        wiring.contains("safeButton.focus()"),
+        "the initial focus must land on the safe-side button the caller passes"
+    );
+
+    // The apply modal rides the helper, and Escape hands it the same decline
+    // its outside click uses. The outside click itself stays pinned.
+    let apply = between(
+        opt.as_str(),
+        "function renderConfirmModal",
+        "function renderHistoryCard",
+    );
+    assert!(
+        apply.contains("if (ev.target === overlay) actions.onOptimizeModalClose()"),
+        "the apply modal's outside click must keep declining"
+    );
+    assert!(
+        apply.contains("wireConfirmDialog(overlay, back, () => actions.onOptimizeModalClose())"),
+        "the apply modal must wire the shared contract with its decline action and the Back button"
+    );
+
+    // The armed briefing confirm rides the same helper the same way.
+    let ask = &opt[opt
+        .find("function renderConfirmAskModal")
+        .expect("the armed confirm renderer")..];
+    assert!(
+        ask.contains("if (ev.target === overlay) actions.onOptimizeConfirmClose()"),
+        "the armed confirm's outside click must keep declining"
+    );
+    assert!(
+        ask.contains("wireConfirmDialog(overlay, back, () => actions.onOptimizeConfirmClose())"),
+        "the armed confirm must wire the shared contract with its decline action and the Back button"
+    );
+}
+
+/// Arming a confirm repaints, and that repaint destroys the trigger button;
+/// a close (Escape, Back, an outside click, a finished accept) must hand
+/// focus back to the re-created trigger. Each arm records its trigger's id,
+/// every close restores it, and the ids live on the three buttons.
+#[test]
+fn confirm_closes_hand_focus_back_to_the_arming_trigger() {
+    let app = asset("/assets/app.js");
+
+    // One store, one restore rule, like every other focus convention here.
+    assert_eq!(
+        app.matches("let confirmReturnFocusId").count(),
+        1,
+        "the return-focus store must be defined exactly once"
+    );
+    assert_eq!(
+        app.matches("function restoreConfirmReturnFocus").count(),
+        1,
+        "the restore rule must be defined exactly once"
+    );
+
+    // Each arm remembers its own trigger: the briefing regenerate, the plan
+    // run, and the apply button.
+    let briefing = between(
+        app.as_str(),
+        "onOptimizeBriefing() {",
+        "onOptimizeBriefingEdit()",
+    );
+    assert!(
+        briefing.contains("confirmReturnFocusId = \"opt-briefing-run\""),
+        "the discard confirm must remember the briefing trigger"
+    );
+    let plan = between(app.as_str(), "async onOptimizePlan()", "onOptimizeCancel()");
+    assert!(
+        plan.contains("confirmReturnFocusId = \"opt-plan-run\""),
+        "the skeleton confirm must remember the plan trigger"
+    );
+    let preview = between(
+        app.as_str(),
+        "async onOptimizeApplyPreview()",
+        "async onOptimizeApplyConfirm()",
+    );
+    assert!(
+        preview.contains("confirmReturnFocusId = \"opt-apply\""),
+        "the apply preview must remember the apply trigger"
+    );
+
+    // Both decline paths restore after their repaint.
+    let ask_close = between(
+        app.as_str(),
+        "onOptimizeConfirmClose() {",
+        "async onOptimizePlan()",
+    );
+    let repaint = ask_close
+        .find("rerender()")
+        .expect("the armed confirm's close repaints");
+    let restore = ask_close
+        .find("restoreConfirmReturnFocus()")
+        .expect("the armed confirm's close must hand focus back");
+    assert!(
+        repaint < restore,
+        "the restore must follow the repaint that closed the modal"
+    );
+    let apply_close = between(
+        app.as_str(),
+        "onOptimizeModalClose() {",
+        "async onOptimizeRollback",
+    );
+    let repaint = apply_close
+        .find("rerender()")
+        .expect("the apply close repaints");
+    let restore = apply_close
+        .find("restoreConfirmReturnFocus()")
+        .expect("the apply close must hand focus back");
+    assert!(
+        repaint < restore,
+        "the restore must follow the repaint that closed the modal"
+    );
+
+    // A finished apply also closes the modal (the error path keeps it open
+    // with its banner), so the accept restores too, behind the same guard.
+    let accept = between(
+        app.as_str(),
+        "async onOptimizeApplyConfirm()",
+        "onOptimizeModalClose() {",
+    );
+    let restore = accept
+        .find("restoreConfirmReturnFocus()")
+        .expect("a finished apply must hand focus back");
+    let guard = accept
+        .find("if (!opt.preview)")
+        .expect("the error path must keep the modal and its focus");
+    assert!(
+        guard < restore,
+        "the accept restore must sit behind the modal-closed guard"
+    );
+    let ask_accept = between(
+        app.as_str(),
+        "onOptimizeConfirmAccept() {",
+        "onOptimizeConfirmClose() {",
+    );
+    assert!(
+        ask_accept.contains("restoreConfirmReturnFocus()"),
+        "an accepted confirm must hand focus back too"
+    );
+
+    // The ids the arms record exist on the buttons themselves, each once.
+    let opt = asset("/assets/optimize.js");
+    for id in ["opt-briefing-run", "opt-plan-run", "opt-apply"] {
+        assert_eq!(
+            opt.matches(&format!("id = \"{id}\"")).count(),
+            1,
+            "the {id} trigger must exist exactly once"
+        );
+    }
+}
+
+/// An armed confirm is one repaint away from describing conditions the user
+/// can no longer see: leaving the optimize tab must drop the armed apply
+/// preview and the armed briefing confirm (a fresh click re-arms either),
+/// and the dead `confirmOpen` field, referenced nowhere, must stay gone.
+#[test]
+fn leaving_the_optimize_tab_expires_the_armed_confirms() {
+    let app = asset("/assets/app.js");
+
+    // The nav switch clears the arms on the departure path only: a same-tab
+    // re-click returns early above the clear, and the next tab loads after
+    // it, so no repaint can show an armed modal for a gone context.
+    let nav = between(
+        app.as_str(),
+        "onNavChange(tab, opts = {})",
+        "onUsageModeChange(mode)",
+    );
+    let guard = nav
+        .find("if (state.tab === tab)")
+        .expect("the same-tab guard");
+    let preview = nav
+        .find("state.optimize.preview = null;")
+        .expect("the armed apply preview must drop on departure");
+    let ask = nav
+        .find("state.optimize.confirmAsk = null;")
+        .expect("the armed briefing confirm must drop on departure");
+    assert!(
+        guard < preview && preview < ask,
+        "the arms must drop on the departure path, after the same-tab guard"
+    );
+    let load = nav
+        .find("loadTab(tab)")
+        .expect("the departure loads the next tab");
+    assert!(
+        ask < load,
+        "the arms must be gone before the next tab's first repaint"
+    );
+
+    // The dead field stays dead.
+    assert!(
+        !app.contains("confirmOpen"),
+        "confirmOpen is referenced nowhere; it must stay gone"
+    );
+}
+
+/// The armed confirm's copy is selected by an explicit two-way match: each
+/// known kind owns a branch, and an unknown kind renders nothing (with a
+/// console warn) instead of wearing the skeleton confirm's copy ― a silent
+/// fallback could make the modal confirm an action its text never described.
+#[test]
+fn the_armed_confirm_copy_is_an_explicit_two_way_match() {
+    let opt = asset("/assets/optimize.js");
+    let ask = &opt[opt
+        .find("function renderConfirmAskModal")
+        .expect("the armed confirm renderer")..];
+
+    assert!(
+        ask.contains("ask.kind === \"briefing_discard\"")
+            && ask.contains("ask.kind === \"plan_skeleton\""),
+        "each known kind must own its explicit branch"
+    );
+    // Both branches close before the guard, so no copy can fall through to
+    // an unknown kind, and the guard renders nothing at all.
+    let skeleton_body = ask
+        .find("\"optimize.briefing_skeleton_body\"")
+        .expect("the skeleton copy");
+    let guard = ask
+        .find("if (!copy)")
+        .expect("the unknown kind must be refused explicitly");
+    assert!(
+        skeleton_body < guard,
+        "the skeleton copy must sit inside its own branch, before the unknown-kind guard"
+    );
+    let tail = &ask[guard..];
+    assert!(
+        tail.contains("return null"),
+        "an unknown kind must render nothing"
+    );
+    assert!(
+        tail.contains("console.warn"),
+        "an unknown kind must say so where a developer can hear it"
     );
 }

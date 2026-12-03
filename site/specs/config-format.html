@@ -316,6 +316,45 @@
 <p><strong>effective surface</strong> ― project shadows global, mirroring Claude Code&#x27;s own</p>
 <p>override ― so one event never matches two surface rows. The full contract is in</p>
 <p><code>storage.md</code> &quot;Surface identity, scope, and the effective join&quot;.</p>
+<h2>The tool&#x27;s own <code>config.toml</code> ― save integrity</h2>
+<p>This section is about saniwalens&#x27;s <strong>own</strong> config file (<code>config_file.rs</code>), not</p>
+<p>the analyzed surfaces above: the same save helpers serve the guided TUI and</p>
+<p><code>saniwalens web</code>, so their contract is pinned once, here (PBI</p>
+<p>2026-11-30-17).</p>
+<p><strong>Line endings.</strong> The line-based upsert preserves the file&#x27;s majority line</p>
+<p>ending and its trailing-newline presence: re-saving an unchanged value is</p>
+<p>byte-identical for a CRLF or newline-less config, not just an LF one. The</p>
+<p>documented boundary is a mixed file: it normalizes to its majority side, and a</p>
+<p>tie falls to LF (the tool&#x27;s own convention). Unchanged saves of uniform files</p>
+<p>are the byte-for-byte guarantee; a mixed file is normalized, never silently</p>
+<p>half-rewritten.</p>
+<p><strong>Permissions.</strong> The web save path (<code>write_config_file_atomically</code>) creates its</p>
+<p>sibling temp file exclusively (<code>create_new</code>) at <code>0600</code>, chmods it to the</p>
+<p>existing file&#x27;s mode before the rename, and never widens or narrows what the</p>
+<p>user had. A first creation ― no file yet to inherit from ― is fixed at <code>0600</code></p>
+<p>by convention. This matches every other private-write path (<code>src/cli/deliver.rs</code>,</p>
+<p>the apply backups); the adapter repeats the few lines rather than reach above</p>
+<p>its layer. The temp file&#x27;s exclusive creation also means a path pre-planted</p>
+<p>under the temp name fails the save instead of capturing the write.</p>
+<p><strong>Symlinks.</strong> A symlink sitting at the config path itself refuses the save</p>
+<p>with a message naming the next step (remove the link, keeping the real file,</p>
+<p>then save again, or edit by hand). The rename would otherwise replace the</p>
+<p>link with a plain file; a planted link must not capture the write. A</p>
+<p>symlinked *parent directory* is not refused: it is not the rename&#x27;s</p>
+<p>replacement target.</p>
+<p><strong>Concurrent saves.</strong> In-process saves serialize on one lock, so two</p>
+<p>overlapping saves never interleave their temp-write and rename. A save whose</p>
+<p>disk content differs from what this process last saved (or last observed while</p>
+<p>refusing) fails with an explicit conflict instead of silently dropping the</p>
+<p>other writer&#x27;s edit, and the refusal adopts the observed bytes as the new</p>
+<p>baseline: the caller&#x27;s retry, whose own fresh read includes the external</p>
+<p>change, merges and succeeds. The accepted gaps, both spec&#x27;d: a first save by</p>
+<p>this process has no baseline and cannot detect an edit that predates it, and</p>
+<p>an in-process save whose render was read before another in-process save&#x27;s</p>
+<p>write still wins (the web handler is the only in-process writer and re-reads</p>
+<p>per request). A file deleted since the last save is recreated, not refused:</p>
+<p>there is nothing on disk to clobber. Kill safety is unchanged (atomic rename</p>
+<p>until the end); power-loss guarantees (fsync) remain out of scope.</p>
     <nav aria-label="Spec pages">
       <ul class="prev-next">
       <li><a rel="prev" href="./session-format-kilocode.html">← Session Format Specification ― kilocode</a></li>

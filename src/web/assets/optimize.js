@@ -13,6 +13,7 @@
  */
 
 import { ApiError, apiPostJson, tokenHeader } from "/assets/api.js";
+import { lostAllBriefingHeadings, summarizeLineDiff } from "/assets/briefing-diff.js";
 import { harnessCopyMeta, t } from "/assets/i18n.js";
 
 function el(tag, className = "", text = null) {
@@ -46,12 +47,16 @@ export function postBriefing({ harness, scope, language, directives }) {
   return apiPostJson("/api/optimize/briefing", body);
 }
 
-export function startPlan({ harness, scope, language, directives }) {
+export function startPlan({ harness, scope, language, directives, briefing }) {
   const body = {};
   if (harness) body.harness = harness;
   if (scope) body.scope = scope;
   if (language) body.language = language;
   if (Array.isArray(directives) && directives.length > 0) body.directives = directives;
+  // The client-edited briefing rides verbatim, empty string included: the
+  // server owns the empty / too-large / directives-conflict verdicts, so the
+  // UI pre-checks nothing and renders its structured error instead.
+  if (typeof briefing === "string") body.briefing = briefing;
   return apiPostJson("/api/optimize/plan", body);
 }
 
@@ -446,12 +451,15 @@ function renderBriefingCard(state, actions, next) {
   sec.append(renderDirectivesEditor(state, actions));
 
   // Quiet unless it is the next step: the plan run is this tab's main action.
+  // The id is the confirm dialogs' return-focus anchor: arming a confirm
+  // repaints (destroying this button), and the close refocuses it by id.
   const run = el(
     "button",
     next && next.id === "preview_briefing" ? "btn-primary" : "btn-secondary",
     opt.briefingLoading ? t(lang, "optimize.briefing_running") : t(lang, "optimize.briefing_run"),
   );
   run.type = "button";
+  run.id = "opt-briefing-run";
   run.disabled = Boolean(opt.briefingLoading);
   run.addEventListener("click", () => actions.onOptimizeBriefing());
   markNextStep(run, next, "preview_briefing");
@@ -478,15 +486,88 @@ function renderBriefingCard(state, actions, next) {
   );
   sec.append(modeRow);
 
+  // The generated text stays the diff base forever; the draft (a plain
+  // string in memory, never stored) replaces only what the preview shows.
+  const generated = data.briefing || "";
+  const draft = typeof opt.briefingDraft === "string" ? opt.briefingDraft : null;
+
   const details = el("details", "briefing-preview");
   details.open = true;
-  details.append(el("summary", "", t(lang, "optimize.briefing_title")));
-  details.append(el("pre", "mono briefing-text", data.briefing || ""));
+  const summary = el("summary", "", t(lang, "optimize.briefing_title"));
+  if (draft !== null) {
+    summary.append(el("span", "pill pill-accent", t(lang, "optimize.briefing_edited_badge")));
+  }
+  details.append(summary);
+  if (opt.briefingEditing) {
+    details.append(renderBriefingEditor(state, actions, String(opt.briefingEditInput ?? "")));
+  } else {
+    details.append(el("pre", "mono briefing-text", draft ?? generated));
+    const edit = el("button", "btn-secondary", t(lang, "optimize.briefing_edit"));
+    edit.type = "button";
+    edit.addEventListener("click", () => actions.onOptimizeBriefingEdit());
+    details.append(edit);
+  }
   sec.append(details);
+
+  if (draft !== null) {
+    if (lostAllBriefingHeadings(generated, draft)) {
+      // Warning only: the plan start confirms, but never refuses — the text
+      // is the user's, and the advisor takes what it is given.
+      const warn = el("div", "banner banner-warn briefing-skeleton-warn");
+      warn.setAttribute("role", "status");
+      warn.textContent = t(lang, "optimize.briefing_skeleton_warn");
+      sec.append(warn);
+    }
+    const diff = summarizeLineDiff(generated, draft);
+    const diffBox = el("details", "briefing-diff");
+    diffBox.append(
+      el(
+        "summary",
+        "",
+        t(lang, "optimize.briefing_diff_summary", { added: diff.added, removed: diff.removed }),
+      ),
+    );
+    const noteKey = diff.capped ? "optimize.briefing_diff_capped" : "optimize.briefing_diff_note";
+    diffBox.append(el("p", "section-desc", t(lang, noteKey)));
+    sec.append(diffBox);
+  }
 
   sec.append(el("h3", "settings-subhead", t(lang, "optimize.cli_command")));
   sec.append(cliBox(data.cli_command || "", lang));
+  if (draft !== null) {
+    // The CLI command re-runs the renderer, so it can never carry the edit.
+    sec.append(el("p", "section-desc briefing-cli-note", t(lang, "optimize.cli_note_generated")));
+  }
   return sec;
+}
+
+/**
+ * The in-place editor that replaces the read-only `<pre>`: a plain textarea
+ * (mono, spellcheck off) plus apply/cancel. Typing rides state alone through
+ * `onOptimizeBriefingInput` — no repaint, no keydown handling — so the field
+ * survives its own keystrokes, an IME's Enter stays a plain newline, and a
+ * repaint from another route (a plan frame, a briefing settle) rebuilds the
+ * field from the mirrored state instead of dropping the typed text.
+ */
+function renderBriefingEditor(state, actions, text) {
+  const { lang } = state;
+  const box = el("div", "briefing-edit-box");
+  const ta = el("textarea", "mono briefing-edit-textarea");
+  ta.value = text;
+  ta.rows = 14;
+  ta.spellcheck = false;
+  ta.setAttribute("aria-label", t(lang, "optimize.briefing_edit_label"));
+  ta.addEventListener("input", () => actions.onOptimizeBriefingInput(ta.value));
+  const row = el("div", "filter-row briefing-edit-actions");
+  const apply = el("button", "btn-primary", t(lang, "optimize.briefing_edit_apply"));
+  apply.type = "button";
+  apply.addEventListener("click", () => actions.onOptimizeBriefingApply());
+  const cancel = el("button", "btn-secondary", t(lang, "optimize.briefing_edit_cancel"));
+  cancel.type = "button";
+  cancel.addEventListener("click", () => actions.onOptimizeBriefingCancel());
+  row.append(apply, cancel);
+  box.append(ta, row);
+  return box;
 }
 
 /** Explicit kind -> class mapping so the add/del/same branches stay greppable. */
@@ -522,12 +603,18 @@ function renderPlanCard(state, actions, next) {
   const running = Boolean(plan && plan.status === "running");
 
   const row = el("div", "filter-row");
+  const dirty = typeof opt.briefingDraft === "string";
   const run = el(
     "button",
     "btn-primary",
-    opt.planLoading || running ? t(lang, "optimize.plan_running") : t(lang, "optimize.plan_run"),
+    opt.planLoading || running
+      ? t(lang, "optimize.plan_running")
+      : dirty
+        ? t(lang, "optimize.plan_run_edited")
+        : t(lang, "optimize.plan_run"),
   );
   run.type = "button";
+  run.id = "opt-plan-run";
   run.disabled = Boolean(opt.planLoading || running || frozen);
   run.addEventListener("click", () => actions.onOptimizePlan());
   markNextStep(run, next, "generate_plan");
@@ -656,6 +743,7 @@ function renderPlanCard(state, actions, next) {
     opt.applying ? t(lang, "optimize.apply_running") : t(lang, "optimize.apply", { count: selectedCount }),
   );
   applyBtn.type = "button";
+  applyBtn.id = "opt-apply";
   applyBtn.disabled = Boolean(opt.applying || frozen || selectedCount === 0);
   applyBtn.addEventListener("click", () => actions.onOptimizeApplyPreview());
   // A disabled Apply is never the CTA: with nothing selected the guide's next
@@ -714,11 +802,54 @@ function renderChange(change, selected, lang, actions) {
   return card;
 }
 
+/**
+ * The two confirm overlays share one keyboard contract, wired here so the
+ * rule has exactly one home: Escape declines (the same path an outside
+ * click takes), Tab cycles inside the dialog instead of reaching the page
+ * behind the overlay, and the safe-side (cancel) button the caller passes
+ * holds the initial focus ― a stray Enter on a confirmation must decline,
+ * never run the destructive action. The listeners ride the overlay element,
+ * so they exist only while a modal is in the DOM; the app's other Escape
+ * behavior (the glossary popover) never sees them.
+ */
+function wireConfirmDialog(overlay, safeButton, decline) {
+  const focusable = () =>
+    Array.from(overlay.querySelectorAll("button, [href], input, select, textarea")).filter(
+      (node) => !node.disabled && node.tabIndex >= 0,
+    );
+  overlay.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      decline();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const list = focusable();
+    if (list.length === 0) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+    const current = document.activeElement;
+    const inside = Boolean(current) && overlay.contains(current);
+    // Only the boundaries need catching: between them the browser's own
+    // order already walks the dialog's controls.
+    if (!ev.shiftKey && (current === last || !inside)) {
+      ev.preventDefault();
+      first.focus();
+    } else if (ev.shiftKey && (current === first || !inside)) {
+      ev.preventDefault();
+      last.focus();
+    }
+  });
+  // The render returns before the overlay is appended, so the first focus
+  // waits one frame, the way the nav's keyboard focus does.
+  setTimeout(() => safeButton.focus(), 0);
+}
+
 function renderConfirmModal(state, actions) {
   const { lang } = state;
   const opt = state.optimize;
   const overlay = el("div", "modal-overlay");
   overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", t(lang, "optimize.confirm_title"));
   const card = el("div", "modal-card");
   card.append(el("h3", "section-title", t(lang, "optimize.confirm_title")));
@@ -752,6 +883,7 @@ function renderConfirmModal(state, actions) {
   overlay.addEventListener("click", (ev) => {
     if (ev.target === overlay) actions.onOptimizeModalClose();
   });
+  wireConfirmDialog(overlay, back, () => actions.onOptimizeModalClose());
   return overlay;
 }
 
@@ -844,5 +976,74 @@ export function renderOptimizeTab(state, actions, next = null) {
   sec.append(renderBriefingCard(state, actions, next));
   sec.append(renderPlanCard(state, actions, next));
   sec.append(renderHistoryCard(state, actions));
+  // The armed briefing confirm, rendered last like the apply modal: the
+  // overlay covers the page, so nothing behind it can change while the
+  // user decides.
+  const ask = renderConfirmAskModal(state, actions);
+  if (ask) sec.append(ask);
   return sec;
+}
+
+/**
+ * The armed briefing confirm (`state.optimize.confirmAsk`): the same
+ * role=dialog overlay the apply preview uses, with the affirmative copy the
+ * armed kind picked. Accept runs the stored action (`onOptimizeConfirmAccept`);
+ * Back and an outside click close it having changed nothing.
+ */
+function renderConfirmAskModal(state, actions) {
+  const { lang } = state;
+  const ask = state.optimize.confirmAsk;
+  if (!ask) return null;
+  // The copy is an explicit two-way match on the armed kind: each known
+  // kind owns a branch, and anything else renders nothing below. A new
+  // kind must add its branch here ― falling through to the skeleton copy
+  // would make the modal confirm an action its text never described.
+  let copy = null;
+  if (ask.kind === "briefing_discard") {
+    copy = {
+      title: "optimize.briefing_discard_title",
+      body: "optimize.briefing_discard_body",
+      ok: "optimize.briefing_discard_ok",
+    };
+  } else if (ask.kind === "plan_skeleton") {
+    copy = {
+      title: "optimize.briefing_skeleton_title",
+      // A blank draft's confirm announces the empty result (the server
+      // owns the briefing_empty verdict; the copy only says what
+      // accepting leads to).
+      body: ask.empty
+        ? "optimize.briefing_skeleton_empty_body"
+        : "optimize.briefing_skeleton_body",
+      ok: "optimize.briefing_skeleton_ok",
+    };
+  }
+  if (!copy) {
+    // An unknown kind is an internal contract break: it never dresses up
+    // as one of the known confirms, and it says so where a developer
+    // looks first.
+    console.warn(`saniwalens confirm: unknown armed kind, refusing to render: ${ask.kind}`);
+    return null;
+  }
+  const overlay = el("div", "modal-overlay");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", t(lang, copy.title));
+  const card = el("div", "modal-card");
+  card.append(el("h3", "section-title", t(lang, copy.title)));
+  card.append(el("p", "section-desc", t(lang, copy.body)));
+  const row = el("div", "settings-actions");
+  const ok = el("button", "btn-primary", t(lang, copy.ok));
+  ok.type = "button";
+  ok.addEventListener("click", () => actions.onOptimizeConfirmAccept());
+  const back = el("button", "btn-secondary", t(lang, "optimize.confirm_cancel"));
+  back.type = "button";
+  back.addEventListener("click", () => actions.onOptimizeConfirmClose());
+  row.append(ok, back);
+  card.append(row);
+  overlay.append(card);
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) actions.onOptimizeConfirmClose();
+  });
+  wireConfirmDialog(overlay, back, () => actions.onOptimizeConfirmClose());
+  return overlay;
 }

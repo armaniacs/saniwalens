@@ -74,6 +74,7 @@ transcript は飛ばすので速く、更新時刻の行を stderr に出しま�
 | `saniwalens analyze` | transcript と設定をストアに取り込みます（差分のみ）。読み取り系のコマンドが自動で呼びます。 |
 | `saniwalens sql '<query>'` | ストアに対して任意の読み取り専用 SQL を実行します。 |
 | `saniwalens optimize` | 所見を advisor セッションに渡し、改善を進めます。 |
+| `saniwalens web` | ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは `127.0.0.1` 限定。**開発中**のため、画面やオプションはリリース間で変わります。 |
 | `saniwalens cleanup` | 保存済みの `--apply` 計画と backup を一覧（`--list`、既定）または整理（`--keep [N]`、既定は 10 件残す）します。ストアは不要です。 |
 
 ### ガイド入力

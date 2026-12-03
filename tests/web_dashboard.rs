@@ -755,7 +755,7 @@ fn integration_explicit_db_lock_and_security_guards_over_tcp() {
         403
     );
 
-    // Oversized body (> 64 KiB) -> 413
+    // Oversized body (> MAX_BODY_BYTES, 512 KiB) -> 413
     let origin = format!("http://127.0.0.1:{port}");
     let oversized = vec![b'a'; MAX_BODY_BYTES + 1];
     assert_eq!(

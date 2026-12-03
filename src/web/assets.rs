@@ -50,6 +50,15 @@ const ASSETS: &[EmbeddedAsset] = &[
         content_type: "application/javascript; charset=utf-8",
         body: include_str!("assets/api.js"),
     },
+    // Pure briefing-edit helpers (row-diff summary, headings-lost check):
+    // no imports and no DOM, so plain Node imports this file for the
+    // `e2e/scripts/briefing-diff.test.mjs` unit tests, like i18n.js.
+    EmbeddedAsset {
+        url_path: "/assets/briefing-diff.js",
+        file_name: "briefing-diff.js",
+        content_type: "application/javascript; charset=utf-8",
+        body: include_str!("assets/briefing-diff.js"),
+    },
     EmbeddedAsset {
         url_path: "/assets/i18n.js",
         file_name: "i18n.js",
