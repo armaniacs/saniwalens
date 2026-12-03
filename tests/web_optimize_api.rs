@@ -1890,6 +1890,15 @@ fn stalled_body_clients_do_not_starve_other_requests() {
 /// PBI 11: SSE readers that never drain must not hold stream slots forever
 /// once frames flow: the per-write handoff deadline abandons the stalled
 /// streams and frees the slots for the next subscriber.
+///
+/// The release is observed through the slot count (`sse_in_use`), not a
+/// probe loop: the handoff deadline itself is wall-clock and
+/// environment-proof, but every other step of this test inflates ~11x in
+/// the macOS nix sandbox (see the known-red note in the PBI ledger), so
+/// the release must not be read through a well-timed HTTP probe. One
+/// storm batch backs the writers up, the slot count is polled with a
+/// generous budget, and a single subscription attempt pins the
+/// user-visible 200.
 #[test]
 fn stalled_sse_readers_release_stream_slots() {
     let dir = ScratchDir::new("saniwalens-web-opt", "stall-sse");
@@ -1929,32 +1938,43 @@ fn stalled_sse_readers_release_stream_slots() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    // Drive frames until the writers back up, the per-write deadline fires,
-    // and the slots free up; then a new subscriber must get 200 instead of
-    // the 429 the old code returned forever.
-    let frame = bulk_progress(&job_id, 80);
+    // One storm batch backs the writers up: 200 frames of ~10 KB exceed
+    // any loopback socket buffer, and fewer (larger) frames keep the
+    // storm cheap on an inflated sandbox — the old loop's own steps
+    // (1000 small pushes plus a 2s HTTP probe per iteration) consumed
+    // the 15s budget before a second probe could observe the release.
+    // The stalled channels are unbounded, so past the backup the storm
+    // would only pile up memory.
+    let frame = bulk_progress(&job_id, 5000);
+    for _ in 0..200 {
+        state.jobs.push_event(&job_id, frame.clone());
+    }
+
+    // Observe the release directly through the slot count: the per-write
+    // handoff deadline is a wall-clock 150ms, but an inflated sandbox
+    // delays every other step, so the release must not be read through
+    // a well-timed HTTP probe. The budget stays generous for the same
+    // reason; if this assert fires, the abandonment path itself failed
+    // in that environment — a different diagnosis than a slow probe.
     let started = Instant::now();
-    let mut freed = None;
-    while started.elapsed() < Duration::from_secs(15) {
-        for _ in 0..1000 {
-            state.jobs.push_event(&job_id, frame.clone());
-        }
-        // A 429 means the stalled readers still hold every slot: keep
-        // storming until the per-write deadline abandons their streams and
-        // a subscription succeeds again.
-        if try_get_status(
+    while state.jobs.sse_in_use() == MAX_SSE_CONNECTIONS {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the stalled readers never released a stream slot within 60s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Then a new subscriber must get 200 instead of the 429 the old code
+    // returned forever — pinned once, at the end, as the user-visible
+    // half of the contract.
+    assert_eq!(
+        try_get_status(
             addr,
             &format!("/api/jobs/{job_id}/events"),
             &[("X-Saniwalens-Token", &token)],
             Duration::from_secs(2),
-        ) == Some(200)
-        {
-            freed = Some(200);
-            break;
-        }
-    }
-    assert_eq!(
-        freed,
+        ),
         Some(200),
         "a new SSE subscription stayed locked out behind stalled readers"
     );
