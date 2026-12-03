@@ -820,7 +820,11 @@ fn confirm_closes_hand_focus_back_to_the_arming_trigger() {
 
     // Each arm remembers its own trigger: the briefing regenerate, the plan
     // run, and the apply button.
-    let briefing = between(app.as_str(), "onOptimizeBriefing() {", "onOptimizeBriefingEdit()");
+    let briefing = between(
+        app.as_str(),
+        "onOptimizeBriefing() {",
+        "onOptimizeBriefingEdit()",
+    );
     assert!(
         briefing.contains("confirmReturnFocusId = \"opt-briefing-run\""),
         "the discard confirm must remember the briefing trigger"
@@ -841,7 +845,11 @@ fn confirm_closes_hand_focus_back_to_the_arming_trigger() {
     );
 
     // Both decline paths restore after their repaint.
-    let ask_close = between(app.as_str(), "onOptimizeConfirmClose() {", "async onOptimizePlan()");
+    let ask_close = between(
+        app.as_str(),
+        "onOptimizeConfirmClose() {",
+        "async onOptimizePlan()",
+    );
     let repaint = ask_close
         .find("rerender()")
         .expect("the armed confirm's close repaints");
@@ -917,7 +925,11 @@ fn leaving_the_optimize_tab_expires_the_armed_confirms() {
     // The nav switch clears the arms on the departure path only: a same-tab
     // re-click returns early above the clear, and the next tab loads after
     // it, so no repaint can show an armed modal for a gone context.
-    let nav = between(app.as_str(), "onNavChange(tab, opts = {})", "onUsageModeChange(mode)");
+    let nav = between(
+        app.as_str(),
+        "onNavChange(tab, opts = {})",
+        "onUsageModeChange(mode)",
+    );
     let guard = nav
         .find("if (state.tab === tab)")
         .expect("the same-tab guard");
@@ -931,7 +943,9 @@ fn leaving_the_optimize_tab_expires_the_armed_confirms() {
         guard < preview && preview < ask,
         "the arms must drop on the departure path, after the same-tab guard"
     );
-    let load = nav.find("loadTab(tab)").expect("the departure loads the next tab");
+    let load = nav
+        .find("loadTab(tab)")
+        .expect("the departure loads the next tab");
     assert!(
         ask < load,
         "the arms must be gone before the next tab's first repaint"
@@ -965,7 +979,9 @@ fn the_armed_confirm_copy_is_an_explicit_two_way_match() {
     let skeleton_body = ask
         .find("\"optimize.briefing_skeleton_body\"")
         .expect("the skeleton copy");
-    let guard = ask.find("if (!copy)").expect("the unknown kind must be refused explicitly");
+    let guard = ask
+        .find("if (!copy)")
+        .expect("the unknown kind must be refused explicitly");
     assert!(
         skeleton_body < guard,
         "the skeleton copy must sit inside its own branch, before the unknown-kind guard"
