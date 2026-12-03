@@ -323,11 +323,13 @@ test("leaving the optimize tab disarms the apply preview, and returning asks for
   // An arm that lands after the departure is dropped too: the dry-run is
   // still in flight when the user leaves, and its response must not arm a
   // modal for a context they can no longer see. (The dry-run route holds
-  // the response back, so the request is observable before the leave.)
+  // the response back, so the request is observable before the leave, and
+  // the departure wait is that response's arrival, not a fixed sleep.)
+  const dryRunLanded = page.waitForResponse("**/api/optimize/apply");
   await applyButton.click();
   await expect.poll(() => applies.length).toBe(1);
   await switchTab(page, "overview");
-  await page.waitForTimeout(500);
+  await dryRunLanded;
   await switchTab(page, "optimize");
   await expect(page.locator(".opt-change")).toBeVisible();
   await expect(modal).toHaveCount(0);
