@@ -143,16 +143,10 @@ jobs:
           tool: cargo-semver-checks
       - run: cargo semver-checks --baseline-rev "$(git describe --tags --abbrev=0)"
 
-  # PR title convention (PBI 11): type required, lowercase start, no trailing
-  # Japanese/ASCII period, 70 chars max, free-form scope allowed. The rule
-  # lives in `.github/scripts/`, tested locally; CI only runs it.
-  commit-convention:
-    name: PR title convention
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    steps:
-      - uses: actions/checkout@v7
-      - run: python3 .github/scripts/commit_title_lint.py "${{ github.event.pull_request.title }}"
+  # PR title lint lives in its own workflow (`.github/workflows/pr-title.yml`)
+  # so it can subscribe to `edited`: a retitle after the push must be able to
+  # re-run the check with the new title, and a rerun of this workflow cannot
+  # do that (GitHub replays the push-time event payload).
 
   # A downloadable build for every pull request, reusing the release matrix
   # (PBI 28). The tag carries the PR number so the artifact name tells which

@@ -1,0 +1,26 @@
+# PR title convention (PBI 11): type required, lowercase start, no
+# trailing Japanese/ASCII period, 70 chars max, free-form scope allowed.
+# The rule lives in `.claude/rules/commit-convention.md` (PR titles
+# section); the lint script is tested locally, CI only runs it.
+#
+# This is its own workflow so it can subscribe to `edited`: a retitle
+# after the push fires a fresh run whose payload carries the new title.
+# A rerun of an older run cannot do that, because GitHub replays the
+# push-time event payload and the old title fails the lint again.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  commit-convention:
+    name: PR title convention
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 .github/scripts/commit_title_lint.py "${{ github.event.pull_request.title }}"
