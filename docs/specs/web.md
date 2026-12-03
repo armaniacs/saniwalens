@@ -560,7 +560,13 @@ DNS rebinding) and local argv snooping:
   - **Copy separators**: UI copy carries no em-dashes; a label joins its
     explanation with `:` (en) / `：` (ja), peer items separate with `·` (en)
     / `・` (ja), and independent clauses split with a period or semicolon.
-    Pills are reserved
+    The ja copy is gated on CP932 encodability (`npm --prefix e2e run
+    web-check`): a checker backed by a generated WHATWG shift_jis range
+    table walks every ja display string in `i18n.js` ― the dictionary, the
+    glossary term/body values, and the module-level label maps the display
+    helpers draw from ― and enumerates violations, and non-string walk
+    targets, by key and character; a deliberately violating fixture pins
+    the failure path, and en copy stays out of scope. Pills are reserved
     for genuine status; scope and metadata ride as plain muted text.
 - **Async response discipline (`src/web/assets/app.js`)**: The screen must
   only ever be a response to the *current* conditions, because a late reply

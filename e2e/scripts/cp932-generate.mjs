@@ -3,7 +3,7 @@
 //
 //   node scripts/cp932-generate.mjs
 //
-// Zero npm dependencies — Node's built-in fetch only. Steps:
+// Zero npm dependencies ― Node's built-in fetch only. Steps:
 //   1. fetch the WHATWG encoding index (the spec's own table for shift_jis,
 //      which is the CP932/Windows-31J mapping minus the Windows-only PUA
 //      rows): https://encoding.spec.whatwg.org/index-jis0208.txt

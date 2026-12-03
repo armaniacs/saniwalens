@@ -54,16 +54,21 @@ const testFiles = [
   // CP932 encodability of the ja i18n values (PBI 2026-12-03-03): the pure
   // checker plus the real dictionary, backed by the generated range table.
   "cp932.test.mjs",
+  // The same gate's failure path, pinned against a deliberately violating
+  // i18n fixture (PBI 2026-12-03-06) so a ja violation failing web-check
+  // with its key and character named is a permanent assertion, not a
+  // one-off manual edit.
+  "cp932-fixture.test.mjs",
 ].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const tests = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...testFiles], {
   stdio: "inherit",
 });
 if (tests.status !== 0) {
   console.error(
-    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932) failed",
+    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture) failed",
   );
   process.exit(tests.status ?? 1);
 }
 console.log(
-  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932) ok",
+  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture) ok",
 );

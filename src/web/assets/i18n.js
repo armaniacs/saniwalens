@@ -1217,6 +1217,28 @@ export const DICTIONARIES = {
   },
 };
 
+/**
+ * Fallback copy for a key without a dictionary entry: rendered instead of
+ * the raw key (see `t`). Kept module-level so the CP932 gate's walk covers
+ * it (PBI 2026-12-03-06).
+ */
+export const MISSING_LABEL_COPY = {
+  en: "(missing label)",
+  ja: "(表示ラベル未定義)",
+};
+
+/**
+ * Fill `{name}` placeholders from `params`; a missing param renders as an
+ * empty string, never a literal `{name}`. The one interpolation rule for
+ * the dictionary templates and the module-level label maps.
+ */
+function fillParams(template, params) {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
+    const val = params[name];
+    return val === undefined || val === null ? "" : String(val);
+  });
+}
+
 export function t(lang, key, params = {}) {
   const dict = DICTIONARIES[lang] || DICTIONARIES.en;
   const template = dict[key] !== undefined ? dict[key] : DICTIONARIES.en[key];
@@ -1225,12 +1247,9 @@ export function t(lang, key, params = {}) {
     // raw key string into the page: warn loudly for development and render
     // a defined placeholder instead.
     console.warn(`saniwalens i18n: missing copy for key "${key}"`);
-    return lang === "ja" ? "(表示ラベル未定義)" : "(missing label)";
+    return lang === "ja" ? MISSING_LABEL_COPY.ja : MISSING_LABEL_COPY.en;
   }
-  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
-    const val = params[name];
-    return val === undefined || val === null ? "" : String(val);
-  });
+  return fillParams(template, params);
 }
 
 /**
@@ -1280,6 +1299,18 @@ export function formatAnalyzedTime(iso) {
 }
 
 /**
+ * The bucket copy for `formatElapsed`, keyed by bucket in the ladder order.
+ * Kept module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); `{seconds}` / `{minutes}` fill from the bucket's count.
+ */
+export const ELAPSED_COPY = {
+  just_now: { en: "just now", ja: "たった今" },
+  seconds_ago: { en: "{seconds}s ago", ja: "{seconds} 秒前" },
+  minutes_ago: { en: "{minutes}m ago", ja: "{minutes} 分前" },
+  ceiling: { en: "10m+ ago", ja: "10 分以上前" },
+};
+
+/**
  * Render how long ago a server fault was recorded, from the elapsed
  * milliseconds the caller computes (`Date.now() - recorded_at_ms`): the
  * bucket ladder is just now / Xs / Xm / the 10m+ ceiling, because the banner
@@ -1296,16 +1327,16 @@ export function formatElapsed(lang, elapsedMs) {
   const elapsed = Number(elapsedMs);
   const seconds = Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) : 0;
   if (seconds < 2) {
-    return l === "ja" ? "たった今" : "just now";
+    return ELAPSED_COPY.just_now[l];
   }
   if (seconds < 60) {
-    return l === "ja" ? `${seconds} 秒前` : `${seconds}s ago`;
+    return fillParams(ELAPSED_COPY.seconds_ago[l], { seconds });
   }
   const minutes = Math.floor(seconds / 60);
   if (minutes < 10) {
-    return l === "ja" ? `${minutes} 分前` : `${minutes}m ago`;
+    return fillParams(ELAPSED_COPY.minutes_ago[l], { minutes });
   }
-  return l === "ja" ? "10 分以上前" : "10m+ ago";
+  return ELAPSED_COPY.ceiling[l];
 }
 
 export function glossaryEntry(lang, termKey) {
@@ -1335,16 +1366,22 @@ export function wedgeToGlossaryKey(wedge) {
   }
 }
 
+/**
+ * The ja wedge display names (`localizeWedge`). Kept module-level so the
+ * CP932 gate's walk covers it (PBI 2026-12-03-06). There is no en map by
+ * design: an unknown or en wedge renders as the raw wedge string itself.
+ */
+export const WEDGE_LABELS_JA = {
+  "UNUSED": "未使用",
+  "ALWAYS-ON HEAVY": "常時ロード肥大",
+  "COSTLY+RARE": "高コスト・低頻度",
+  "NEVER-FIRES": "未発火ルール",
+  "REDUNDANT": "重複目的",
+};
+
 export function localizeWedge(lang, wedge) {
-  const jaMap = {
-    "UNUSED": "未使用",
-    "ALWAYS-ON HEAVY": "常時ロード肥大",
-    "COSTLY+RARE": "高コスト・低頻度",
-    "NEVER-FIRES": "未発火ルール",
-    "REDUNDANT": "重複目的",
-  };
-  if (lang === "ja" && jaMap[wedge]) {
-    return `${jaMap[wedge]} (${wedge})`;
+  if (lang === "ja" && WEDGE_LABELS_JA[wedge]) {
+    return `${WEDGE_LABELS_JA[wedge]} (${wedge})`;
   }
   return wedge;
 }
@@ -1363,56 +1400,73 @@ export function loadModeGlossaryKey(mode) {
   }
 }
 
+/**
+ * The load-mode display labels (`localizeLoadMode`). Kept module-level so
+ * the CP932 gate's walk covers the ja side (PBI 2026-12-03-06); the en
+ * side stays out of the gate's scope.
+ */
+export const LOAD_MODE_LABELS = {
+  startup_full: {
+    en: "Always-on (full body at startup)",
+    ja: "常時ロード (起動時に全文)",
+  },
+  startup_description: {
+    en: "Startup description + on-demand body",
+    ja: "起動時は説明のみ + 本体はオンデマンド",
+  },
+  path_conditional: {
+    en: "Path-conditional (loads on matching glob)",
+    ja: "パス条件付き (一致時のみロード)",
+  },
+  on_demand: {
+    en: "On-demand (loads when invoked)",
+    ja: "オンデマンド (呼び出し時のみ)",
+  },
+  tool_schema: {
+    en: "Tool schema (always injected, unweighed)",
+    ja: "ツールスキーマ (毎回注入・重さ未計測)",
+  },
+};
+
 export function localizeLoadMode(lang, mode) {
-  const map = {
-    startup_full: {
-      en: "Always-on (full body at startup)",
-      ja: "常時ロード (起動時に全文)",
-    },
-    startup_description: {
-      en: "Startup description + on-demand body",
-      ja: "起動時は説明のみ + 本体はオンデマンド",
-    },
-    path_conditional: {
-      en: "Path-conditional (loads on matching glob)",
-      ja: "パス条件付き (一致時のみロード)",
-    },
-    on_demand: {
-      en: "On-demand (loads when invoked)",
-      ja: "オンデマンド (呼び出し時のみ)",
-    },
-    tool_schema: {
-      en: "Tool schema (always injected, unweighed)",
-      ja: "ツールスキーマ (毎回注入・重さ未計測)",
-    },
-  };
   const l = lang === "ja" ? "ja" : "en";
-  return (map[mode] && map[mode][l]) || mode || "-";
+  return (LOAD_MODE_LABELS[mode] && LOAD_MODE_LABELS[mode][l]) || mode || "-";
 }
+
+/**
+ * The surface-kind display labels (`localizeSurfaceKind`). Kept
+ * module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); the en side stays out of the gate's scope.
+ */
+export const SURFACE_KIND_LABELS = {
+  skill: { en: "skill", ja: "スキル" },
+  rule: { en: "rule", ja: "ルール" },
+  claude_md: { en: "instruction file", ja: "指示ファイル" },
+  mcp_server: { en: "MCP server", ja: "MCP サーバー" },
+  mcp_tool: { en: "MCP tool", ja: "MCP ツール" },
+  hook: { en: "hook", ja: "フック" },
+  agent: { en: "agent", ja: "エージェント" },
+  command: { en: "command", ja: "コマンド" },
+  permission: { en: "permission", ja: "権限ルール" },
+};
 
 export function localizeSurfaceKind(lang, kind) {
-  const map = {
-    skill: { en: "skill", ja: "スキル" },
-    rule: { en: "rule", ja: "ルール" },
-    claude_md: { en: "instruction file", ja: "指示ファイル" },
-    mcp_server: { en: "MCP server", ja: "MCP サーバー" },
-    mcp_tool: { en: "MCP tool", ja: "MCP ツール" },
-    hook: { en: "hook", ja: "フック" },
-    agent: { en: "agent", ja: "エージェント" },
-    command: { en: "command", ja: "コマンド" },
-    permission: { en: "permission", ja: "権限ルール" },
-  };
   const l = lang === "ja" ? "ja" : "en";
-  return (map[kind] && map[kind][l]) || kind;
+  return (SURFACE_KIND_LABELS[kind] && SURFACE_KIND_LABELS[kind][l]) || kind;
 }
 
-export function localizeFrictionSuggestion(lang, label, instructionFile) {
-  const file = instructionFile || "CLAUDE.md";
-  const enMap = {
+/**
+ * The friction-suggestion copy (`localizeFrictionSuggestion`), keyed by
+ * suggestion label; `{file}` fills with the harness's instruction file.
+ * Kept module-level so the CP932 gate's walk covers the ja side (PBI
+ * 2026-12-03-06); the en side stays out of the gate's scope.
+ */
+export const FRICTION_SUGGESTIONS = {
+  en: {
     "edit-precondition": "re-read before editing; a stale or fuzzy match keeps failing",
     "blocked-by-hook": "a habit keeps hitting a rule/hook; align workflow or rule",
     "command-not-found": "missing tool binary; install it or note its absence",
-    "path-not-found": `paths are being guessed wrong; add a file map in ${file}`,
+    "path-not-found": "paths are being guessed wrong; add a file map in {file}",
     "compile-error": "recurring compile spikes; clarify build conventions",
     "test-failure": "flaky or brittle tests; stabilize or document test command",
     "timeout": "slow commands; raise timeout or split the work",
@@ -1421,12 +1475,12 @@ export function localizeFrictionSuggestion(lang, label, instructionFile) {
     "web-error": "fetched URL returned HTTP error; update or drop dead links",
     "binary-file": "reader refused binary file; exclude or convert",
     "mcp-error": "MCP server erroring (auth/validation/upstream)",
-  };
-  const jaMap = {
+  },
+  ja: {
     "edit-precondition": "編集前の再読み込みを徹底（古い内容や曖昧一致で失敗）",
     "blocked-by-hook": "フック/権限ルールに繰り返し引っかかっています",
     "command-not-found": "存在しないコマンドを実行。ツール導入か代替明記が必要",
-    "path-not-found": `ファイルパス推測ミス。${file} にディレクトリ構成図を書くと激減します`,
+    "path-not-found": "ファイルパス推測ミス。{file} にディレクトリ構成図を書くと激減します",
     "compile-error": "コンパイルエラーが頻発。ビルド手順や型前提の補強候補",
     "test-failure": "テスト失敗の反復。実行方法の明記または不安定テスト修正",
     "timeout": "コマンドのタイムアウト。分割実行またはタイムアウト見直し",
@@ -1435,9 +1489,14 @@ export function localizeFrictionSuggestion(lang, label, instructionFile) {
     "web-error": "参照先 URL が HTTP エラーを返しています",
     "binary-file": "バイナリファイルをテキスト読み込みしようとしています",
     "mcp-error": "MCP サーバー側で認証・検証エラーが発生しています",
-  };
-  const table = lang === "ja" ? jaMap : enMap;
-  return table[label] || label;
+  },
+};
+
+export function localizeFrictionSuggestion(lang, label, instructionFile) {
+  const file = instructionFile || "CLAUDE.md";
+  const table = lang === "ja" ? FRICTION_SUGGESTIONS.ja : FRICTION_SUGGESTIONS.en;
+  const copy = table[label];
+  return copy === undefined ? label : fillParams(copy, { file });
 }
 
 export function harnessCopyMeta(harness) {

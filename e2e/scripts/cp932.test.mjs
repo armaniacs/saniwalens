@@ -2,15 +2,23 @@
 // checker that web-check runs over every ja i18n value. Node's TextEncoder is
 // UTF-8-only and TextDecoder('shift_jis') only decodes, so the checker works
 // from a generated range table (cp932-generate.mjs, sourced from the WHATWG
-// index-jis0208.txt). These tests pin both directions — every violation is
+// index-jis0208.txt). These tests pin both directions ― every violation is
 // reported with its key and code point, allowed copy (kanji, kana, halfwidth
-// kana, CP932 symbols) passes — plus the table's integrity and the real
+// kana, CP932 symbols) passes ― plus the table's integrity and the real
 // dictionary's cleanliness (same import-the-real-asset pattern as
-// i18n-parity.test.mjs).
+// i18n-parity.test.mjs). PBI 2026-12-03-06 widens the walk: non-string walk
+// targets signal instead of passing silently, and `jaDisplayEntries`
+// enumerates every ja source in i18n.js (the module-level label maps
+// included), so the real-dictionary test below covers all of them.
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { findCp932Violations, CP932_RANGES } from "./cp932-check.mjs";
+import {
+  CP932_RANGES,
+  findCp932Violations,
+  formatCp932Row,
+  jaDisplayEntries,
+} from "./cp932-check.mjs";
 
 test("reports a violating key with the character and its code point", () => {
   // U+2014 em dash: the house charset rule's canonical outside character
@@ -76,6 +84,32 @@ test("an astral character is one code point, not two lone surrogates", () => {
   ]);
 });
 
+test("a non-string walk target becomes a signal row instead of a silent skip", () => {
+  // PBI 2026-12-03-06 scenario 3: a walk source that stops being copy
+  // (nesting drift, a renamed export) must surface as a coverage escape,
+  // not pass silently. The row carries the value's type; the gate's
+  // assertion then fails naming the key.
+  const rows = findCp932Violations([
+    ["clean", "設定"],
+    ["nested", { ja: "—" }],
+    ["nil", null],
+    ["num", 42],
+  ]);
+  assert.deepEqual(rows, [
+    { key: "nested", nonString: "object" },
+    { key: "nil", nonString: "null" },
+    { key: "num", nonString: "number" },
+  ]);
+});
+
+test("non-string signals collapse repeats per key like violations do", () => {
+  const rows = findCp932Violations([
+    ["k", { once: 1 }],
+    ["k", { twice: 2 }],
+  ]);
+  assert.deepEqual(rows, [{ key: "k", nonString: "object" }]);
+});
+
 test("the generated range table is sorted and non-overlapping", () => {
   // A regeneration bug would corrupt the binary search's precondition.
   assert.ok(CP932_RANGES.length > 0, "table must not be empty");
@@ -87,20 +121,115 @@ test("the generated range table is sorted and non-overlapping", () => {
   }
 });
 
+test("jaDisplayEntries enumerates every ja source with dotted keys", () => {
+  // A same-shape miniature of src/web/assets/i18n.js: the gate's walk list
+  // covers the dictionary, the glossary's ja term/body, and the module-level
+  // ja copy maps the display helpers draw from (PBI 2026-12-03-06).
+  const entries = jaDisplayEntries({
+    DICTIONARIES: {
+      en: { "a.en": "en copy" },
+      ja: { "a.ja": "テスト", "b.ja": "—" },
+    },
+    GLOSSARY: {
+      term1: { term: { en: "t", ja: "用語" }, body: { en: "b", ja: "本文" } },
+    },
+    MISSING_LABEL_COPY: { en: "(missing label)", ja: "(表示ラベル未定義)" },
+    ELAPSED_COPY: { just_now: { en: "just now", ja: "たった今" } },
+    WEDGE_LABELS_JA: { "UNUSED": "未使用" },
+    LOAD_MODE_LABELS: { startup_full: { en: "Always-on", ja: "常時ロード" } },
+    SURFACE_KIND_LABELS: { skill: { en: "skill", ja: "スキル" } },
+    FRICTION_SUGGESTIONS: {
+      en: { "edit-precondition": "re-read before editing" },
+      ja: { "edit-precondition": "編集前の再読み込みを徹底" },
+    },
+  });
+  assert.deepEqual(entries, [
+    ["DICTIONARIES.ja.a.ja", "テスト"],
+    ["DICTIONARIES.ja.b.ja", "—"],
+    ["GLOSSARY.term1.term.ja", "用語"],
+    ["GLOSSARY.term1.body.ja", "本文"],
+    ["MISSING_LABEL_COPY.ja", "(表示ラベル未定義)"],
+    ["ELAPSED_COPY.just_now.ja", "たった今"],
+    ["WEDGE_LABELS_JA.UNUSED", "未使用"],
+    ["LOAD_MODE_LABELS.startup_full.ja", "常時ロード"],
+    ["SURFACE_KIND_LABELS.skill.ja", "スキル"],
+    ["FRICTION_SUGGESTIONS.ja.edit-precondition", "編集前の再読み込みを徹底"],
+  ]);
+});
+
+test("jaDisplayEntries keeps en out of the gate", () => {
+  // PBI 2026-12-03-03 scenario 3: en copy stays out of scope, so the
+  // `{en, ja}`-shaped sources contribute their ja side only.
+  const entries = jaDisplayEntries({
+    DICTIONARIES: { en: { "a.en": "en copy" }, ja: { "a.ja": "ja copy" } },
+    GLOSSARY: { e: { term: { en: "en term", ja: "ja term" }, body: { en: "en body", ja: "ja body" } } },
+    MISSING_LABEL_COPY: { en: "(missing label)", ja: "(表示ラベル未定義)" },
+    ELAPSED_COPY: { just_now: { en: "just now", ja: "たった今" } },
+    WEDGE_LABELS_JA: { "UNUSED": "未使用" },
+    LOAD_MODE_LABELS: { startup_full: { en: "Always-on", ja: "常時ロード" } },
+    SURFACE_KIND_LABELS: { skill: { en: "skill", ja: "スキル" } },
+    FRICTION_SUGGESTIONS: { en: { k: "en" }, ja: { k: "ja" } },
+  });
+  const enKeys = entries.filter(([key]) => key.includes(".en")).map(([key]) => key);
+  assert.deepEqual(enKeys, []);
+  const enValues = entries.filter(([, value]) => value === "en copy" || value === "en term" || value === "just now");
+  assert.deepEqual(enValues, []);
+});
+
+test("jaDisplayEntries signals a vanished source instead of walking nothing", () => {
+  // A renamed or deleted ja source must surface as a non-string signal row
+  // (which fails the real-dictionary test below), not quietly shrink the
+  // gate's coverage (PBI 2026-12-03-06).
+  const entries = jaDisplayEntries({});
+  assert.deepEqual(entries.map(([key]) => key), [
+    "DICTIONARIES",
+    "GLOSSARY",
+    "MISSING_LABEL_COPY",
+    "ELAPSED_COPY",
+    "WEDGE_LABELS_JA",
+    "LOAD_MODE_LABELS",
+    "SURFACE_KIND_LABELS",
+    "FRICTION_SUGGESTIONS",
+  ]);
+  assert.deepEqual(
+    findCp932Violations(entries).map((row) => row.nonString),
+    Array(8).fill("undefined"),
+  );
+});
+
 test("the real ja dictionary is CP932-clean", async () => {
   // The gate's integration half (BDD: current dictionary stays green). en
-  // values are deliberately out of scope (BDD scenario 3).
+  // values are deliberately out of scope (BDD scenario 3). The walk is the
+  // gate's own jaDisplayEntries, so this covers every ja display string in
+  // i18n.js: dictionary, glossary, and the module-level ja label maps
+  // (PBI 2026-12-03-06).
   const i18nUrl = new URL("../../src/web/assets/i18n.js", import.meta.url);
-  const { DICTIONARIES, GLOSSARY } = await import(i18nUrl);
-  const entries = Object.entries(DICTIONARIES.ja);
-  for (const [entryKey, entry] of Object.entries(GLOSSARY)) {
-    entries.push([`GLOSSARY.${entryKey}.term.ja`, entry.term.ja]);
-    entries.push([`GLOSSARY.${entryKey}.body.ja`, entry.body.ja]);
-  }
-  const rows = findCp932Violations(entries);
+  const i18n = await import(i18nUrl);
+  const rows = findCp932Violations(jaDisplayEntries(i18n));
   assert.deepEqual(
     rows,
     [],
-    `ja values contain non-CP932 characters: ${rows.map((r) => `${r.key} ${r.char} ${r.codePoint}`).join(", ")}`,
+    `ja values contain non-CP932 characters or non-string walk targets: ${rows.map(formatCp932Row).join(", ")}`,
   );
+});
+
+test("the real walk reaches every ja source", async () => {
+  // Coverage guard for the walk list itself: if a ja source stops being
+  // reached (a rename, a reshape), this names it before the gate can pass
+  // while covering less (PBI 2026-12-03-06).
+  const i18nUrl = new URL("../../src/web/assets/i18n.js", import.meta.url);
+  const i18n = await import(i18nUrl);
+  const keys = jaDisplayEntries(i18n).map(([key]) => key);
+  const prefixes = [
+    "DICTIONARIES.ja.",
+    "GLOSSARY.",
+    "MISSING_LABEL_COPY.ja",
+    "ELAPSED_COPY.",
+    "WEDGE_LABELS_JA.",
+    "LOAD_MODE_LABELS.",
+    "SURFACE_KIND_LABELS.",
+    "FRICTION_SUGGESTIONS.ja.",
+  ];
+  const missed = prefixes.filter((prefix) => !keys.some((key) => key.startsWith(prefix)));
+  assert.deepEqual(missed, [], `the gate's walk does not reach: ${missed.join(", ")}`);
 });
