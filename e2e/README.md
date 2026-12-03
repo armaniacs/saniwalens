@@ -98,7 +98,12 @@ browser, no `npm install`, seconds to run:
    runs the same way; dependency-free, safe before `npm ci`), and
    `briefing-diff.test.mjs` from PBI 2026-12-03-01 (row-diff cap and
    headings-lost branches, importing the real pure
-   `src/web/assets/briefing-diff.js`).
+   `src/web/assets/briefing-diff.js`), `elapsed.test.mjs` (pure
+   elapsed-bucket unit tests), and ― from PBI 2026-12-03-03/06 ― the CP932
+   suites `cp932.test.mjs` (generated-table lookups plus the
+   `jaDisplayEntries` walk that covers every ja display string in
+   `i18n.js`) and `cp932-fixture.test.mjs` (the pinned web-check-level
+   failure path).
 
 Only `i18n.js` and `briefing-diff.js` are imported; every other asset is
 syntax-checked only, because they touch the DOM or run side effects and

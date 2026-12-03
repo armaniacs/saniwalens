@@ -509,8 +509,9 @@ DNS rebinding) and local argv snooping:
   focus lands on the safe-side (cancel) button, so a stray Enter declines
   rather than confirming. Arming a confirm repaints and destroys the trigger
   button, so each arm records the trigger's element id and every close
-  (Escape, Back, outside click, a finished apply whose error path keeps the
-  modal open) restores focus to the re-created trigger. The armed confirm's
+  (Escape, Back, outside click, a finished apply) restores focus to the
+  re-created trigger; an apply error instead keeps the modal open, so no
+  restore happens there. The armed confirm's
   copy is an explicit match on the armed kind: each known kind owns a branch,
   and an unknown kind renders nothing (with a `console.warn`) instead of
   wearing another kind's copy. Leaving the optimize tab expires the armed
