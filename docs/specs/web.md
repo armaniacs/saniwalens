@@ -567,7 +567,11 @@ DNS rebinding) and local argv snooping:
     glossary term/body values, and the module-level label maps the display
     helpers draw from ― and enumerates violations, and non-string walk
     targets, by key and character; a deliberately violating fixture pins
-    the failure path, and en copy stays out of scope. Pills are reserved
+    the failure path, and en copy stays out of scope. ja display strings
+    live in `i18n.js` so the walk can reach them. `boot.js`'s pre-app copy
+    is the sole exception: it is a classic (non-module) script that cannot
+    import `i18n.js`, so the gate suite extracts its ja string literals
+    from the source text and checks those the same way. Pills are reserved
     for genuine status; scope and metadata ride as plain muted text.
 - **Async response discipline (`src/web/assets/app.js`)**: The screen must
   only ever be a response to the *current* conditions, because a late reply
