@@ -50,3 +50,19 @@ prematurely. Rules:
 
 Do not invent a scope for a stage that does not exist yet. If a change does not
 fit any existing scope and is not introducing a new area, omit the scope.
+
+## PR titles
+
+A pull request's title follows the same subject rules as a commit:
+`type(scope): subject`, lower-case start, no trailing period, at most
+70 chars. CI lints it with `.github/scripts/commit_title_lint.py`
+(the `PR title convention` check).
+
+- Compose and lint the title before pushing:
+  `python3 .github/scripts/commit_title_lint.py "<title>"`.
+- The subject must start with an ASCII lowercase letter: a CJK opening
+  character reads as upper and fails the lint (seen on PR #45).
+- Retitling fires a fresh check (the dedicated workflow subscribes to
+  `edited`), but rerunning an older run replays that run's push-time
+  payload and fails on the old title again. Prefer the fresh run over
+  a rerun, and prefer getting the title right before the push.
