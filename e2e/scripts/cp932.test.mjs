@@ -12,12 +12,15 @@
 // included), so the real-dictionary test below covers all of them.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 import {
   CP932_RANGES,
+  cjkStringLiterals,
   findCp932Violations,
   formatCp932Row,
   jaDisplayEntries,
+  jaFamilyCounts,
 } from "./cp932-check.mjs";
 
 test("reports a violating key with the character and its code point", () => {
@@ -232,4 +235,120 @@ test("the real walk reaches every ja source", async () => {
   ];
   const missed = prefixes.filter((prefix) => !keys.some((key) => key.startsWith(prefix)));
   assert.deepEqual(missed, [], `the gate's walk does not reach: ${missed.join(", ")}`);
+});
+
+test("boot.js ja literals are extracted and CP932-clean", async () => {
+  // Tiny-fix round t1 (2026-12-03): boot.js carries ja boot-phase copy but
+  // is a classic non-module script that cannot import i18n.js, so the gate
+  // reads its literals out of the source text instead of walking a module
+  // namespace. Asserting the three known phases keeps the extraction honest
+  // (a regression that extracts nothing must fail here, not pass vacuous).
+  const bootUrl = new URL("../../src/web/assets/boot.js", import.meta.url);
+  const source = await readFile(bootUrl, "utf8");
+  const entries = cjkStringLiterals(source);
+  const values = entries.map(([, value]) => value);
+  for (const phase of ["接続中...", "起動符号を交換中...", "画面を読込中..."]) {
+    assert.ok(values.includes(phase), `boot.js ja phase not extracted: ${phase}`);
+  }
+  const rows = findCp932Violations(entries);
+  assert.deepEqual(
+    rows,
+    [],
+    `boot.js ja literals contain non-CP932 characters or walk problems: ${rows.map(formatCp932Row).join(", ")}`,
+  );
+});
+
+test("source extraction keeps en and pure-ASCII literals out of the gate", () => {
+  // Same scope rule as jaDisplayEntries: only ja copy enters the gate, so a
+  // literal without a CJK character (en phases, selectors, event names) is
+  // not extracted.
+  const source = 'var phases = nav ? ["接続中..."] : ["Connecting...", "Exchanging launch code..."];';
+  assert.deepEqual(cjkStringLiterals(source), [["L1", "接続中..."]]);
+});
+
+test("source extraction skips comments and non-double-quoted strings", () => {
+  // Comments and single-quoted/template strings are not the double-quoted
+  // display copy the gate checks; their quotes and CJK must not leak into
+  // the walk list.
+  const source = [
+    "// 日本語コメントの CJK は表示文字列ではない",
+    "/* 非対象: 単引用も通過する */",
+    "var el = document.querySelector('.boot-loading');",
+    "var tpl = `テンプレート ${x}`;",
+    'var ja = "対象";',
+  ].join("\n");
+  assert.deepEqual(cjkStringLiterals(source), [["L5", "対象"]]);
+});
+
+test("source extraction catches a planted U+2014 in a ja literal", () => {
+  // Fixture idiom (cp932-fixture.test.mjs): the violation lives only in the
+  // string data below. The extraction+check path must surface it naming the
+  // key and character, exactly like the i18n walk does.
+  const source = 'var phases = ["接続中...", "起動符号—を交換中..."];';
+  const rows = findCp932Violations(cjkStringLiterals(source));
+  assert.deepEqual(rows, [{ key: "L1#2", char: "—", codePoint: "U+2014" }]);
+  const failureMessage = rows.map(formatCp932Row).join(", ");
+  assert.ok(failureMessage.includes("L1#2"), failureMessage);
+  assert.ok(failureMessage.includes("—"), failureMessage);
+  assert.ok(failureMessage.includes("U+2014"), failureMessage);
+});
+
+test("an escape-encoded U+2014 is decoded before the check", () => {
+  // The checked value must be the runtime string: an escape-encoded
+  // offender cannot hide behind its source spelling.
+  const source = 'var phases = ["接続中\\u2014"];';
+  assert.deepEqual(findCp932Violations(cjkStringLiterals(source)), [
+    { key: "L1", char: "—", codePoint: "U+2014" },
+  ]);
+});
+
+// Per-family floors for the jaDisplayEntries walk, pinned to the counts of
+// the 2026-12-03 tiny-fix round (t2). They are minimums: adding ja copy only
+// grows a family past its floor, so floors need no edit on additions. Lower
+// a floor only in the same change that deliberately removes copy below it,
+// and update the reduced-count fixture test below to the new numbers.
+const JA_FAMILY_MINIMUMS = {
+  DICTIONARIES: 527,
+  GLOSSARY: 30,
+  MISSING_LABEL_COPY: 1,
+  ELAPSED_COPY: 4,
+  WEDGE_LABELS_JA: 5,
+  LOAD_MODE_LABELS: 5,
+  SURFACE_KIND_LABELS: 9,
+  FRICTION_SUGGESTIONS: 12,
+};
+
+/** The families at or under their floor, as readable "family count < min" rows. */
+function jaFamilyShortfalls(counts) {
+  return Object.entries(JA_FAMILY_MINIMUMS).flatMap(([family, minimum]) => {
+    const count = counts[family] ?? 0;
+    return count < minimum ? [`${family} ${count} < ${minimum}`] : [];
+  });
+}
+
+test("a family below its floor or vanished fails the guard (reduced synthetic)", () => {
+  // Fixture idiom of the vanished-source test above: a shrunken walk list,
+  // here DICTIONARIES carrying a single value and every other family gone,
+  // must be reported family by family, not pass as "still encodable". The
+  // real file cannot be shrunk for a test, so the guard is demonstrated on
+  // the synthetic shape.
+  const counts = jaFamilyCounts([["DICTIONARIES.ja.a.ja", "テスト"]]);
+  const shortfalls = jaFamilyShortfalls(counts);
+  assert.equal(shortfalls.length, 8, shortfalls.join(", "));
+  assert.ok(shortfalls.includes("DICTIONARIES 1 < 527"), shortfalls.join(", "));
+  assert.ok(shortfalls.includes("GLOSSARY 0 < 30"), shortfalls.join(", "));
+});
+
+test("every ja family meets its pinned minimum count", async () => {
+  // The floors over the real file: growth is allowed, but a family dropping
+  // below its pinned minimum (keys vanishing inside a source) fails with the
+  // family and the shortfall named.
+  const i18nUrl = new URL("../../src/web/assets/i18n.js", import.meta.url);
+  const i18n = await import(i18nUrl);
+  const shortfalls = jaFamilyShortfalls(jaFamilyCounts(jaDisplayEntries(i18n)));
+  assert.deepEqual(
+    shortfalls,
+    [],
+    `ja families below their pinned minimum: ${shortfalls.join(", ")}`,
+  );
 });

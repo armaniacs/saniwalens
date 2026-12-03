@@ -4401,6 +4401,109 @@ export function jaDisplayEntries(i18n) {
   return entries;
 }
 
+/**
+ * Extract the CJK-containing double-quoted string literals from an asset
+ * script's source text as `[key, value]` pairs for `findCp932Violations`
+ * (tiny-fix round t1, 2026-12-03). boot.js carries ja boot-phase copy but is
+ * a classic (non-module) script that cannot import i18n.js (zero-dependency
+ * rule, CSP), so the gate checks its literals by reading them out of the
+ * source instead of walking a module namespace. The key is the 1-based line
+ * the literal opens on (`L22`, with `#n` added for the second and later
+ * literal on one line), so a failure names where the copy lives. This is not
+ * a full JS tokenizer: line and block comments, single-quoted strings and
+ * template literals are skipped with escape handling so their quotes cannot
+ * open a bogus literal, regex literals are not modeled, and only
+ * double-quoted literals are extracted, which the plain scripts this runs on
+ * stick to. Escape sequences are decoded (readEscape) so the checked value
+ * is the runtime string, and a literal is kept only when it contains a CJK
+ * character (isCjkChar), which is what keeps en copy out of the gate.
+ */
+export function cjkStringLiterals(source) {
+  const entries = [];
+  const perLine = new Map();
+  let i = 0;
+  let line = 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\n") {
+      line += 1;
+      i += 1;
+    } else if (ch === "/" && source[i + 1] === "/") {
+      while (i < source.length && source[i] !== "\n") i += 1;
+    } else if (ch === "/" && source[i + 1] === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") line += 1;
+        i += 1;
+      }
+      i += 2;
+    } else if (ch === "'" || ch === "`") {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          i += 2;
+        } else {
+          if (source[i] === "\n") line += 1;
+          if (source[i] === quote) {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+      }
+    } else if (ch === '"') {
+      const startLine = line;
+      i += 1;
+      let value = "";
+      let closed = false;
+      while (i < source.length) {
+        const c = source[i];
+        if (c === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        if (c === "\n") break; // unterminated on its line: not a literal
+        if (c === "\\") {
+          const esc = readEscape(source, i);
+          value += esc.text;
+          line += esc.newLines;
+          i += esc.skip;
+        } else {
+          value += c;
+          i += 1;
+        }
+      }
+      if (closed && [...value].some((c) => isCjkChar(c.codePointAt(0)))) {
+        const nth = (perLine.get(startLine) ?? 0) + 1;
+        perLine.set(startLine, nth);
+        entries.push([nth === 1 ? `L${startLine}` : `L${startLine}#${nth}`, value]);
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return entries;
+}
+
+/**
+ * Count a `jaDisplayEntries` walk list per family (the first dotted key
+ * segment): the shape behind the per-family minimum floors pinned in
+ * cp932.test.mjs (tiny-fix round t2, 2026-12-03). The tests' prefix guard
+ * proves each ja source is still reached; the floors prove how much of it
+ * the walk still carries, so keys vanishing inside a family (a silent copy
+ * removal, a reshape) fail the gate instead of quietly shrinking it.
+ */
+export function jaFamilyCounts(entries) {
+  const counts = {};
+  for (const [key] of entries) {
+    const family = String(key).split(".")[0];
+    counts[family] = (counts[family] ?? 0) + 1;
+  }
+  return counts;
+}
+
 function isCp932Encodable(cp) {
   let lo = 0;
   let hi = CP932_RANGES.length - 1;
@@ -4417,4 +4520,69 @@ function isCp932Encodable(cp) {
     }
   }
   return false;
+}
+
+/**
+ * Decode one escape sequence inside a double-quoted literal: `source[i]` is
+ * the backslash. Returns the decoded text, how many source characters the
+ * escape spans, and how many line terminators it crossed (a backslash-newline
+ * line continuation decodes to nothing). Unknown escapes decode to the bare
+ * character, matching JavaScript's own behavior, so `\"` and `\\` cannot
+ * break the scan and an escape-encoded code point is still checked.
+ */
+function readEscape(source, i) {
+  const next = source[i + 1];
+  if (next === undefined) return { text: "", skip: 1, newLines: 0 };
+  if (next === "\n") return { text: "", skip: 2, newLines: 1 };
+  if (next === "u") {
+    if (source[i + 2] === "{") {
+      const end = source.indexOf("}", i + 3);
+      if (end !== -1) {
+        const cp = Number.parseInt(source.slice(i + 3, end), 16);
+        if (Number.isFinite(cp)) {
+          return { text: String.fromCodePoint(cp), skip: end + 1 - i, newLines: 0 };
+        }
+      }
+      return { text: "u", skip: 2, newLines: 0 };
+    }
+    const hex = source.slice(i + 2, i + 6);
+    if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+      return {
+        text: String.fromCharCode(Number.parseInt(hex, 16)),
+        skip: 6,
+        newLines: 0,
+      };
+    }
+    return { text: "u", skip: 2, newLines: 0 };
+  }
+  if (next === "x") {
+    const hex = source.slice(i + 2, i + 4);
+    if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+      return {
+        text: String.fromCharCode(Number.parseInt(hex, 16)),
+        skip: 4,
+        newLines: 0,
+      };
+    }
+    return { text: "x", skip: 2, newLines: 0 };
+  }
+  const simple = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", "0": "\0" };
+  return { text: next in simple ? simple[next] : next, skip: 2, newLines: 0 };
+}
+
+/**
+ * Whether a code point marks a literal as ja-ish copy: kana, CJK punctuation,
+ * the CJK ideograph blocks and their extensions (0x2E80 through 0x9FFF, the
+ * compatibility ideographs, the fullwidth forms and halfwidth katakana, the
+ * astral CJK extensions). The source extractor keeps pure-ASCII literals
+ * (selectors, event names, en copy) out of the gate with this, matching the
+ * en-stays-out rule of `jaDisplayEntries`.
+ */
+function isCjkChar(cp) {
+  return (
+    (cp >= 0x2e80 && cp <= 0x9fff) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff01 && cp <= 0xff9f) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
 }
