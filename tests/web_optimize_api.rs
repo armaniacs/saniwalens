@@ -1894,8 +1894,8 @@ fn stalled_body_clients_do_not_starve_other_requests() {
 /// The release is observed through the slot count (`sse_in_use`), not a
 /// probe loop: the handoff deadline itself is wall-clock and
 /// environment-proof, but every other step of this test inflates ~11x in
-/// the macOS nix sandbox (see the known-red note in the PBI ledger), so
-/// the release must not be read through a well-timed HTTP probe. One
+/// the macOS nix sandbox (see the known-red note in
+/// pbi/2026-12-03-00-backlog.md), so the release must not be read through a well-timed HTTP probe. One
 /// storm batch backs the writers up, the slot count is polled with a
 /// generous budget, and a single subscription attempt pins the
 /// user-visible 200.
