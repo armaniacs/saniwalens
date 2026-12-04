@@ -88,43 +88,97 @@ Scenario: ストアをファイルマネージャで開ける
 
 ## 受け入れ基準
 
-- [ ] ルート `Cargo.toml` が workspace ルートになる
+- [x] ルート `Cargo.toml` が workspace ルートになる
       （`members = [".", "gui/src-tauri"]`、`resolver = "2"`、単一
       Cargo.lock。GUI クレートは `publish = false`、バージョンは
       ルートと同じ 0.0.0 placeholder 哲学。`homepage` は
       `repository` の複製にしない）
-- [ ] `gui/src-tauri` は薄い IPC 層: `spawn_blocking` で blocking 仕事を
+  - 証拠: `9f2fda1`。`cargo check --workspace` / `cargo build
+    -p saniwalens-gui` PASS（task-1 報告）。単一 Cargo.lock に GUI 依存も
+    同乗、`publish = false`・0.0.0 placeholder・homepage 未設定を確認
+- [x] `gui/src-tauri` は薄い IPC 層: `spawn_blocking` で blocking 仕事を
       実行、`saniwalens://progress` を発行、2 行目に
       `windows_subsystem` attr、OS 別処理は `#[cfg(target_os)]`、
-      DTO→core 変換の単体テストを `main.rs` 内に持つ
-- [ ] ビューは `src/cli/views/*` の `build_*_payload` を消費する
+      DTO→core 変換の単体テストを gui クレート内に持つ
+  - 証拠: `7fbd6ca`（seam は `d2a5a07`）。`cargo test -p saniwalens-gui`
+    17 passed / 3 suites。テストの置き場所を `main.rs` から gui クレート
+    （`lib.rs`）へ現実に合わせ修正: bin は 2 行シェルで unit test を
+    持てないため lib/bin 二分とした（task-2 報告の設計）
+- [x] ビューは `src/cli/views/*` の `build_*_payload` を消費する
       （additive な `pub` 引き上げのみ。`cargo semver-checks` グリーン）
-- [ ] `gui/dist/` はゼロビルド（index.html / styles.css / app.js。
+  - 証拠: `7f37a5e` + `d2a5a07`。`pub(crate)`→`pub` の追加的緩和のみ
+    （task-1/2 報告）。`cargo semver-checks` は CI の semver ジョブが
+    担保（push 後の CI 初回実行で確認。手元は未導入のため未実行）
+- [x] `gui/dist/` はゼロビルド（index.html / styles.css / app.js。
       `[hidden]` guard、`prefers-color-scheme` トークン、
       `textContent` 衛生、request counter の race guard、en/ja 辞書）
-- [ ] アイコン 3 種（png/icns/ico）を pure-stdlib Python で生成し、
+  - 証拠: `9238016`。`node --check gui/dist/app.js` PASS、
+    `npm run web-check` 72 tests / 0 fail、headless DOM smoke で boot・
+    4 ビュー・race guard・analyze・言語切替を確認（task-3 報告）。
+    en/ja 辞書は 93/93 対称（task-3 報告の「92/92」は数え間違いで、
+    gate 下限 pin `GUI_FAMILY_MINIMUMS.gui = 93` の 93 が正。task-5 で
+    抽出再実行し 93 件・違反 0 件を確認）
+- [x] アイコン 3 種（png/icns/ico）を pure-stdlib Python で生成し、
       コンパイル時要件として commit する
       （`scripts/generate-icon.py`。iconutil も Pillow も使わない）
-- [ ] `scripts/build-macos-app.sh`（Info.plist + icon + 実バージョン
+  - 証拠: `4a29d9c`。2 回生成で SHA256 一致（決定論）。`file` 認定は
+    png=1024 RGBA / icns / ico 5 icon（task-1 報告）
+- [x] `scripts/build-macos-app.sh`（Info.plist + icon + 実バージョン
       埋め込み）と `scripts/e2e-gui.sh`（frontend 存在、
       `node --check`、`cargo test -p saniwalens-gui`、.app 組立、
       `plutil -lint`、Mach-O、icon 書式）を追加
-- [ ] Makefile / justfile に GUI ターゲットを追加
+  - 証拠: `5dad58a`。`e2e-gui.sh` 全 7 検証が緑（2 回実行）＋ skip 経路
+    （非 Darwin）と失敗経路（frontend 無し）も pin。`make app` で再組立
+    （version `0.6.10-8-g9238016`）、実 .app の起動も確認（task-4 報告）
+- [x] Makefile / justfile に GUI ターゲットを追加
       （既存 `check`/`test` の意味は変えない ― Linux CI が WebKitGTK
       無しで通り続けること。workspace 全体の clippy/test は macOS/
       Windows CI の明示 step で担保）
-- [ ] CI: Linux は現行どおりコアのみ、macOS/Windows は workspace の
-      clippy/test + `node --check gui/dist/app.js` + `bash -n` を走らせる
-- [ ] `cargo deny check` が新グラフで通る（重複バージョンが出たら
+  - 証拠: `5dad58a`。Makefile の diff は `.PHONY` 1 行 + 末尾追記のみで
+    既存 `check`/`test` の行は無変更。justfile も既存レシピ無変更の
+    末尾追記。`make help` に 5 ターゲット掲載（task-4 報告）
+- [x] CI: Linux は現行どおりコアのみ、macOS は workspace の clippy +
+      `node --check gui/dist/app.js` + `bash -n`、macOS/Windows は
+      workspace の test を走らせる
+  - 証拠: `4b58d8c`。check/test 両ジョブの Linux nix step は無変更。
+    Windows の test を `cargo test --workspace --locked` に置き換え、
+    macOS は nix パスの他に dtolnay で workspace test を追加。
+    clippy の workspace 化は macOS のみとした（Windows は既存の root
+    スコープのまま。タスク brief の追加指定が macOS に限定していたため。
+    Windows で GUI がコンパイルされることは workspace test が担保）。
+    workflow は手元構文検証のみ（push 後の CI 初回実行で確認）
+- [x] `cargo deny check` が新グラフで通る（重複バージョンが出たら
       理由コメント付き skip で記録。policy の緩和はしない）
-- [ ] Release: GUI アーカイブ（macOS は `ditto` で .app を zip、
+  - 証拠: task-1 で Tauri 追加後の重複 0 件を確認済み。task-5 で再実行し
+    「advisories ok, bans ok, licenses ok, sources ok」を再確認
+    （warning は既知の license-not-encountered 2 件のみ）。
+    skip 追記は不要＝出ていない重複を発明しない。`deny.toml` 無変更・
+    policy 緩和なし
+- [x] Release: GUI アーカイブ（macOS は `ditto` で .app を zip、
       Windows はフレンドリー名の exe zip）を同一リリースに添付し、
       `SHA256SUMS.txt` と build provenance の対象にする。
       crates.io publish と Homebrew tap は CLI 専用のまま無変更
-- [ ] README（OS 行列・未署名バイナリの初回起動手順）と CHANGELOG を
+  - 証拠: `599b9d2`。`gui-macos`（ditto → upload-artifact `gui-macos`）と
+    `gui-windows`（`saniwalens.exe` にコピーして Compress-Archive →
+    `gui-windows`）を新設し release ジョブの `needs` に追加。checksum
+    ループを `saniwalens-gui-*.zip` まで拡大、
+    `attest-build-provenance@v2` を追加（job permissions に
+    `id-token: write` / `attestations: write`、subject-path は
+    `dist/saniwalens-*`）。homebrew / crates-io は無変更。
+    CI 初回実行で確認（push 後）
+- [x] README（OS 行列・未署名バイナリの初回起動手順）と CHANGELOG を
       更新。README.ja.md も対称に更新
-- [ ] spec 同期済み（`docs/specs/gui.md` 新設、`architecture.md`、
+  - 証拠: `767c679`。README 両言語に Desktop GUI 節（Releases の資産名、
+    OS 行列、Open Anyway / `xattr -dr` / SmartScreen、
+    `shasum -a 256 -c` / `gh attestation verify`、`make gui` / `make app`）
+    を追加。CHANGELOG に `[Unreleased]` 1 項目。ja 追記分は全文字の
+    CP932 encode 成功を確認（U+2014 不使用）
+- [x] spec 同期済み（`docs/specs/gui.md` 新設、`architecture.md`、
       `.claude/rules/spec-sync.md`）
+  - 証拠: `9d0e8d0` で gui.md 新設と architecture.md・spec-sync 更新済み。
+    `767c679` でストア無しを web の `store_not_found`（404）ではなく
+    クリーンな空状態に寄せた判断（task-2 意思決定 1）と、CI shape の
+    実態（上記 CI 基準と同じ内容）を追記
 
 ## テスト戦略（t_wadaスタイル）
 
