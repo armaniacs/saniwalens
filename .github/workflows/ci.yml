@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'macOS'
       - run: cargo clippy --workspace --all-targets -- -D warnings
         if: runner.os == 'macOS'
-      - run: node --check gui/dist/app.js && bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+      - run: node --check gui/dist/app.js && bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/install-gui.sh
         if: runner.os == 'macOS'
 
   test:

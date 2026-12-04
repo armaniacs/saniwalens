@@ -31,8 +31,15 @@ if [ "$(uname)" != "Darwin" ]; then
   exit 0
 fi
 
-APPDIR="${APPDIR:-$HOME/Applications}"
+APPDIR="${APPDIR-$HOME/Applications}"
 DESTDIR="${DESTDIR:-}"
+# An explicitly empty APPDIR (or "/" alone) would turn DEST into "/saniwalens.app",
+# so refuse before any build or rm -rf runs. Note: ${APPDIR-...} (not :-)
+# keeps an explicit empty string empty so this guard can see it.
+if [ -z "$APPDIR" ] || [ "$APPDIR" = "/" ]; then
+  echo "error: APPDIR must be a non-empty directory path (not empty or /)" >&2
+  exit 2
+fi
 DEST="$DESTDIR$APPDIR/saniwalens.app"
 
 case "$MODE" in

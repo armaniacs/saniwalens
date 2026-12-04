@@ -33,7 +33,10 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
   and `app.js` (ES modules). `cargo build -p saniwalens-gui` must succeed with
   no `npm install`, no bundler, and no external CDN request (the Tauri CSP
   blocks them anyway) ― the same discipline `web.md` applies to
-  `src/web/assets/`.
+  `src/web/assets/`. `style-src 'unsafe-inline'` in `tauri.conf.json` is a
+  practical compromise (the WebView and future dynamic styling may need inline
+  styles); `script-src` stays `'self'` with no remote origins, so no script
+  can be injected.
 - **Privacy and local-only operation.** The GUI reads the store at rest and
   refreshes on explicit action. It opens no network socket at all ― one step
   stricter than the web GUI's loopback-only server. Nothing leaves the machine.

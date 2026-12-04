@@ -60,6 +60,10 @@ jobs:
   # documents the first-launch steps — and the release job below checksums and
   # attests them together with the CLI tarballs. The crates.io publish and the
   # Homebrew tap stay CLI-only, so neither job is a dependency here.
+  # NOTE (PBI 07): these two jobs only run on a published release, so they are
+  # unproven until the first tag. No workflow_dispatch is added on purpose:
+  # TAG comes from the release event and a manual run would package with an
+  # empty TAG. First tag run is the proof; watch it, then delete this note.
   gui-macos:
     name: GUI archive (macOS)
     runs-on: macos-latest
