@@ -267,10 +267,10 @@ grep -n "version = " Cargo.toml          # 0.0.0 placeholder の確認
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動検証（単体/統合/e2e-gui + gate）で pin され
+- [x] 全 BDD シナリオが自動検証（単体/統合/e2e-gui + gate）で pin され
       グリーン
-- [ ] 受け入れ基準に証拠（コミットハッシュ・コマンド出力）が記入済み
-- [ ] コードレビュー完了（タスクレビュー + ブランチ全体レビュー）
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（gui.md / architecture.md / spec-sync /
+- [x] 受け入れ基準に証拠（コミットハッシュ・コマンド出力）が記入済み
+- [x] コードレビュー完了（タスクレビュー + ブランチ全体レビュー）
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（gui.md / architecture.md / spec-sync /
       README 両言語 / CHANGELOG）

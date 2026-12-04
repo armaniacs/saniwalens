@@ -73,21 +73,21 @@ Scenario: CSP の妥協理由が残る
 
 ## 受け入れ基準
 
-- [ ] S1: `scripts/install-gui.sh` が `APPDIR` 空文字（および `/` 単独）を
+- [x] S1: `scripts/install-gui.sh` が `APPDIR` 空文字（および `/` 単独）を
   拒否する。拒否は組立・削除の前に exit 2 で行う。
   既存の e2e-gui.sh check 8（staged round-trip）は無退行
   （証拠: テスト名または実行結果の要約）
-- [ ] S2: `ci.yml` の macOS 枝の `bash -n` 引数に
+- [x] S2: `ci.yml` の macOS 枝の `bash -n` 引数に
   `scripts/install-gui.sh` が追加される（証拠: diff）
-- [ ] S3: `release.yml` に `workflow_dispatch` が足されるか、
+- [x] S3: `release.yml` に `workflow_dispatch` が足されるか、
   足さない場合は「初回タグで実証」の旨が台帳またはコメントに残る。
   SHA256SUMS 集約（`saniwalens-gui-*.zip` 含む）の現行形は維持する
   （証拠: diff または台帳行）
-- [ ] S6: `docs/specs/gui.md` に `style-src 'unsafe-inline'` の理由が
+- [x] S6: `docs/specs/gui.md` に `style-src 'unsafe-inline'` の理由が
   1-3 行で追記される（証拠: diff）
-- [ ] CP932 ゲート対象（docs / pbi の ja 文字）が clean
+- [x] CP932 ゲート対象（docs / pbi の ja 文字）が clean
   （証拠: スキャン結果の要約）
-- [ ] `cargo test --workspace` 無退行（Rust 変更なしのため影響なしの
+- [x] `cargo test --workspace` 無退行（Rust 変更なしのため影響なしの
   確認に留める）（証拠: 実行結果の要約）
 
 ## テスト戦略（t_wadaスタイル）
@@ -165,8 +165,8 @@ grep -n "csp\|CSP\|unsafe" docs/specs/gui.md gui/src-tauri/tauri.conf.json
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが実行証拠（手動実証の記録を含む）として担保されている
-- [ ] `bash -n` 3 ファイル / `e2e-gui.sh` 8/8 が緑
-- [ ] コードレビュー完了（タスクレビュー 1 回で可。tiny のため全体レビューは不要）
-- [ ] CP932 スキャン clean
-- [ ] backlog 00 の順位表に本 PBI の行を追加し、状態を完了へ更新済み
+- [x] 全 BDD シナリオが実行証拠（手動実証の記録を含む）として担保されている
+- [x] `bash -n` 3 ファイル / `e2e-gui.sh` 8/8 が緑
+- [x] コードレビュー完了（タスクレビュー 1 回で可。tiny のため全体レビューは不要）
+- [x] CP932 スキャン clean
+- [x] backlog 00 の順位表に本 PBI の行を追加し、状態を完了へ更新済み

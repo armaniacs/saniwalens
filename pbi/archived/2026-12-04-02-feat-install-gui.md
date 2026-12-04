@@ -39,18 +39,18 @@ Scenario: 非 macOS では明示 skip する
 ```
 
 ## 受け入れ基準
-- [ ] `scripts/install-gui.sh`（`install` / `uninstall` の 2 モード、
+- [x] `scripts/install-gui.sh`（`install` / `uninstall` の 2 モード、
   `APPDIR` 既定 `$HOME/Applications` と `DESTDIR` を既存 `install` と同型で
   受け取る、非 Darwin は明示 skip + exit 0、バンドル複製は `ditto`）がある
-- [ ] Makefile に `install-gui` / `uninstall-gui` を追加する。既存ターゲット
+- [x] Makefile に `install-gui` / `uninstall-gui` を追加する。既存ターゲット
   （`install` / `uninstall` / `check` / `test` 含む）の意味は不変。
   `make help` に 2 ターゲットが載る
-- [ ] justfile に同語彙の 2 レシピを追加する（既存レシピ無変更）
-- [ ] `e2e-gui.sh` に check 8（staged install → 実行バンドル検証 →
+- [x] justfile に同語彙の 2 レシピを追加する（既存レシピ無変更）
+- [x] `e2e-gui.sh` に check 8（staged install → 実行バンドル検証 →
   uninstall → 消失検証の round-trip）を追加する
-- [ ] README.md / README.ja.md の GUI 節のソースビルドの段落に
+- [x] README.md / README.ja.md の GUI 節のソースビルドの段落に
   `make install-gui` / `make uninstall-gui` を追記する（ja は CP932 内）
-- [ ] `make help` と `just --list`（just があれば。無ければ静的照合）で
+- [x] `make help` と `just --list`（just があれば。無ければ静的照合）で
   新ターゲットが見える
 
 ## テスト戦略（t_wadaスタイル）
