@@ -50,6 +50,19 @@ jobs:
         if: runner.os == 'Windows'
       - run: cargo clippy --all-targets --all-features -- -D warnings
         if: runner.os == 'Windows'
+      # The GUI crate compiles only where its webview stack exists, so Linux
+      # stays core-only above (no WebKitGTK needed). macOS supplements the nix
+      # gate with a workspace clippy and the static frontend gates.
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'macOS'
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'macOS'
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+        if: runner.os == 'macOS'
+      - run: node --check gui/dist/app.js && bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+        if: runner.os == 'macOS'
 
   test:
     name: test
@@ -78,8 +91,20 @@ jobs:
       # runner's native toolchain — no extra setup on any OS.
       - run: nix develop -c just test
         if: runner.os != 'Windows'
-      - run: cargo test --locked
+      # Windows gains --workspace now that the GUI crate exists: it compiles
+      # there (WebView2 ships with the runner), which the root scope alone no
+      # longer covers.
+      - run: cargo test --workspace --locked
         if: runner.os == 'Windows'
+      # macOS runs the workspace test on the plain stable toolchain next to the
+      # nix path (which stays root-scoped, like Linux). The GUI crate needs its
+      # platform webview, so Linux is the one OS this step is skipped on.
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'macOS'
+      - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'macOS'
+      - run: cargo test --workspace --locked
+        if: runner.os == 'macOS'
 
   # Dependency policy in one job: advisories (RUSTSEC) and licenses from the
   # single `deny.toml`, so cargo-audit would only re-scan advisories (PBI 01).
