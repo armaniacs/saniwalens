@@ -2,24 +2,721 @@
 //! `saniwalens` library crate (`docs/specs/gui.md`). The window-facing logic
 //! lives here so unit tests can run without a display; `main.rs` is a shell
 //! that only calls [`run`].
+//!
+//! Invariants (the backend contract): every blocking piece — store opens,
+//! the analyze run, payload builds — runs inside
+//! `tauri::async_runtime::spawn_blocking` and the async command only joins
+//! it; long work emits `saniwalens://progress` frames with `&'static str`
+//! stages; all errors become user-facing strings through the one
+//! [`format_gui_error`] helper; OS-specific behavior sits behind
+//! `#[cfg(target_os = ...)]`.
 
-// The IPC commands (next task) import the library through this re-export, so
-// the dependency is consumed by the crate itself, not only by its tests.
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use saniwalens::adapter::harness::{AnalyzeStats, Harness};
+use saniwalens::cli::run_analyze_with_progress;
+use saniwalens::cli::views::doctor::{DoctorPayload, GlobalFindingsPayload, build_doctor_payload};
+use saniwalens::cli::views::inventory::{InventoryPayload, build_inventory_payload};
+use saniwalens::cli::views::usage::{UsagePayload, UsageTokensPayload, build_usage_payload};
+use saniwalens::cli::views::waste::{UnknownLoadModesPayload, WastePayload, build_waste_payload};
+use saniwalens::cli::window::window_meta;
+use saniwalens::core::optimize::AdvisorLanguage;
+use saniwalens::core::period::TimeRange;
+use saniwalens::core::progress::{ProgressSink, ProgressUpdate};
+use saniwalens::core::scope::ScopeFilter;
+use saniwalens::core::subagent::SplitCoverage;
+use saniwalens::session::{Session, guard_harness};
+use saniwalens::session_env::{
+    EnvRoots, SessionEnv, env_roots, home_dir, process_locale_language, resolve_cli_with_language,
+};
+use saniwalens::store::{OpenMode, Store};
+use saniwalens::time::now_epoch_secs;
+use saniwalens::web::config_db_for_harness;
+use saniwalens::web::query::{parse_scope_param, parse_window_params_at};
+use serde::Serialize;
+use tauri::Emitter;
+
+// The commands import the library directly, and this re-export keeps the
+// dependency consumed as a deliberate public surface (Task 1's shape).
 pub use saniwalens;
 
-/// Build the Tauri app and run its event loop. IPC commands land with the
-/// next slice's task; this is the workspace skeleton the rest hangs from.
+/// The event channel the window subscribes to for analyze progress.
+const PROGRESS_EVENT: &str = "saniwalens://progress";
+
+/// The one place a library error becomes a user-facing GUI message. Every
+/// command's `Err(String)` flows through here — never a per-command
+/// re-wording — so the context label and the error chain render uniformly.
+fn format_gui_error(context: &str, err: impl std::fmt::Display) -> String {
+    format!("{context}: {err:#}")
+}
+
+/// One-analyze-at-a-time: the same spirit as the web's in-flight guard,
+/// held in [`GuiState`] and flipped by the `run_analyze` command. A plain
+/// [`AtomicBool`]: `try_begin` wins for exactly one caller until `end`.
+#[derive(Debug, Default)]
+pub struct AnalyzeGuard(AtomicBool);
+
+impl AnalyzeGuard {
+    /// Claim the single analyze slot; `true` means this caller owns it.
+    fn try_begin(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+
+    /// Release the slot.
+    fn end(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// State shared with the commands. Managed behind an `Arc` so the blocking
+/// task reaches the guard while the command's `State` borrow ends.
+#[derive(Debug, Default)]
+pub struct GuiState {
+    analyze_running: AnalyzeGuard,
+}
+
+/// One frame of analyze progress on `saniwalens://progress`. `stage` is a
+/// fixed `&'static str` from the library's own wire vocabulary
+/// (`Stage::wire_name`) plus the terminal `done` / `failed` markers, so the
+/// window's i18n keys never depend on message strings.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressEvent {
+    pub stage: &'static str,
+    pub done: Option<usize>,
+    pub total: Option<usize>,
+    pub message: Option<String>,
+}
+
+impl ProgressEvent {
+    /// The frame a library report becomes: the stage's wire name plus the
+    /// counted numbers when the stage counts.
+    fn from_update(update: &ProgressUpdate) -> Self {
+        Self {
+            stage: update.stage.wire_name(),
+            done: update.done,
+            total: update.total,
+            message: update.detail.clone(),
+        }
+    }
+
+    /// The terminal frame the command emits after joining the blocking task.
+    fn terminal(stage: &'static str) -> Self {
+        Self {
+            stage,
+            done: None,
+            total: None,
+            message: None,
+        }
+    }
+}
+
+/// Forward library progress reports to the window. Lives inside the blocking
+/// task; a failed emit is dropped — progress is best-effort, the returned
+/// [`AnalyzeOutcome`] is authoritative.
+struct EmitProgress {
+    app: tauri::AppHandle,
+}
+
+impl ProgressSink for EmitProgress {
+    fn report(&self, update: ProgressUpdate) {
+        let _ = self
+            .app
+            .emit(PROGRESS_EVENT, ProgressEvent::from_update(&update));
+    }
+}
+
+/// Which view `get_view` serves — the same vocabulary as `/api/views/*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewName {
+    Doctor,
+    Waste,
+    Inventory,
+    Usage,
+}
+
+impl ViewName {
+    /// Lowercase names only, exactly the web route segments; anything else
+    /// fails naming the vocabulary, as every web parse error does.
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "doctor" => Ok(Self::Doctor),
+            "waste" => Ok(Self::Waste),
+            "inventory" => Ok(Self::Inventory),
+            "usage" => Ok(Self::Usage),
+            other => Err(format_gui_error(
+                "parse view",
+                format!("unknown view '{other}' (doctor | waste | inventory | usage)"),
+            )),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Doctor => "doctor",
+            Self::Waste => "waste",
+            Self::Inventory => "inventory",
+            Self::Usage => "usage",
+        }
+    }
+}
+
+/// Treat absent and empty-string IPC args alike — the `non_empty_param`
+/// rule the web query parser applies.
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// `last` / `since` / `until` at an explicit clock: the same
+/// [`parse_window_params_at`] the web handlers run, fed from the discrete
+/// IPC args so the window vocabulary has exactly one definition.
+fn window_from_parts(
+    last: Option<&str>,
+    since: Option<&str>,
+    until: Option<&str>,
+    now_epoch_secs: i64,
+) -> Result<TimeRange, String> {
+    let mut params = BTreeMap::new();
+    for (key, value) in [("last", last), ("since", since), ("until", until)] {
+        if let Some(value) = non_empty(value) {
+            params.insert(key.to_string(), value.to_string());
+        }
+    }
+    parse_window_params_at(&params, now_epoch_secs)
+        .map_err(|err| format_gui_error("parse window", err))
+}
+
+/// `scope` at the web's vocabulary: absent/empty is `All`, anything else
+/// must parse as `global | project | project:<slug>`.
+fn scope_from_parts(scope: Option<&str>) -> Result<ScopeFilter, String> {
+    let mut params = BTreeMap::new();
+    if let Some(value) = non_empty(scope) {
+        params.insert("scope".to_string(), value.to_string());
+    }
+    parse_scope_param(&params).map_err(|err| format_gui_error("parse scope", err))
+}
+
+/// `harness` arg: absent/empty means the resolved default; otherwise the
+/// value must name a harness, with the registry's own hint vocabulary.
+fn harness_from_parts(value: Option<&str>, default: Harness) -> Result<Harness, String> {
+    match non_empty(value) {
+        None => Ok(default),
+        Some(v) => Harness::parse(v).ok_or_else(|| {
+            format_gui_error(
+                "parse harness",
+                format!("unknown harness '{v}' ({})", Harness::label_list()),
+            )
+        }),
+    }
+}
+
+/// The parsed `get_view` request, owning its strings so it can cross into
+/// the blocking task.
+#[derive(Debug)]
+struct ViewParams {
+    view: ViewName,
+    harness: Option<String>,
+    scope: ScopeFilter,
+    window: TimeRange,
+}
+
+/// Pure translation of the discrete IPC args into the web query vocabulary:
+/// the same parsers `/api/views/*` runs, so an unknown value fails with the
+/// web's message shape.
+fn parse_view_params(
+    view: &str,
+    harness: Option<&str>,
+    scope: Option<&str>,
+    last: Option<&str>,
+    since: Option<&str>,
+    until: Option<&str>,
+    now_epoch_secs: i64,
+) -> Result<ViewParams, String> {
+    Ok(ViewParams {
+        view: ViewName::parse(view)?,
+        harness: non_empty(harness).map(str::to_string),
+        scope: scope_from_parts(scope)?,
+        window: window_from_parts(last, since, until, now_epoch_secs)?,
+    })
+}
+
+/// Harness options exactly as `GET /api/meta` lists them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessOptionPayload {
+    pub id: &'static str,
+    pub display_name: &'static str,
+}
+
+/// The registry, in canonical order — the same list the web meta serves.
+fn harness_options() -> Vec<HarnessOptionPayload> {
+    Harness::ALL
+        .iter()
+        .map(|h| HarnessOptionPayload {
+            id: h.label(),
+            display_name: h.display_name(),
+        })
+        .collect()
+}
+
+/// The GUI-shaped counterpart of `GET /api/meta`: the same harness list,
+/// default harness, store path and counters, resolved language — without
+/// the web-only fields (profiles, capabilities, health, running jobs).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetaPayload {
+    pub harness: &'static str,
+    pub available_harnesses: Vec<HarnessOptionPayload>,
+    pub store_path: String,
+    pub store_exists: bool,
+    pub analyzed_at: Option<String>,
+    pub session_count: i64,
+    pub project_count: i64,
+    pub language: &'static str,
+}
+
+/// The hermetic [`SessionEnv`] for the live roots — the same build site the
+/// CLI prologue and the web server use, so a `HOME`/XDG override behaves
+/// identically everywhere.
+fn session_env_of(roots: &EnvRoots) -> SessionEnv<'_> {
+    SessionEnv {
+        state_home: roots.state_home.as_deref(),
+        home: home_dir(),
+        config_home: roots.config_home.as_deref(),
+    }
+}
+
+/// Open the resolved store read-only when it exists; a missing store is the
+/// clean empty state — never an error, never a materialization. The GUI only
+/// reads, so the web's `store_not_found` guard (which prevents a switched
+/// harness from materializing a surprising store under a configured `db`)
+/// has no write here to prevent.
+fn open_store_readonly(harness: &Harness, db_path: &Path) -> Result<Option<Store>, String> {
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    let store = Store::open(db_path, OpenMode::ReadOnly)
+        .map_err(|err| format_gui_error("open store", err))?;
+    guard_harness(&store, harness, db_path).map_err(|err| format_gui_error("open store", err))?;
+    Ok(Some(store))
+}
+
+/// Assemble [`MetaPayload`] from the same parts as `GET /api/meta`, at the
+/// caller's environment and locale vote (tests pass synthetic ones).
+fn meta_payload(env: &SessionEnv, locale: Option<AdvisorLanguage>) -> Result<MetaPayload, String> {
+    let resolved = resolve_cli_with_language(None, None, None, locale, env)
+        .map_err(|err| format_gui_error("resolve config", err))?;
+    let harness = resolved.harness;
+    // The config file's `db` names one harness's store file; a switched
+    // harness resolves its own default file, exactly as the web does.
+    let config_db = config_db_for_harness(harness, harness, resolved.config_db.as_deref());
+    let db_path = Session::resolve_frozen_path(&harness, None, config_db, env)
+        .map_err(|err| format_gui_error("resolve store path", err))?;
+    let store = open_store_readonly(&harness, &db_path)?;
+    let (store_exists, analyzed_at, session_count, project_count) = match &store {
+        Some(store) => {
+            let analyzed_at = store
+                .meta("analyzed_at")
+                .map_err(|err| format_gui_error("read store meta", err))?;
+            let (session_count, project_count) = store
+                .session_stats(TimeRange::ALL)
+                .map_err(|err| format_gui_error("read store stats", err))?;
+            (true, analyzed_at, session_count, project_count)
+        }
+        None => (false, None, 0, 0),
+    };
+    Ok(MetaPayload {
+        harness: harness.label(),
+        available_harnesses: harness_options(),
+        store_path: db_path.display().to_string(),
+        store_exists,
+        analyzed_at,
+        session_count,
+        project_count,
+        language: resolved.language.label(),
+    })
+}
+
+/// The GUI-shaped view response: the web handlers' envelope fields around
+/// the exact payload `build_*_payload` assembles, serialized to JSON for
+/// the IPC bridge.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewPayload {
+    pub view: &'static str,
+    pub harness: &'static str,
+    pub store_exists: bool,
+    pub empty: bool,
+    pub session_count: i64,
+    pub project_count: i64,
+    pub payload: serde_json::Value,
+}
+
+/// Serialize one typed payload, mapped through [`format_gui_error`].
+fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|err| format_gui_error("serialize view", err))
+}
+
+/// Build one view's payload JSON plus its `empty` flag, on the same builder
+/// calls the web handlers make. Doctor's emptiness is the session count
+/// (its payload is scope-shaped, not row-shaped), matching `handle_doctor`.
+fn build_view(
+    view: ViewName,
+    store: &Store,
+    filter: &ScopeFilter,
+    window: TimeRange,
+    session_count: i64,
+) -> Result<(serde_json::Value, bool), String> {
+    Ok(match view {
+        ViewName::Doctor => {
+            let payload = build_doctor_payload(store, filter, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, session_count == 0)
+        }
+        ViewName::Waste => {
+            let assembly = build_waste_payload(store, filter, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (
+                to_json(&assembly.payload)?,
+                assembly.payload.wedges.is_empty(),
+            )
+        }
+        ViewName::Inventory => {
+            let assembly = build_inventory_payload(store, filter, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&assembly.payload)?, assembly.is_empty)
+        }
+        ViewName::Usage => {
+            let payload = build_usage_payload(store, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (
+                to_json(&payload)?,
+                payload.skills.is_empty()
+                    && payload.agents.is_empty()
+                    && payload.tokens.sub_tokens == 0,
+            )
+        }
+    })
+}
+
+/// The store-less default payloads, mirroring each web handler's `None` arm:
+/// `store_exists: false` never invents rows, and the `window` object still
+/// reflects the requested window.
+fn empty_view_json(view: ViewName, filter: &ScopeFilter, window: TimeRange) -> serde_json::Value {
+    let value = match view {
+        ViewName::Doctor => serde_json::to_value(DoctorPayload {
+            global: filter
+                .includes_global()
+                .then(GlobalFindingsPayload::default),
+            projects: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Waste => serde_json::to_value(WastePayload {
+            wedges: Vec::new(),
+            unknown_load_modes: UnknownLoadModesPayload {
+                count: 0,
+                labels: Vec::new(),
+            },
+            unresolved_rules: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Inventory => serde_json::to_value(InventoryPayload {
+            surfaces: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Usage => serde_json::to_value(UsagePayload {
+            tokens: UsageTokensPayload {
+                main_out: 0,
+                sub_tokens: 0,
+                sub_agents: 0,
+            },
+            agent_split: SplitCoverage::default(),
+            agents: Vec::new(),
+            skills: Vec::new(),
+            window: window_meta(window),
+        }),
+    };
+    value.unwrap_or(serde_json::Value::Null)
+}
+
+/// Assemble one view response with or without a store — the web handlers'
+/// match shape, shipping JSON instead of a per-view typed envelope.
+fn view_payload(
+    view: ViewName,
+    harness: Harness,
+    filter: &ScopeFilter,
+    window: TimeRange,
+    store: Option<&Store>,
+) -> Result<ViewPayload, String> {
+    match store {
+        Some(store) => {
+            let (session_count, project_count) = store
+                .session_stats(window)
+                .map_err(|err| format_gui_error("read store stats", err))?;
+            let (payload, empty) = build_view(view, store, filter, window, session_count)?;
+            Ok(ViewPayload {
+                view: view.label(),
+                harness: harness.label(),
+                store_exists: true,
+                empty,
+                session_count,
+                project_count,
+                payload,
+            })
+        }
+        None => Ok(ViewPayload {
+            view: view.label(),
+            harness: harness.label(),
+            store_exists: false,
+            empty: true,
+            session_count: 0,
+            project_count: 0,
+            payload: empty_view_json(view, filter, window),
+        }),
+    }
+}
+
+/// The `run_analyze` result: the IPC surface always answers (the window is
+/// already open when it runs), so a failure is a `false` outcome carrying
+/// the [`format_gui_error`] wording, not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzeOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub store_path: String,
+    pub stats: Option<AnalyzeStats>,
+    pub error: Option<String>,
+}
+
+/// Map the analyze result into the outcome — pure so the shape is pinned
+/// without a window (generic over the error's `Display`; the live caller
+/// passes the library's `anyhow::Error`).
+fn analyze_outcome<E: std::fmt::Display>(
+    harness: Harness,
+    store_path: &Path,
+    result: &Result<AnalyzeStats, E>,
+) -> AnalyzeOutcome {
+    let (ok, stats, error) = match result {
+        Ok(stats) => (true, Some(*stats), None),
+        Err(err) => (false, None, Some(format_gui_error("run analyze", err))),
+    };
+    AnalyzeOutcome {
+        ok,
+        already_running: false,
+        harness: harness.label(),
+        store_path: store_path.display().to_string(),
+        stats,
+        error,
+    }
+}
+
+/// The busy outcome when the guard is already held. `store_path` stays
+/// empty: nothing was resolved and nothing ran.
+fn analyze_outcome_busy(harness: Harness) -> AnalyzeOutcome {
+    AnalyzeOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        store_path: String::new(),
+        stats: None,
+        error: Some("analyze is already running".to_string()),
+    }
+}
+
+/// The store's recorded input root, best-effort — the same lookup the web
+/// worker makes, so a re-analyze reads the same transcripts the store was
+/// built from. `None` lets the harness fall back to its default root.
+fn projects_dir_best_effort(db_path: &Path) -> Option<PathBuf> {
+    if !db_path.exists() {
+        return None;
+    }
+    let store = Store::open(db_path, OpenMode::ReadOnly).ok()?;
+    store.meta("projects_dir").ok()?.map(PathBuf::from)
+}
+
+/// The version badge, from the same stamp the CLI prints.
+#[tauri::command]
+fn get_app_version() -> String {
+    saniwalens::version().to_string()
+}
+
+/// The meta payload, assembled on the blocking pool: the config file and
+/// the store reads are I/O, so they never touch the UI thread.
+#[tauri::command]
+async fn get_meta() -> Result<MetaPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        meta_payload(&env, process_locale_language())
+    })
+    .await
+    .map_err(|err| format_gui_error("load meta", err))?
+}
+
+/// Run one analyze for the requested (or resolved default) harness on the
+/// blocking pool, forwarding the library's stage reports as
+/// `saniwalens://progress` frames and one terminal frame after joining.
+#[tauri::command]
+async fn run_analyze(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+) -> Result<AnalyzeOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let harness = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        let config_db =
+            config_db_for_harness(harness, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&harness, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        if !gui.analyze_running.try_begin() {
+            return Ok(analyze_outcome_busy(harness));
+        }
+        let sink = EmitProgress {
+            app: emitter.clone(),
+        };
+        // The same guard-then-analyze entry the web jobs run, with the
+        // store's recorded input root when it has one.
+        let projects = projects_dir_best_effort(&db_path);
+        let result = run_analyze_with_progress(&harness, projects, &db_path, &sink);
+        gui.analyze_running.end();
+        let outcome = analyze_outcome(harness, &db_path, &result);
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("run analyze", err))?
+}
+
+/// One view's payload, built on the blocking pool with the same parameter
+/// semantics as `/api/views/*`.
+#[tauri::command]
+async fn get_view(
+    view: String,
+    harness: Option<String>,
+    scope: Option<String>,
+    last: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+) -> Result<ViewPayload, String> {
+    let parsed = parse_view_params(
+        &view,
+        harness.as_deref(),
+        scope.as_deref(),
+        last.as_deref(),
+        since.as_deref(),
+        until.as_deref(),
+        now_epoch_secs(),
+    )?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(parsed.harness.as_deref(), resolved.harness)?;
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        let store = open_store_readonly(&target, &db_path)?;
+        view_payload(
+            parsed.view,
+            target,
+            &parsed.scope,
+            parsed.window,
+            store.as_ref(),
+        )
+    })
+    .await
+    .map_err(|err| format_gui_error("load view", err))?
+}
+
+/// The per-OS reveal command: `open -R` on macOS, `explorer /select,` on
+/// Windows, nothing elsewhere (cfg'd, per the backend contract).
+fn reveal_argv(path: &str) -> Option<(&'static str, Vec<String>)> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(("open", vec!["-R".to_string(), path.to_string()]))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Some(("explorer", vec![format!("/select,{path}")]))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Validate and name the reveal command — pure, so the platform branches
+/// are testable without spawning anything.
+fn reveal_target(path: &str) -> Result<(&'static str, Vec<String>), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(format_gui_error("reveal store", "path is empty"));
+    }
+    reveal_argv(trimmed)
+        .ok_or_else(|| format_gui_error("reveal store", "not supported on this platform"))
+}
+
+/// Reveal the store file in the platform's file manager.
+#[tauri::command]
+fn reveal_store(path: String) -> Result<(), String> {
+    let (program, args) = reveal_target(&path)?;
+    let status = std::process::Command::new(program)
+        .args(&args)
+        .status()
+        .map_err(|err| format_gui_error("reveal store", err))?;
+    if !status.success() {
+        return Err(format_gui_error(
+            "reveal store",
+            format!("{program} exited with {status}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Build the Tauri app and run its event loop: the five IPC commands and
+/// the shared state holding the analyze guard — the window logic lives in
+/// the frontend.
 pub fn run() {
     tauri::Builder::default()
+        .manage(Arc::new(GuiState::default()))
+        .invoke_handler(tauri::generate_handler![
+            get_app_version,
+            get_meta,
+            run_analyze,
+            get_view,
+            reveal_store,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use saniwalens::core::progress::Stage;
+    use saniwalens::session_env::parse_harness;
+
+    /// A fixed clock inside the calendar, for deterministic window parsing.
+    const NOW: i64 = 1_767_225_600;
+
     /// Task 1's deliverable pinned from the consumer side: every seam the GUI
-    /// backend will call is reachable from outside the library crate, with
-    /// the same parameter vocabulary the web API serves.
+    /// backend calls is reachable from outside the library crate, with the
+    /// same parameter vocabulary the web API serves.
     #[test]
     fn library_seams_are_reachable_from_outside_the_crate() {
         assert!(!saniwalens::version().is_empty());
@@ -33,5 +730,328 @@ mod tests {
         let scope = saniwalens::web::query::parse_scope_param(&params).expect("scope parses");
         assert_eq!(scope, saniwalens::core::scope::ScopeFilter::Global);
         assert_eq!(saniwalens::adapter::harness::Harness::ALL.len(), 3);
+    }
+
+    #[test]
+    fn view_name_parses_the_four_views_and_rejects_the_rest() {
+        for (value, label) in [
+            ("doctor", "doctor"),
+            ("waste", "waste"),
+            ("inventory", "inventory"),
+            ("usage", "usage"),
+        ] {
+            let view = ViewName::parse(value).expect("known view parses");
+            assert_eq!(view.label(), label);
+        }
+        // Lowercase-only, exactly the web route segments.
+        assert!(ViewName::parse("Doctor").is_err());
+        let err = ViewName::parse("settings").expect_err("unknown view fails");
+        assert!(err.contains("unknown view 'settings'"), "was: {err}");
+        assert!(
+            err.contains("doctor | waste | inventory | usage"),
+            "was: {err}"
+        );
+    }
+
+    #[test]
+    fn window_parts_default_to_all_and_bound_a_last_span() {
+        let all = window_from_parts(None, None, None, NOW).expect("no args is ALL");
+        assert!(all.is_all());
+
+        let window = window_from_parts(Some("7d"), None, None, NOW).expect("last parses");
+        assert!(!window.is_all());
+        assert_eq!(window.end, Some(NOW));
+
+        // `--last` is exclusive of since/until, the library's own rule.
+        let err = window_from_parts(Some("7d"), Some("2026-01-01"), None, NOW)
+            .expect_err("last + since fails");
+        assert!(err.contains("cannot be combined"), "was: {err}");
+
+        let err = window_from_parts(Some("bogus"), None, None, NOW).expect_err("bad span fails");
+        assert!(err.starts_with("parse window: "), "was: {err}");
+    }
+
+    #[test]
+    fn scope_parts_default_to_all_and_pin_the_vocabulary() {
+        assert_eq!(
+            scope_from_parts(None).expect("absent is All"),
+            ScopeFilter::All
+        );
+        assert_eq!(
+            scope_from_parts(Some("")).expect("empty is All"),
+            ScopeFilter::All
+        );
+        assert_eq!(
+            scope_from_parts(Some("global")).expect("global parses"),
+            ScopeFilter::Global
+        );
+        let project = scope_from_parts(Some("project:foo")).expect("project scope parses");
+        assert!(!project.includes_global());
+        let err = scope_from_parts(Some("bogus")).expect_err("unknown scope fails");
+        assert!(err.contains("unknown scope 'bogus'"), "was: {err}");
+        assert!(
+            err.contains("global | project | project:<slug>"),
+            "was: {err}"
+        );
+    }
+
+    #[test]
+    fn harness_parts_default_and_reject_with_the_registry_hint() {
+        assert_eq!(
+            harness_from_parts(None, Harness::Kilocode).expect("absent is the default"),
+            Harness::Kilocode
+        );
+        assert_eq!(
+            harness_from_parts(Some(""), Harness::Claude).expect("empty is the default"),
+            Harness::Claude
+        );
+        assert_eq!(
+            harness_from_parts(Some("opencode"), Harness::Claude).expect("named harness parses"),
+            Harness::Opencode
+        );
+        let err =
+            harness_from_parts(Some("bogus"), Harness::Claude).expect_err("unknown harness fails");
+        assert!(err.contains("unknown harness 'bogus'"), "was: {err}");
+        assert!(err.contains("claude | opencode | kilocode"), "was: {err}");
+    }
+
+    #[test]
+    fn parse_view_params_translates_the_whole_request() {
+        let parsed = parse_view_params(
+            "doctor",
+            Some("opencode"),
+            Some("global"),
+            Some("7d"),
+            None,
+            None,
+            NOW,
+        )
+        .expect("valid request parses");
+        assert_eq!(parsed.view, ViewName::Doctor);
+        assert_eq!(parsed.harness.as_deref(), Some("opencode"));
+        assert_eq!(parsed.scope, ScopeFilter::Global);
+        assert!(!parsed.window.is_all());
+
+        let err = parse_view_params("settings", None, None, None, None, None, NOW)
+            .expect_err("unknown view fails");
+        assert!(err.contains("unknown view"), "was: {err}");
+    }
+
+    #[test]
+    fn format_gui_error_joins_context_and_the_error_chain() {
+        assert_eq!(
+            format_gui_error("open store", "not found"),
+            "open store: not found"
+        );
+        // The library's own error type rides through with its message.
+        let err = parse_harness(Some("auto")).expect_err("unknown harness fails");
+        let message = format_gui_error("resolve harness", err);
+        assert!(
+            message.starts_with("resolve harness: unknown --harness 'auto'"),
+            "was: {message}"
+        );
+    }
+
+    #[test]
+    fn analyze_guard_admits_one_and_blocks_until_released() {
+        let guard = AnalyzeGuard::default();
+        assert!(guard.try_begin(), "the first caller wins the slot");
+        assert!(!guard.try_begin(), "a second caller is refused");
+        guard.end();
+        assert!(guard.try_begin(), "release hands the slot back");
+    }
+
+    #[test]
+    fn analyze_outcome_maps_success_and_failure() {
+        let stats = AnalyzeStats {
+            sessions: 5,
+            skipped: 1,
+            spans_total: 42,
+            surface_count: 7,
+            denials: 0,
+        };
+        // The error type is pinned (not inferred) — an unresolved generic
+        // error sends the trait solver through objc2's recursive blanket
+        // impls and overflows the recursion limit on macOS.
+        let outcome = analyze_outcome(
+            Harness::Claude,
+            Path::new("/tmp/store.db"),
+            &Ok::<_, String>(stats),
+        );
+        assert!(outcome.ok);
+        assert!(!outcome.already_running);
+        assert_eq!(outcome.harness, "claude");
+        assert_eq!(outcome.store_path, "/tmp/store.db");
+        assert_eq!(outcome.stats.map(|s| s.sessions), Some(5));
+        assert!(outcome.error.is_none());
+
+        let outcome = analyze_outcome(
+            Harness::Opencode,
+            Path::new("/tmp/store.db"),
+            &Err(String::from("boom")),
+        );
+        assert!(!outcome.ok);
+        assert_eq!(outcome.error.as_deref(), Some("run analyze: boom"));
+        assert!(outcome.stats.is_none());
+        assert_eq!(outcome.harness, "opencode");
+    }
+
+    #[test]
+    fn analyze_outcome_busy_marks_already_running() {
+        let outcome = analyze_outcome_busy(Harness::Claude);
+        assert!(!outcome.ok);
+        assert!(outcome.already_running);
+        assert!(outcome.store_path.is_empty());
+        assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn progress_event_carries_the_stage_wire_name_and_counts() {
+        let event = ProgressEvent::from_update(&ProgressUpdate::stage(Stage::Prepare));
+        assert_eq!(event.stage, "prepare");
+        assert_eq!(event.done, None);
+        assert_eq!(event.total, None);
+
+        let event = ProgressEvent::from_update(&ProgressUpdate::counted(Stage::Read, 3, 9));
+        assert_eq!(event.stage, "read");
+        assert_eq!(event.done, Some(3));
+        assert_eq!(event.total, Some(9));
+
+        // The wire shape the frontend subscribes to.
+        let json = serde_json::to_value(&event).expect("event serializes");
+        assert_eq!(json["stage"], "read");
+        assert_eq!(json["done"], 3);
+        assert_eq!(json["total"], 9);
+        assert!(json["message"].is_null());
+
+        assert_eq!(ProgressEvent::terminal("done").stage, "done");
+        assert_eq!(ProgressEvent::terminal("failed").stage, "failed");
+    }
+
+    #[test]
+    fn harness_options_list_the_registry_in_canonical_order() {
+        let options = harness_options();
+        assert_eq!(options.len(), 3);
+        assert_eq!(options[0].id, "claude");
+        assert_eq!(options[1].id, "opencode");
+        assert_eq!(options[2].id, "kilocode");
+        for option in &options {
+            assert!(!option.display_name.is_empty());
+        }
+    }
+
+    /// A throwaway root, unique per test process, cleaned by the caller.
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("saniwalens-gui-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp root");
+        dir
+    }
+
+    #[test]
+    fn meta_payload_resolves_the_defaults_in_a_hermetic_env() {
+        let state = temp_root("meta-default-state");
+        let config = temp_root("meta-default-config");
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: None,
+            config_home: Some(&config),
+        };
+        let meta = meta_payload(&env, None).expect("meta assembles without any store");
+        assert_eq!(meta.harness, "claude");
+        assert_eq!(meta.language, "en");
+        assert_eq!(meta.available_harnesses.len(), 3);
+        // A missing store is the clean empty state, never an error.
+        assert!(!meta.store_exists);
+        assert!(meta.analyzed_at.is_none());
+        assert_eq!(meta.session_count, 0);
+        assert_eq!(meta.project_count, 0);
+        // The store resolves under the caller's state root, not the live one.
+        assert!(
+            meta.store_path
+                .starts_with(state.display().to_string().as_str()),
+            "was: {}",
+            meta.store_path
+        );
+        assert!(meta.store_path.ends_with(".db"), "was: {}", meta.store_path);
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn meta_payload_reads_the_config_files_harness_and_language() {
+        let state = temp_root("meta-config-state");
+        let config = temp_root("meta-config-config");
+        let dir = config.join("saniwalens");
+        std::fs::create_dir_all(&dir).expect("create config dir");
+        std::fs::write(
+            dir.join("config.toml"),
+            "default_harness = \"opencode\"\nlanguage = \"ja\"\n",
+        )
+        .expect("write config file");
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: None,
+            config_home: Some(&config),
+        };
+        let meta = meta_payload(&env, None).expect("meta assembles with a config file");
+        assert_eq!(meta.harness, "opencode");
+        assert_eq!(meta.language, "ja");
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn empty_view_json_mirrors_the_web_store_less_arms() {
+        let doctor = empty_view_json(ViewName::Doctor, &ScopeFilter::All, TimeRange::ALL);
+        assert_eq!(doctor["projects"], serde_json::json!([]));
+        assert!(
+            doctor.get("global").is_some(),
+            "All includes the global scope"
+        );
+        assert!(
+            doctor.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        let waste = empty_view_json(ViewName::Waste, &ScopeFilter::All, TimeRange::ALL);
+        assert_eq!(waste["wedges"], serde_json::json!([]));
+        assert_eq!(waste["unknown_load_modes"]["count"], 0);
+        assert_eq!(waste["unresolved_rules"], serde_json::json!([]));
+
+        let inventory = empty_view_json(ViewName::Inventory, &ScopeFilter::All, TimeRange::ALL);
+        assert_eq!(inventory["surfaces"], serde_json::json!([]));
+
+        let usage = empty_view_json(ViewName::Usage, &ScopeFilter::All, TimeRange::ALL);
+        assert_eq!(usage["skills"], serde_json::json!([]));
+        assert_eq!(usage["agents"], serde_json::json!([]));
+        assert_eq!(usage["tokens"]["main_out"], 0);
+        assert_eq!(usage["tokens"]["sub_tokens"], 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reveal_target_names_open_dash_r_on_macos() {
+        let (program, args) = reveal_target("/tmp/store.db").expect("macOS reveals via open -R");
+        assert_eq!(program, "open");
+        assert_eq!(args, vec!["-R".to_string(), "/tmp/store.db".to_string()]);
+        // Surrounding whitespace is trimmed, not revealed literally.
+        let (_, args) = reveal_target("  /tmp/store.db  ").expect("trimmed path reveals");
+        assert_eq!(args, vec!["-R".to_string(), "/tmp/store.db".to_string()]);
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[test]
+    fn reveal_target_reports_unsupported_platforms() {
+        assert!(reveal_target("/tmp/store.db").is_err());
+    }
+
+    #[test]
+    fn reveal_target_rejects_blank_paths_before_touching_the_os() {
+        let err = reveal_target("").expect_err("blank path fails");
+        assert!(err.contains("path is empty"), "was: {err}");
+        let err = reveal_target("   ").expect_err("whitespace path fails");
+        assert!(err.contains("path is empty"), "was: {err}");
     }
 }
