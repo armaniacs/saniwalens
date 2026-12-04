@@ -55,7 +55,8 @@ fn format_gui_error(context: &str, err: impl std::fmt::Display) -> String {
 
 /// One-analyze-at-a-time: the same spirit as the web's in-flight guard,
 /// held in [`GuiState`] and flipped by the `run_analyze` command. A plain
-/// [`AtomicBool`]: `try_begin` wins for exactly one caller until `end`.
+/// [`AtomicBool`]: `try_begin` wins for exactly one caller until `end`,
+/// with [`AnalyzeSlot`] owning the release on drop.
 #[derive(Debug, Default)]
 pub struct AnalyzeGuard(AtomicBool);
 
@@ -68,6 +69,28 @@ impl AnalyzeGuard {
     /// Release the slot.
     fn end(&self) {
         self.0.store(false, Ordering::Release);
+    }
+
+    /// Claim the slot as an RAII owner, released on drop; `None` when
+    /// another analyze still holds it. The drop is the point: a panicking
+    /// blocking task unrolls through it and the slot never leaks.
+    fn try_slot(&self) -> Option<AnalyzeSlot<'_>> {
+        self.try_begin().then_some(AnalyzeSlot { flag: self })
+    }
+}
+
+/// RAII owner of the analyze slot: whatever happens between
+/// [`AnalyzeGuard::try_slot`] and the end of its scope — a result or a
+/// panic unwinding through the blocking task — the `Drop` calls
+/// [`AnalyzeGuard::end`], so a stranded flag can never answer every later
+/// analyze with a stale busy.
+struct AnalyzeSlot<'a> {
+    flag: &'a AnalyzeGuard,
+}
+
+impl Drop for AnalyzeSlot<'_> {
+    fn drop(&mut self) {
+        self.flag.end();
     }
 }
 
@@ -579,17 +602,18 @@ async fn run_analyze(
             config_db_for_harness(harness, resolved.harness, resolved.config_db.as_deref());
         let db_path = Session::resolve_frozen_path(&harness, None, config_db, &env)
             .map_err(|err| format_gui_error("resolve store path", err))?;
-        if !gui.analyze_running.try_begin() {
+        let Some(slot) = gui.analyze_running.try_slot() else {
             return Ok(analyze_outcome_busy(harness));
-        }
+        };
         let sink = EmitProgress {
             app: emitter.clone(),
         };
         // The same guard-then-analyze entry the web jobs run, with the
-        // store's recorded input root when it has one.
+        // store's recorded input root when it has one. The slot releases on
+        // drop, so a panic in the library call cannot strand the flag.
         let projects = projects_dir_best_effort(&db_path);
         let result = run_analyze_with_progress(&harness, projects, &db_path, &sink);
-        gui.analyze_running.end();
+        drop(slot);
         let outcome = analyze_outcome(harness, &db_path, &result);
         let terminal = if outcome.ok { "done" } else { "failed" };
         let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
@@ -859,6 +883,26 @@ mod tests {
         assert!(!guard.try_begin(), "a second caller is refused");
         guard.end();
         assert!(guard.try_begin(), "release hands the slot back");
+    }
+
+    #[test]
+    fn analyze_slot_releases_on_unwind_so_a_panic_cannot_strand_it() {
+        let guard = AnalyzeGuard::default();
+        let panicked = std::panic::catch_unwind(|| {
+            let _slot = guard.try_slot().expect("the first caller owns the slot");
+            assert!(
+                guard.try_slot().is_none(),
+                "a second caller is refused while the slot is held"
+            );
+            // The blocking task dies mid-analyze: the unwind drops `_slot`.
+            panic!("analyze exploded");
+        });
+
+        assert!(panicked.is_err(), "the panic escapes to the JoinError");
+        assert!(
+            guard.try_slot().is_some(),
+            "the unwind released the slot for the next analyze"
+        );
     }
 
     #[test]
