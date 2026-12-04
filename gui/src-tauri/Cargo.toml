@@ -1,0 +1,26 @@
+[package]
+name = "saniwalens-gui"
+# Placeholder, same convention as the root crate: the tags are the record.
+version = "0.0.0"
+edition = "2024"
+description = "Native desktop GUI for saniwalens (Tauri v2, macOS & Windows)"
+license = "MIT"
+repository = "https://github.com/armaniacs/saniwalens"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+saniwalens = { path = "../.." }
+tauri = { version = "2", features = [] }
+
+[lib]
+name = "saniwalens_gui_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saniwalens-gui"
+path = "src/main.rs"
