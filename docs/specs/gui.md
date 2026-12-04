@@ -66,7 +66,7 @@ flowchart LR
     db --> core["pure core + typed view payloads<br/>(core::* ・ cli/views/* ・ WindowMeta)"]
     core --> cli["cli / tui<br/>(tables ・ markdown ・ json)"]
     core --> web["web core<br/>(src/web/{mod,api,auth,http,jobs,query,assets}.rs)"]
-    core --> gui["gui backend<br/>(gui/src-tauri/src/main.rs, thin IPC)"]
+    core --> gui["gui backend<br/>(gui/src-tauri/src/lib.rs, thin IPC)"]
     gui <--> window["native window<br/>(gui/dist ES modules + Tauri IPC)"]
     web <--> http["thin HTTP adapter<br/>(src/web/server.rs / tiny_http)"]
     http <--> browser["local browser<br/>(src/web/assets/* ES modules + SVG)"]
@@ -80,7 +80,7 @@ The same rule as `web.md` applies verbatim: CLI `--format json`, web
 `pub(crate)` today are lifted to `pub` only additively (the `cargo
 semver-checks` gate proves no breaking change), and the web layer keeps its own
 HTTP-shaped response wrappers (`DoctorViewResponse`, …) ― the GUI defines its
-own IPC-shaped equivalents in `main.rs` rather than importing transport types.
+own IPC-shaped equivalents in `lib.rs` rather than importing transport types.
 
 ### Workspace Layout
 
@@ -113,7 +113,7 @@ The root `Cargo.toml` becomes a workspace root:
 | View payloads | `build_*_payload` in `src/cli/views/*` | Lifted additively to `pub` where the GUI consumes them; pure joins stay in `core` (`.claude/rules/pure-join-placement.md`). |
 | Typed errors | the library's `thiserror` enums | Mapped into user-facing messages in one `format_gui_error` helper; never stringly re-invented per command. |
 
-## Tauri Backend Contract (`gui/src-tauri/src/main.rs`)
+## Tauri Backend Contract (`gui/src-tauri/src/lib.rs`, thin `main.rs`)
 
 The backend is deliberately thin: parameter parsing, library calls, and
 event emission. Invariants:
@@ -130,8 +130,9 @@ event emission. Invariants:
 4. **OS-specific behavior behind `#[cfg(target_os = ...)]`.** `reveal_store`
    uses `open -R` on macOS and `explorer /select,` on Windows and returns an
    error string on other targets.
-5. **Backend unit tests live in `main.rs`** covering the IPC DTO → core
-   translation (window parsing, scope parsing, error mapping) with `.expect`
+5. **Backend unit tests live in the `gui` crate's `lib.rs`** (the thin
+   `main.rs` stays attribute-only) covering the IPC DTO → core translation
+   (window parsing, scope parsing, error mapping) with `.expect`
    on the failure paths, so the translation layer is tested without a window.
 
 ### IPC API (Slice 1)
