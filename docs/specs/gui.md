@@ -13,7 +13,7 @@ derive from, so a finding can never say one thing in the terminal and another
 in the window.
 
 This specification defines the design intent and contract for the desktop GUI.
-Code lands in vertical slices (Slice 1 is landed; see the roadmap below);
+Code lands in vertical slices (Slices 1-2 are landed; see the roadmap below);
 existing specs (`architecture.md`, `web.md`, `cli.md`) are updated alongside
 each slice's implementation PR per `.claude/rules/spec-sync.md`.
 
@@ -55,8 +55,11 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
   a resident window. Neither duplicates the other's transport.
 - **Not a hosted or multi-tenant surface.** The window serves the single local
   user and their own stores.
-- **Not a chart engine yet.** Slice 1 ships tables and numeric cards; SVG
-  charts arrive with the web-parity slice that ports them.
+- **Not a chart engine yet.** Slice 1 shipped tables and numeric cards; Slice 2
+  (landed) added the one ported chart so far, the trend previous-vs-current
+  bar chart as inline SVG (`renderTrendChart` in `gui/dist/app.js`,
+  `createElementNS` + `textContent` only). Further charts, if any, arrive
+  through the same design-port idiom.
 
 ## Architecture & Layer Placement
 
@@ -145,7 +148,7 @@ event emission. Invariants:
 | `get_app_version` | `() -> String` | From `saniwalens::version()`. |
 | `get_meta` | `() -> MetaPayload` | Harness options, default harness, store path, `store_exists`, `analyzed_at`, session/project counts, resolved language. GUI-shaped counterpart of `GET /api/meta`. |
 | `run_analyze` | `(harness) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. |
-| `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1; parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
+| `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
 
 A missing store is a **clean empty state, not the web's `store_not_found`
@@ -232,8 +235,14 @@ keeps the deny-checked graph smaller.
   analyze + doctor / waste / inventory / usage views; progress events; en/ja;
   icons, `.app` assembly, e2e script; Makefile targets; CI + release wiring;
   README + CHANGELOG.
-- **Slice 2**: remaining read views (failures, stuck, trend, models, sessions,
-  prompts) and SVG charts ported from the web assets' design.
+- **Slice 2 (landed)**: remaining read views (failures, stuck, trend, models,
+  sessions, prompts) as tables through the same seam/IPC/tab idiom as
+  Slice 1, so all ten views now match the `web` typed payloads; the trend
+  previous-vs-current bar chart ported from the web assets' design as
+  inline SVG (`renderTrendChart`, no library / CDN / build step; hover
+  tooltips, reason text, and ja direction labels deliberately cut); the
+  en/ja dictionary holds 98 keys per language with key symmetry asserted
+  at boot; the CP932 gate's `gui` family floor stands at 135.
 - **Slice 3**: native file dialogs + drag-and-drop (custom harness root
   override), `tauri-plugin-dialog`, and the optimize workflow (plan preview →
   apply with backup) if its UX survives translation from the browser.
