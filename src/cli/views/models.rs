@@ -16,7 +16,7 @@ use super::super::{
 
 /// One main-thread model cost row in [`ModelsPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct ModelMainRowPayload {
+pub struct ModelMainRowPayload {
     pub model: String,
     pub events: i64,
     pub out_tokens: u64,
@@ -24,7 +24,7 @@ pub(crate) struct ModelMainRowPayload {
 
 /// One subagent model cost row in [`ModelsPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct ModelSubagentRowPayload {
+pub struct ModelSubagentRowPayload {
     pub model: String,
     pub runs: i64,
     pub out_tokens: u64,
@@ -32,7 +32,7 @@ pub(crate) struct ModelSubagentRowPayload {
 
 /// Typed payload for `saniwalens models --format json` and `/api/views/models`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct ModelsPayload {
+pub struct ModelsPayload {
     pub main: Vec<ModelMainRowPayload>,
     pub subagents: Vec<ModelSubagentRowPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,7 +40,7 @@ pub(crate) struct ModelsPayload {
 }
 
 /// Assemble the window-filtered per-model cost split payload from the store.
-pub(crate) fn build_models_payload(store: &Store, window: TimeRange) -> Result<ModelsPayload> {
+pub fn build_models_payload(store: &Store, window: TimeRange) -> Result<ModelsPayload> {
     let main = bundle_models(store.model_usage_events(window)?)
         .into_iter()
         .map(|row| ModelMainRowPayload {

@@ -25,7 +25,7 @@ use super::super::{Align, Format, TableSpec, ViewCtx, framed, note, render_view}
 /// explicit where the table's label is terse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Direction {
+pub enum Direction {
     Up,
     Down,
     Same,
@@ -53,7 +53,7 @@ impl Direction {
 /// preamble's sentence, the note, and the JSON all read the same bit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum UnavailableReason {
+pub enum UnavailableReason {
     NoBaseline,
     NotApplicable,
 }
@@ -86,7 +86,7 @@ fn direction_between<T: PartialOrd>(previous: T, current: T) -> Direction {
 /// form; the delta is `None` exactly when the comparison cannot be made, and
 /// `reason` is `Some` exactly then.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct Metric<T> {
+pub struct Metric<T> {
     pub previous: T,
     pub current: T,
     pub delta: Option<T>,
@@ -99,7 +99,7 @@ pub(crate) struct Metric<T> {
 /// output tokens / duration ingest writes as constant zeros (only the table
 /// omits what cannot apply, never the JSON).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct KindPayload {
+pub struct KindPayload {
     pub kind: String,
     pub events: Metric<i64>,
     pub out_tokens: Metric<i64>,
@@ -110,7 +110,7 @@ pub(crate) struct KindPayload {
 /// the direction — the largest-movement-first order the aggregation gives.
 /// The row names `kind/id`: usage is joined on that pair everywhere else.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct SurfacePayload {
+pub struct SurfacePayload {
     pub kind: String,
     pub id: String,
     #[serde(flatten)]
@@ -120,7 +120,7 @@ pub(crate) struct SurfacePayload {
 /// One skill's payload: the invocations in each window with the delta and the
 /// direction — the largest-movement-first order the aggregation gives.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct SkillPayload {
+pub struct SkillPayload {
     pub skill: String,
     #[serde(flatten)]
     pub invocations: Metric<i64>,
@@ -131,7 +131,7 @@ pub(crate) struct SkillPayload {
 /// function hands over (a resolved trend pair is always bounded, so both are
 /// present; a null would say the end is open).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct WindowBounds {
+pub struct WindowBounds {
     pub since: Option<String>,
     pub until: Option<String>,
 }
@@ -141,7 +141,7 @@ pub(crate) struct WindowBounds {
 /// function itself — the window attachment is never delegated to the
 /// single-window views' `with_window`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PayloadWindows {
+pub struct PayloadWindows {
     pub current: WindowBounds,
     pub previous: WindowBounds,
 }
@@ -152,7 +152,7 @@ pub(crate) struct PayloadWindows {
 /// structure, so a metric's delta and direction are judged once and the two
 /// forms state the same comparison.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct TrendPayload {
+pub struct TrendPayload {
     pub window: PayloadWindows,
     pub kinds: Vec<KindPayload>,
     pub skills: Vec<SkillPayload>,
@@ -164,7 +164,7 @@ pub(crate) struct TrendPayload {
 
 impl TrendPayload {
     /// Whether neither comparison window holds any event or session.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.kinds.is_empty() && self.sessions.previous == 0 && self.sessions.current == 0
     }
 
@@ -661,13 +661,13 @@ fn trend_section(label: &str) {
 }
 
 /// Assemble the two-window comparison payload from the store.
-pub(crate) fn build_trend_payload(store: &Store, pair: WindowPair) -> Result<TrendPayload> {
+pub fn build_trend_payload(store: &Store, pair: WindowPair) -> Result<TrendPayload> {
     let agg = store.trend_aggregates(pair)?;
     Ok(trend_payload(pair, &agg))
 }
 
 /// Construct an empty [`TrendPayload`] for an unanalyzed switchable store.
-pub(crate) fn empty_trend_payload(pair: WindowPair) -> TrendPayload {
+pub fn empty_trend_payload(pair: WindowPair) -> TrendPayload {
     let empty = || TrendWindowAggregates {
         by_kind: Vec::new(),
         skills: Vec::new(),

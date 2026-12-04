@@ -18,7 +18,7 @@ use super::super::{
 
 /// One recurring failure category row in [`FailuresPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct FailureRowPayload {
+pub struct FailureRowPayload {
     pub project: Option<String>,
     pub category: String,
     pub count: i64,
@@ -28,14 +28,14 @@ pub(crate) struct FailureRowPayload {
 
 /// Stored failure categories not recognized by [`ErrorCategory`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct UnknownLabelsPayload {
+pub struct UnknownLabelsPayload {
     pub count: usize,
     pub labels: Vec<String>,
 }
 
 /// Typed payload for `saniwalens failures --format json` and `/api/views/failures`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct FailuresPayload {
+pub struct FailuresPayload {
     pub total: i64,
     pub failures: Vec<FailureRowPayload>,
     pub unknown_labels: UnknownLabelsPayload,
@@ -44,7 +44,7 @@ pub(crate) struct FailuresPayload {
 }
 
 /// Assemble the scope- and window-filtered failures payload from the store.
-pub(crate) fn build_failures_payload(
+pub fn build_failures_payload(
     store: &Store,
     harness: &Harness,
     filter: &ScopeFilter,
