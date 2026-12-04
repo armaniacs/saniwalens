@@ -1,0 +1,226 @@
+# Desktop GUI Specification (`saniwalens-gui`, Tauri)
+
+`saniwalens-gui` adds a native desktop window on top of the existing SQLite
+store (`architecture.md`) and the typed view payloads it feeds. Where the
+CLI/TUI excels at terminal triage and `saniwalens web` (`web.md`) serves a
+browser dashboard over localhost, the desktop GUI is the same lens as a
+double-clickable app: a dock icon, a real window, no port to bind, and no
+browser tab to keep open.
+
+The GUI is a **third consumer of the same store**, built with Tauri v2. It
+renders the same typed payload structs the CLI JSON output and the web API
+derive from, so a finding can never say one thing in the terminal and another
+in the window.
+
+This specification defines the design intent and contract for the desktop GUI.
+Code lands in vertical slices (Slice 1 is landed; see the roadmap below);
+existing specs (`architecture.md`, `web.md`, `cli.md`) are updated alongside
+each slice's implementation PR per `.claude/rules/spec-sync.md`.
+
+## Design Goals & Non-Goals
+
+### Goals
+
+- **Native window, zero ceremony.** The app opens from Finder/Explorer or the
+  dock with no server process, no port, and no browser dependency. Quitting
+  the window quits the app; nothing keeps listening.
+- **Single source of truth for view data.** The GUI backend (`gui/src-tauri`)
+  is a thin IPC translation layer over the library crate. It calls the same
+  typed `Serialize` payload builders (`build_*_payload` in `src/cli/views/*`)
+  the web API calls (`web.md`); it must never re-implement a metric, parse
+  terminal tables, or shell out to the CLI binary.
+- **Zero-build frontend.** `gui/dist/` holds plain `index.html`, `styles.css`,
+  and `app.js` (ES modules). `cargo build -p saniwalens-gui` must succeed with
+  no `npm install`, no bundler, and no external CDN request (the Tauri CSP
+  blocks them anyway) — the same discipline `web.md` applies to
+  `src/web/assets/`.
+- **Privacy and local-only operation.** The GUI reads the store at rest and
+  refreshes on explicit action. It opens no network socket at all — one step
+  stricter than the web GUI's loopback-only server. Nothing leaves the machine.
+- **Language parity (`en` | `ja`).** The initial UI language follows the
+  existing `language` resolution order (`cli.md`) via the meta payload, with
+  live in-page switching. Japanese display strings stay inside CP932 and are
+  walked by the same style of check the web assets use
+  (`e2e/scripts/cp932-check.mjs`).
+
+### Non-Goals
+
+- **Not a second analysis engine.** All domain logic stays in `core` and
+  `store`; the GUI layer only translates IPC parameters into library calls.
+- **Not a replacement for `saniwalens web`.** The web GUI stays the answer for
+  browser access and SSH-adjacent workflows; the desktop GUI is the answer for
+  a resident window. Neither duplicates the other's transport.
+- **Not a hosted or multi-tenant surface.** The window serves the single local
+  user and their own stores.
+- **Not a chart engine yet.** Slice 1 ships tables and numeric cards; SVG
+  charts arrive with the web-parity slice that ports them.
+
+## Architecture & Layer Placement
+
+The desktop GUI is a peer presentation consumer of the store alongside `cli`
+and `web`:
+
+```mermaid
+flowchart LR
+    raw["transcripts + config"] -->|analyze| db[("SQLite<br/>sessions ・ surfaces ・ events")]
+    db --> core["pure core + typed view payloads<br/>(core::* ・ cli/views/* ・ WindowMeta)"]
+    core --> cli["cli / tui<br/>(tables ・ markdown ・ json)"]
+    core --> web["web core<br/>(src/web/{mod,api,auth,http,jobs,query,assets}.rs)"]
+    core --> gui["gui backend<br/>(gui/src-tauri/src/main.rs, thin IPC)"]
+    gui <--> window["native window<br/>(gui/dist ES modules + Tauri IPC)"]
+    web <--> http["thin HTTP adapter<br/>(src/web/server.rs / tiny_http)"]
+    http <--> browser["local browser<br/>(src/web/assets/* ES modules + SVG)"]
+```
+
+### Single Source of Truth for View Data
+
+The same rule as `web.md` applies verbatim: CLI `--format json`, web
+`/api/views/*`, and the GUI's `get_view` IPC command MUST derive from the same
+**typed `Serialize` payload structs** in `src/cli/views/*`. Builders that are
+`pub(crate)` today are lifted to `pub` only additively (the `cargo
+semver-checks` gate proves no breaking change), and the web layer keeps its own
+HTTP-shaped response wrappers (`DoctorViewResponse`, …) ― the GUI defines its
+own IPC-shaped equivalents in `main.rs` rather than importing transport types.
+
+### Workspace Layout
+
+The root `Cargo.toml` becomes a workspace root:
+
+- `members = [".", "gui/src-tauri"]`, `resolver = "2"`; one `Cargo.lock` for
+  the CLI and the GUI.
+- The root package stays the published crates.io crate (the release workflow
+  publishes the root package only; the GUI crate carries `publish = false`).
+- The GUI crate name is `saniwalens-gui`; its manifest version keeps the same
+  `0.0.0` placeholder convention as the root (the tags are the record), and
+  `tauri.conf.json` omits `version` so the bundle falls back to the package
+  version. The `.app` assembly script (`scripts/build-macos-app.sh`) writes the
+  real version (from `git describe`) into `Info.plist` at packaging time.
+- `package.homepage` is never set equal to `package.repository` (Cargo/Clippy
+  warn on the redundancy).
+- `cargo fmt` and `cargo deny check` see the whole workspace by default, so the
+  GUI's Rust is formatted by the existing gate and its dependency graph is
+  covered by the existing policy file. `deny.toml` records any new
+  duplicate-version skips with a reason comment, the same way past splits were
+  recorded and later collapsed.
+
+### Library Seams the GUI Consumes
+
+| Need | Seam | Notes |
+| --- | --- | --- |
+| Version badge | `saniwalens::version()` | Reads the same `SANIWALENS_VERSION` stamp the root `build.rs` produces (`git describe`); one `pub` fn instead of a duplicated build script. |
+| Harness list, store path, language | harness registry + `language` resolution (`cli.md` order) | The same pieces `GET /api/meta` assembles (`web.md`); the GUI's meta payload mirrors the fields it needs. |
+| Analyze | the `Harness::analyze` seam (`harness.md`) | The same entry the web jobs call; the GUI runs it inside `tauri::async_runtime::spawn_blocking`. |
+| View payloads | `build_*_payload` in `src/cli/views/*` | Lifted additively to `pub` where the GUI consumes them; pure joins stay in `core` (`.claude/rules/pure-join-placement.md`). |
+| Typed errors | the library's `thiserror` enums | Mapped into user-facing messages in one `format_gui_error` helper; never stringly re-invented per command. |
+
+## Tauri Backend Contract (`gui/src-tauri/src/main.rs`)
+
+The backend is deliberately thin: parameter parsing, library calls, and
+event emission. Invariants:
+
+1. **`#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` at
+   line 2** so a released Windows build never opens a console window behind
+   the GUI.
+2. **Never block the UI thread.** Every store open, analyze, and payload build
+   runs inside `tauri::async_runtime::spawn_blocking`; the async commands
+   return after joining the blocking task.
+3. **Progress events.** Long work emits `saniwalens://progress` with a small
+   serialized event (stage + message, `&'static str` stages) so the window can
+   show started / per-stage / finished states without polling.
+4. **OS-specific behavior behind `#[cfg(target_os = ...)]`.** `reveal_store`
+   uses `open -R` on macOS and `explorer /select,` on Windows and returns an
+   error string on other targets.
+5. **Backend unit tests live in `main.rs`** covering the IPC DTO → core
+   translation (window parsing, scope parsing, error mapping) with `.expect`
+   on the failure paths, so the translation layer is tested without a window.
+
+### IPC API (Slice 1)
+
+| Command | Signature (shape) | Notes |
+| --- | --- | --- |
+| `get_app_version` | `() -> String` | From `saniwalens::version()`. |
+| `get_meta` | `() -> MetaPayload` | Harness options, default harness, store path, `store_exists`, `analyzed_at`, session/project counts, resolved language. GUI-shaped counterpart of `GET /api/meta`. |
+| `run_analyze` | `(harness) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. |
+| `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1; parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
+| `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
+
+## Frontend Contract (`gui/dist/`)
+
+Zero-build, ES modules, talking to Tauri v2's global bridge
+(`window.__TAURI__`, enabled by `"withGlobalTauri": true`):
+
+- **`[hidden] { display: none !important; }`** sits near the top of
+  `styles.css`; without the `!important` guard, flex/grid display rules
+  override the attribute and hidden panels stack visibly.
+- **Theme tokens** in `:root` with `prefers-color-scheme` (and
+  `light-dark()` where supported) so the window follows the OS theme without
+  flicker; hairline dividers, no nested-card stacking, `tabular-nums` for
+  numeric readouts.
+- **Layout**: a flat two-pane workspace ― a compact left control rail
+  (harness, window, scope, language, analyze button, store status) and a
+  generous right stage with tabs for the views.
+- **DOM hygiene**: everything the backend returns (paths, error strings,
+  surface names) reaches the DOM through `textContent`, never `innerHTML`.
+- **Race safety**: async renders carry a monotonic request counter so a slower
+  older response can never overwrite a newer one.
+- **i18n (`en` | `ja`)**: a small in-page dictionary; initial language from the
+  meta payload, live switching after. Japanese strings stay CP932-safe and are
+  checked by the same walk the web assets use, extended to `gui/dist/`.
+- **Version badge**: filled from `get_app_version` at boot; non-fatal if it
+  fails.
+
+Native drag-and-drop and file dialogs are **not** in Slice 1 (see the
+roadmap); `tauri-plugin-dialog` is deliberately not a dependency yet, which
+keeps the deny-checked graph smaller.
+
+## Icons & Bundling
+
+- Icons are generated by `scripts/generate-icon.py` using **only the Python
+  standard library** (`zlib` + `struct`): `icon.png` (1024×1024), `icon.icns`
+  (`ic07`–`ic10`), and `icon.ico` (16–256 px PNG-in-ICO). No `iconutil`
+  (which rejects programmatically generated iconsets), no Pillow.
+- Generated icons are **committed** under `gui/src-tauri/icons/` because
+  `tauri::generate_context!()` and Windows `tauri-build` need them at compile
+  time on every OS.
+- `scripts/build-macos-app.sh` assembles `dist/saniwalens.app` (Info.plist with
+  the real version + icon) from the built binary; `scripts/e2e-gui.sh` is the
+  verification script (frontend files exist, `node --check gui/dist/app.js`,
+  `cargo test -p saniwalens-gui`, `.app` assembly, `plutil -lint`, Mach-O
+  check, icon format check).
+
+## Distribution & CI
+
+- **CI shape** (per the 3-OS gate): Linux checks the core crate only (the GUI
+  needs WebKitGTK to compile there; keeping Linux CI on the core keeps it
+  fast), macOS and Windows check the whole workspace
+  (`cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`) plus the static frontend gates (`node --check`,
+  `bash -n` on the scripts). `cargo fmt` and `cargo deny check` already cover
+  the workspace on every OS.
+- **Release**: the GUI ships as `saniwalens-gui-<tag>-<triple>.zip` archives
+  (macOS `.app` zipped with `ditto`, Windows exe renamed friendly inside the
+  zip) attached to the same GitHub Release as the CLI archives, covered by the
+  same `SHA256SUMS.txt` and `actions/attest-build-provenance` provenance. The
+  crates.io publish and the Homebrew tap are untouched (CLI-only by design).
+- **Unsigned first-launch honesty**: the README documents the OS matrix and
+  the exact first-launch steps (macOS Gatekeeper: System Settings → Privacy &
+  Security → Open Anyway, or `xattr -dr com.apple.quarantine` if macOS calls
+  the app damaged; Windows SmartScreen: More info → Run anyway), plus optional
+  `shasum -a 256 -c` and `gh attestation verify` commands.
+- **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
+  Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
+  configured silently.
+
+## Roadmap
+
+- **Slice 1 (landed)**: workspace conversion; `saniwalens-gui` crate; meta +
+  analyze + doctor / waste / inventory / usage views; progress events; en/ja;
+  icons, `.app` assembly, e2e script; Makefile targets; CI + release wiring;
+  README + CHANGELOG.
+- **Slice 2**: remaining read views (failures, stuck, trend, models, sessions,
+  prompts) and SVG charts ported from the web assets' design.
+- **Slice 3**: native file dialogs + drag-and-drop (custom harness root
+  override), `tauri-plugin-dialog`, and the optimize workflow (plan preview →
+  apply with backup) if its UX survives translation from the browser.
+- **ON HOLD**: code signing / notarization (paid; skip unless the owner
+  explicitly triggers it).
