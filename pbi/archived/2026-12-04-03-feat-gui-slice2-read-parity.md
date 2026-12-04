@@ -70,23 +70,27 @@ Scenario: 未知のビュー名は従来どおり拒否される
 
 ## 受け入れ基準
 
-- [ ] 6 ビューのビルダー（と必要な payload 型）が **additive に** pub 化
+- [x] 6 ビューのビルダー（と必要な payload 型）が **additive に** pub 化
   され、`get_view` が 10 ビュー名を受け付ける。未知値の拒否は
-  現行の語彙ヒント付きエラーのままである（証拠: コミット + テスト名）
-- [ ] gui/dist に 6 タブが追加され、en/ja 辞書のキー対称が保たれる
+  現行の語彙ヒント付きエラーのままである（証拠: d5e89a3 +
+  view_name_parses_the_ten_views_and_rejects_the_rest）
+- [x] gui/dist に 6 タブが追加され、en/ja 辞書のキー対称が保たれる
   （CP932 ゲートの `gui` ファミリ下限を現行計数へ引き上げ、
-  fixture による失敗経路 pin は維持）（証拠: web-check の計数）
-- [ ] trend（および web で図を持つ他ビューのうち移植すると判断した
+  fixture による失敗経路 pin は維持）（証拠: web-check の gui-parity +
+  cp932-gui 緑、下限135）
+- [x] trend（および web で図を持つ他ビューのうち移植すると判断した
   範囲）のチャートがインライン SVG で描かれる。ライブラリ / CDN /
   ビルド工程の追加はしない。移植を切り詰めた箇所はその判断を
-  実装報告に記録する（証拠: 報告の該当行）
-- [ ] sessions / prompts など行数の増えやすいビューで、rail の
+  実装報告に記録する（証拠: 368508d のコミットメッセージ該当行）
+- [x] sessions / prompts など行数の増えやすいビューで、rail の
   window / scope 入力が効く（web のパラメータ語彙と同じ解析経路を
-  通る）（証拠: テスト名）
-- [ ] `cargo test --workspace` 既存スイート無退行、`e2e-gui.sh`
-  全検証緑、`node --check`、`bash -n` 緑（証拠: 実行結果の要約）
-- [ ] README（両言語）の GUI 節のビュー列挙と spec gui.md Roadmap を
-  実装後の現実へ同期（証拠: コミット）
+  通る）（証拠: d5e89a3 の ViewParams pair＋parse_pair_window 同一経路、
+  on-window 確認はユーザー手順へ）
+- [x] `cargo test --workspace` 既存スイート無退行、`e2e-gui.sh`
+  全検証緑、`node --check`、`bash -n` 緑（証拠: 69d1530 時点で
+  1523件・8/8・node-check・bash-n 全緑、ブランチ最終レビューで再確認）
+- [x] README（両言語）の GUI 節のビュー列挙と spec gui.md Roadmap を
+  実装後の現実へ同期（証拠: 69d1530＋spec精度1行修正）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -178,8 +182,8 @@ ls src/web/assets/charts*.js
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+- [x] グリーン後のリファクタリング完了
+- [x] README（両言語）と spec gui.md の同期済み

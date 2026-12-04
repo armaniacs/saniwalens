@@ -241,8 +241,9 @@ keeps the deny-checked graph smaller.
   previous-vs-current bar chart ported from the web assets' design as
   inline SVG (`renderTrendChart`, no library / CDN / build step; hover
   tooltips, reason text, and ja direction labels deliberately cut); the
-  en/ja dictionary holds 98 keys per language with key symmetry asserted
-  at boot; the CP932 gate's `gui` family floor stands at 135.
+  en/ja dictionary holds 98 keys per language with key symmetry enforced
+  by the web-check gate (plus a boot-time console check); the CP932 gate's
+  `gui` family floor stands at 135.
 - **Slice 3**: native file dialogs + drag-and-drop (custom harness root
   override), `tauri-plugin-dialog`, and the optimize workflow (plan preview →
   apply with backup) if its UX survives translation from the browser.
