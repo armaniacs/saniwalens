@@ -259,6 +259,10 @@ button:focus-visible {
   color: var(--danger);
 }
 
+.progress-log .is-terminal-busy .stage-name {
+  color: var(--ink-muted);
+}
+
 .store-status .store-path {
   font-size: var(--text-xs);
   word-break: break-all;

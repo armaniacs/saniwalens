@@ -14,7 +14,7 @@ const invoke = bridge && bridge.core ? bridge.core.invoke : undefined;
 const listen = bridge && bridge.event ? bridge.event.listen : undefined;
 
 const PROGRESS_EVENT = "saniwalens://progress";
-const VIEWS = ["doctor", "waste", "inventory", "usage"];
+const VIEWS = ["doctor", "waste", "inventory", "usage", "failures", "stuck", "trend", "models", "sessions", "prompts"];
 
 // --- i18n ----------------------------------------------------------------
 
@@ -51,18 +51,31 @@ const DICTIONARIES = {
     "tabs.waste": "Waste",
     "tabs.inventory": "Inventory",
     "tabs.usage": "Usage",
+    "tabs.failures": "Failures",
+    "tabs.stuck": "Stuck",
+    "tabs.trend": "Trend",
+    "tabs.models": "Models",
+    "tabs.sessions": "Sessions",
+    "tabs.prompts": "Prompts",
     "empty.noStore.title": "No store yet",
     "empty.noStore.hint": "Run Analyze to build the store from this harness's transcripts; the views then read it. Nothing is written until you run it.",
     "empty.noData.title": "Nothing in this window",
     "empty.noData.hint": "No sessions match the current window and scope. Widen the window, clear the scope, or run Analyze again.",
     "error.title": "Something went wrong",
     "error.noBridge": "Tauri bridge not found. Open the window bundled with saniwalens-gui.",
+    "error.unknown": "Unknown error",
     "section.global": "Global",
     "section.projects": "Projects",
     "section.agents": "By agent",
     "section.friction": "Friction categories",
     "section.surfaces": "Surfaces to look at",
     "section.skills": "By skill",
+    "section.kinds": "By kind",
+    "section.totals": "Totals",
+    "section.behaviors": "Behaviors",
+    "section.candidates": "Candidates",
+    "section.modelsMain": "Main thread",
+    "section.modelsSub": "Subagents",
     "card.mainOut": "Main output",
     "card.subTokens": "Subagent tokens",
     "card.subAgents": "Subagent runs",
@@ -78,6 +91,10 @@ const DICTIONARIES = {
     "card.staticTotal": "Static tokens (known)",
     "card.startupTotal": "Startup tokens (known)",
     "card.coverage": "Agent split coverage",
+    "card.total": "Total",
+    "card.pruned": "Pruned",
+    "card.episodes": "Episodes",
+    "card.unknownLabels": "Unknown labels",
     "coverage.line": "Known {knownTokens} / {totalTokens} tokens, {knownRuns} / {totalRuns} runs.",
     "savings.tokens": "Tokens",
     "savings.unknown_schema": "Unknown schema",
@@ -87,6 +104,8 @@ const DICTIONARIES = {
     "agent.unknown": "(unknown)",
     "note.unknownModes": "Unknown load modes: {labels}",
     "note.unresolvedRules": "Unresolved rules: {labels}",
+    "note.unknownLabels": "Unknown labels: {labels}",
+    "note.trendWindows": "Current: {currentSince} to {currentUntil}; previous: {previousSince} to {previousUntil}",
     "head.agent": "Agent",
     "head.runs": "Runs",
     "head.outTokens": "Output tokens",
@@ -116,6 +135,28 @@ const DICTIONARIES = {
     "head.invocations": "Invocations",
     "head.ctxGrowth": "Ctx growth",
     "head.durationSec": "Duration (s)",
+    "head.category": "Category",
+    "head.spread": "Spread",
+    "head.session": "Session",
+    "head.file": "File",
+    "head.path": "Path",
+    "head.edits": "Edits",
+    "head.span": "Span",
+    "head.metric": "Metric",
+    "head.previous": "Previous",
+    "head.current": "Current",
+    "head.delta": "Delta",
+    "head.direction": "Direction",
+    "head.reason": "Reason",
+    "head.model": "Model",
+    "head.events": "Events",
+    "head.slug": "Slug",
+    "head.started": "Started",
+    "head.behavior": "Behavior",
+    "head.share": "Share",
+    "head.candidate": "Candidate",
+    "head.example": "Example",
+    "head.from": "From",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -146,18 +187,31 @@ const DICTIONARIES = {
     "tabs.waste": "ムダ",
     "tabs.inventory": "目録",
     "tabs.usage": "利用実績",
+    "tabs.failures": "失敗",
+    "tabs.stuck": "停滞",
+    "tabs.trend": "推移",
+    "tabs.models": "モデル",
+    "tabs.sessions": "セッション",
+    "tabs.prompts": "プロンプト",
     "empty.noStore.title": "ストアがまだありません",
     "empty.noStore.hint": "「解析」を実行すると、このハーネスのトランスクリプトからストアが作られ、各ビューはその結果を読みます。実行するまで書き込みは行われません。",
     "empty.noData.title": "この期間のデータはありません",
     "empty.noData.hint": "現在の期間とスコープに一致するセッションがありません。期間を広げる、スコープを空にする、解析をやり直す、のいずれかを試してください。",
     "error.title": "問題が発生しました",
     "error.noBridge": "Tauri ブリッジが見つかりません。saniwalens-gui 同梱のウィンドウから開いてください。",
+    "error.unknown": "不明なエラー",
     "section.global": "全体",
     "section.projects": "プロジェクト",
     "section.agents": "エージェント別",
     "section.friction": "摩擦カテゴリ",
     "section.surfaces": "着目すべき設定面",
     "section.skills": "スキル別",
+    "section.kinds": "種別ごと",
+    "section.totals": "合計",
+    "section.behaviors": "振る舞い",
+    "section.candidates": "候補",
+    "section.modelsMain": "メインスレッド",
+    "section.modelsSub": "サブエージェント",
     "card.mainOut": "メイン出力",
     "card.subTokens": "サブエージェント トークン",
     "card.subAgents": "サブエージェント実行",
@@ -173,6 +227,10 @@ const DICTIONARIES = {
     "card.staticTotal": "静的トークン（既知）",
     "card.startupTotal": "起動トークン（既知）",
     "card.coverage": "エージェント分割カバー率",
+    "card.total": "合計",
+    "card.pruned": "除外件数",
+    "card.episodes": "停滞件数",
+    "card.unknownLabels": "不明ラベル",
     "coverage.line": "既知 {knownTokens} / {totalTokens} トークン、{knownRuns} / {totalRuns} 実行。",
     "savings.tokens": "トークン",
     "savings.unknown_schema": "未解決スキーマ",
@@ -182,6 +240,8 @@ const DICTIONARIES = {
     "agent.unknown": "（不明）",
     "note.unknownModes": "不明なロードモード: {labels}",
     "note.unresolvedRules": "未解決ルール: {labels}",
+    "note.unknownLabels": "不明ラベル: {labels}",
+    "note.trendWindows": "今回: {currentSince} から {currentUntil}、前回: {previousSince} から {previousUntil}",
     "head.agent": "エージェント",
     "head.runs": "実行",
     "head.outTokens": "出力トークン",
@@ -211,6 +271,28 @@ const DICTIONARIES = {
     "head.invocations": "呼び出し",
     "head.ctxGrowth": "文脈増加",
     "head.durationSec": "所要時間 (秒)",
+    "head.category": "カテゴリ",
+    "head.spread": "広がり",
+    "head.session": "セッション",
+    "head.file": "ファイル",
+    "head.path": "パス",
+    "head.edits": "編集回数",
+    "head.span": "スパン",
+    "head.metric": "指標",
+    "head.previous": "前回",
+    "head.current": "今回",
+    "head.delta": "差分",
+    "head.direction": "方向",
+    "head.reason": "理由",
+    "head.model": "モデル",
+    "head.events": "イベント",
+    "head.slug": "スラグ",
+    "head.started": "開始",
+    "head.behavior": "振る舞い",
+    "head.share": "割合",
+    "head.candidate": "候補",
+    "head.example": "例",
+    "head.from": "出典",
   },
 };
 
@@ -355,7 +437,9 @@ let analyzeRunning = false;
 // --- panels ----------------------------------------------------------------
 
 function showErrorPanel(message) {
-  dom.errorMessage.textContent = message;
+  // An ok:false response with an empty error string still says something
+  // (tiny-fix g7): fall back instead of painting an empty panel.
+  dom.errorMessage.textContent = message || t("error.unknown");
   dom.errorPanel.hidden = false;
   dom.emptyPanel.hidden = true;
   dom.viewStage.replaceChildren();
@@ -431,6 +515,8 @@ async function loadCurrentView() {
   const params = { view: activeView };
   const harness = dom.harnessSelect.value;
   if (harness) params.harness = harness;
+  // "global | project:<slug>" is machine syntax, never prose: it stays
+  // untranslated by decision (tiny-fix g13), so no data-i18n key exists.
   const scope = dom.scopeInput.value.trim();
   if (scope) params.scope = scope;
   const last = dom.windowLast.value.trim();
@@ -697,10 +783,254 @@ function renderUsage(payload) {
         skill.invocations,
         skill.out_tokens,
         skill.ctx_growth,
-        Math.round(skill.duration_sec),
+        formatDurationSec(skill.duration_sec),
       ]),
     ),
   ]));
+  return frag;
+}
+
+// Seconds with one decimal kept as a string so the numeric column does not
+// round sub-second skill runs to 0 (tiny-fix g6: Math.round hid them).
+function formatDurationSec(value) {
+  if (value === null || value === undefined) return "-";
+  return Number(value).toFixed(1);
+}
+
+// A judged two-window comparison straight from the payload: both sides,
+// the signed delta ("n/a" when the payload claims none), the direction
+// ("n/a" for the payload's snake_case "unavailable", mirroring the CLI
+// table's terse label), and the snake_case reason or "-".
+function metricCells(metric, formatValue) {
+  const previous = formatValue(metric.previous);
+  const current = formatValue(metric.current);
+  let delta = "n/a";
+  if (metric.delta !== null && metric.delta !== undefined) {
+    delta = (metric.delta > 0 ? "+" : "") + formatValue(metric.delta);
+  }
+  const direction = metric.direction === "unavailable" ? "n/a" : String(metric.direction);
+  const reason = metric.reason === null || metric.reason === undefined ? "-" : String(metric.reason);
+  return [previous, current, delta, direction, reason];
+}
+
+function intMetricCells(metric) {
+  return metricCells(metric, (value) => String(value));
+}
+
+function floatMetricCells(metric) {
+  return metricCells(metric, (value) => Number(value).toFixed(1));
+}
+
+function trendColumns() {
+  return [
+    { label: t("head.metric") },
+    { label: t("head.previous"), numeric: true },
+    { label: t("head.current"), numeric: true },
+    { label: t("head.delta"), numeric: true },
+    { label: t("head.direction") },
+    { label: t("head.reason") },
+  ];
+}
+
+// The stuck burst span, the CLI table's "XmYs" form.
+function formatSpanSecs(value) {
+  if (value === null || value === undefined) return "-";
+  const total = Number(value);
+  return Math.floor(total / 60) + "m" + (total % 60) + "s";
+}
+
+function orDash(value) {
+  return value === null || value === undefined || value === "" ? "-" : String(value);
+}
+
+function renderFailures(payload) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(cardRow([
+    [t("card.total"), payload.total],
+    [t("card.unknownLabels"), payload.unknown_labels.count],
+  ]));
+  frag.appendChild(dataTable(
+    [
+      { label: t("head.project"), wrap: true },
+      { label: t("head.category"), wrap: true },
+      { label: t("head.count"), numeric: true },
+      { label: t("head.spread"), numeric: true },
+      { label: t("head.suggestion"), wrap: true },
+    ],
+    payload.failures.map((row) => [
+      orDash(row.project),
+      row.category,
+      row.count,
+      row.spread_projects === null || row.spread_projects === undefined ? "-" : row.spread_projects,
+      row.suggestion,
+    ]),
+  ));
+  if (payload.unknown_labels.labels.length > 0) {
+    frag.appendChild(tableNote(t("note.unknownLabels", {
+      labels: payload.unknown_labels.labels.join(", "),
+    })));
+  }
+  return frag;
+}
+
+function renderStuck(payload) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(cardRow([
+    [t("card.episodes"), payload.episodes.length],
+  ]));
+  frag.appendChild(dataTable(
+    [
+      { label: t("head.project"), wrap: true },
+      { label: t("head.session"), wrap: true },
+      { label: t("head.file"), wrap: true },
+      { label: t("head.path"), wrap: true },
+      { label: t("head.edits"), numeric: true },
+      { label: t("head.span"), numeric: true },
+    ],
+    payload.episodes.map((episode) => [
+      episode.project,
+      episode.session_id,
+      episode.file,
+      episode.path,
+      episode.edits,
+      formatSpanSecs(episode.span_secs),
+    ]),
+  ));
+  return frag;
+}
+
+function renderTrend(payload) {
+  const frag = document.createDocumentFragment();
+  const current = payload.window.current || {};
+  const previous = payload.window.previous || {};
+  frag.appendChild(tableNote(t("note.trendWindows", {
+    currentSince: orDash(current.since),
+    currentUntil: orDash(current.until),
+    previousSince: orDash(previous.since),
+    previousUntil: orDash(previous.until),
+  })));
+  const kindColumns = [
+    { label: t("head.kind") },
+    ...trendColumns(),
+  ];
+  const kindRows = [];
+  for (const kind of payload.kinds) {
+    kindRows.push([kind.kind, "events", ...intMetricCells(kind.events)]);
+    // A point kind carries no output-token/duration comparison (the payload's
+    // own NotApplicable judgment): like the CLI table, no rows for them.
+    if (kind.out_tokens.reason === "not_applicable") continue;
+    kindRows.push([kind.kind, "out tokens", ...intMetricCells(kind.out_tokens)]);
+    kindRows.push([kind.kind, "seconds", ...floatMetricCells(kind.duration_sec)]);
+  }
+  if (kindRows.length > 0) {
+    frag.appendChild(section("section.kinds", [dataTable(kindColumns, kindRows)]));
+  }
+  if (payload.skills.length > 0) {
+    frag.appendChild(section("section.skills", [dataTable(
+      [{ label: t("head.skill"), wrap: true }, ...trendColumns()],
+      payload.skills.map((row) => [row.skill, "invocations", ...intMetricCells(row.invocations)]),
+    )]));
+  }
+  if (payload.surfaces.length > 0) {
+    frag.appendChild(section("section.surfaces", [dataTable(
+      [
+        { label: t("head.kind") },
+        { label: t("head.surface"), wrap: true },
+        ...trendColumns(),
+      ],
+      payload.surfaces.map((row) => [row.kind, row.id, ...intMetricCells(row.events)]),
+    )]));
+  }
+  frag.appendChild(section("section.totals", [dataTable(
+    [{ label: "total" }, ...trendColumns()],
+    [
+      ["sessions", ...intMetricCells(payload.sessions)],
+      ["subagent runs", ...intMetricCells(payload.subagent_runs)],
+      ["subagent tokens", ...intMetricCells(payload.sub_tokens)],
+    ],
+  )]));
+  return frag;
+}
+
+function renderModels(payload) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(section("section.modelsMain", [dataTable(
+    [
+      { label: t("head.model"), wrap: true },
+      { label: t("head.events"), numeric: true },
+      { label: t("head.outTokens"), numeric: true },
+    ],
+    payload.main.map((row) => [row.model, row.events, row.out_tokens]),
+  )]));
+  frag.appendChild(section("section.modelsSub", [dataTable(
+    [
+      { label: t("head.model"), wrap: true },
+      { label: t("head.runs"), numeric: true },
+      { label: t("head.outTokens"), numeric: true },
+    ],
+    payload.subagents.map((row) => [row.model, row.runs, row.out_tokens]),
+  )]));
+  return frag;
+}
+
+function renderSessions(payload) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(cardRow([
+    [t("card.total"), payload.sessions.length],
+  ]));
+  frag.appendChild(dataTable(
+    [
+      { label: t("head.session"), wrap: true },
+      { label: t("head.project"), wrap: true },
+      { label: t("head.slug"), wrap: true },
+      { label: t("head.started") },
+      { label: t("head.outTokens"), numeric: true },
+      { label: t("head.durationSec"), numeric: true },
+      { label: t("head.friction"), numeric: true },
+    ],
+    payload.sessions.map((row) => [
+      row.session,
+      row.project,
+      row.slug,
+      row.started_at,
+      row.out_tokens,
+      row.duration_sec,
+      row.friction,
+    ]),
+  ));
+  return frag;
+}
+
+function renderPrompts(payload) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(cardRow([
+    [t("card.total"), payload.total],
+    [t("card.pruned"), payload.pruned_prompts],
+  ]));
+  frag.appendChild(section("section.behaviors", [dataTable(
+    [
+      { label: t("head.behavior"), wrap: true },
+      { label: t("head.count"), numeric: true },
+      { label: t("head.share"), numeric: true },
+    ],
+    payload.behaviors.map((row) => [row.behavior, row.count, row.share_pct + "%"]),
+  )]));
+  frag.appendChild(section("section.candidates", [dataTable(
+    [
+      { label: t("head.candidate"), wrap: true },
+      { label: t("head.count"), numeric: true },
+      { label: t("head.example"), wrap: true },
+      { label: t("head.from"), wrap: true },
+    ],
+    // sources arrives capped at 10 entries (total_sources is serde(skip),
+    // so the wire never carries it): join what the payload carries.
+    payload.candidates.map((row) => [
+      row.template,
+      row.count,
+      row.example,
+      row.sources.join(", "),
+    ]),
+  )]));
   return frag;
 }
 
@@ -709,6 +1039,12 @@ const VIEW_RENDERERS = {
   waste: renderWaste,
   inventory: renderInventory,
   usage: renderUsage,
+  failures: renderFailures,
+  stuck: renderStuck,
+  trend: renderTrend,
+  models: renderModels,
+  sessions: renderSessions,
+  prompts: renderPrompts,
 };
 
 // --- progress ----------------------------------------------------------------
@@ -727,8 +1063,12 @@ function onProgressFrame(frame) {
   const item = el("li");
   if (frame.stage === "done" || frame.stage === "failed") {
     item.classList.add("is-terminal-" + frame.stage);
+  } else if (frame.stage === "busy") {
+    // A second Analyze while one runs is benign, not a failure (tiny-fix
+    // g5): neutral ink instead of the danger color.
+    item.classList.add("is-terminal-busy");
   }
-  item.appendChild(el("span", "stage-name", stageLabel(frame.stage)));
+  item.appendChild(el("span", "stage-name", frame.stage === "busy" ? t("progress.busy") : stageLabel(frame.stage)));
   if (typeof frame.done === "number" && typeof frame.total === "number") {
     item.appendChild(document.createTextNode(" " + fmtInt(frame.done) + " / " + fmtInt(frame.total)));
   }
@@ -779,7 +1119,7 @@ async function onAnalyzeClick() {
       await refreshMeta();
       await loadCurrentView();
     } else if (outcome.alreadyRunning) {
-      onProgressFrame({ stage: "failed", message: t("progress.busy") });
+      onProgressFrame({ stage: "busy" });
     } else {
       onProgressFrame({ stage: "failed", message: outcome.error || "" });
       showErrorPanel(outcome.error || "");
@@ -838,10 +1178,17 @@ function bindEvents() {
   dom.analyzeButton.addEventListener("click", onAnalyzeClick);
   dom.revealButton.addEventListener("click", onRevealClick);
   dom.harnessSelect.addEventListener("change", loadCurrentView);
+  // One commit path for the rail text inputs (tiny-fix g4): "change" alone
+  // reloads. Enter only blurs so the pending edit commits through "change"
+  // once, instead of firing a second load beside it. The view race guard
+  // (viewSeq) stays the arbiter when frames overlap.
   for (const input of [dom.scopeInput, dom.windowLast, dom.windowSince, dom.windowUntil]) {
     input.addEventListener("change", loadCurrentView);
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") loadCurrentView();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.target.blur();
+      }
     });
   }
 }
