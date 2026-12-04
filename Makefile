@@ -29,7 +29,7 @@ RELEASE_BIN := target/release/$(BIN)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test install uninstall check fmt clean e2e e2e-smoke deny
+.PHONY: help build test install uninstall check fmt clean e2e e2e-smoke deny gui run-gui app icon e2e-gui
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -67,3 +67,18 @@ e2e: ## Run browser e2e full suite (Playwright, Chromium only, optional)
 
 deny: ## Run cargo-deny policy gate (advisories + licenses + bans + sources)
 	cargo deny check
+
+gui: ## Build the GUI release binary (target/release/saniwalens-gui)
+	$(CARGO) build --release -p saniwalens-gui $(CARGOFLAGS)
+
+run-gui: ## Run the Tauri GUI from source
+	$(CARGO) run -p saniwalens-gui $(CARGOFLAGS)
+
+app: ## Assemble dist/saniwalens.app (macOS: binary + icon + Info.plist)
+	./scripts/build-macos-app.sh
+
+icon: ## Regenerate the committed app icons (pure-stdlib Python)
+	python3 ./scripts/generate-icon.py
+
+e2e-gui: ## Verify the GUI build chain (frontend, JS, tests, .app, plist, Mach-O, icon)
+	./scripts/e2e-gui.sh

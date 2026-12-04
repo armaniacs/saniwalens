@@ -1,6 +1,9 @@
 # Rust build artifacts
 /target
 
+# Assembled macOS app bundle (scripts/build-macos-app.sh output — never committed)
+/dist/
+
 # Workspace-local cargo home (sandbox workaround — never committed)
 /.cargo-home
 
