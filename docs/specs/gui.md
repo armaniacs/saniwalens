@@ -219,6 +219,9 @@ keeps the deny-checked graph smaller.
 - **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
   Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
   configured silently.
+- **Deliberately web-only**: the config.toml editor, read-only SQL explorer,
+  and CSV/JSON/HTML export (web Slices 2-3) stay web-only with no GUI
+  roadmap entry; revisit only if the owner explicitly asks.
 
 ## Roadmap
 
