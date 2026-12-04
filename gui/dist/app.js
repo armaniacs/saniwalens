@@ -74,6 +74,7 @@ const DICTIONARIES = {
     "section.totals": "Totals",
     "section.behaviors": "Behaviors",
     "section.candidates": "Candidates",
+    "section.chart": "Chart",
     "section.modelsMain": "Main thread",
     "section.modelsSub": "Subagents",
     "card.mainOut": "Main output",
@@ -210,6 +211,7 @@ const DICTIONARIES = {
     "section.totals": "合計",
     "section.behaviors": "振る舞い",
     "section.candidates": "候補",
+    "section.chart": "グラフ",
     "section.modelsMain": "メインスレッド",
     "section.modelsSub": "サブエージェント",
     "card.mainOut": "メイン出力",
@@ -899,6 +901,116 @@ function renderStuck(payload) {
   return frag;
 }
 
+// Trend chart: a mapping of the src/web/assets/charts_extra.js
+// renderTrendChart design into the desktop window — paired
+// previous-vs-current horizontal bars with a direction badge per row,
+// built with createElementNS and textContent only (no innerHTML, no
+// libraries, no CDN). Cut down from web on purpose: no hover <title>
+// tooltips, no reason text, no ja direction labels (the badge reuses the
+// table's terse direction token, "n/a" for "unavailable"), and no
+// duration_sec rows (the float formatting adds rows without new insight;
+// the table below still shows them).
+function svgEl(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  if (attrs) {
+    for (const name of Object.keys(attrs)) {
+      const value = attrs[name];
+      if (value !== null && value !== undefined) {
+        node.setAttribute(name, String(value));
+      }
+    }
+  }
+  if (text !== null && text !== undefined) {
+    node.textContent = String(text);
+  }
+  return node;
+}
+
+function legendItem(color, label) {
+  const item = el("span", "legend-item");
+  const swatch = el("span", "legend-swatch");
+  swatch.style.background = color;
+  item.appendChild(swatch);
+  item.appendChild(el("span", null, label));
+  return item;
+}
+
+// Flatten the trend payload into chart rows: the totals plus every
+// per-kind / per-skill / per-surface comparison the tables show. Reads
+// the payload's own field names (sessions, subagent_runs, sub_tokens,
+// kinds[].events/out_tokens, skills[].invocations, surfaces[].events);
+// no metric is recomputed here.
+function trendChartRows(payload) {
+  const rows = [];
+  const push = (label, metric) => {
+    if (metric) rows.push({ label, metric });
+  };
+  push("sessions", payload.sessions);
+  push("subagent runs", payload.subagent_runs);
+  push("subagent tokens", payload.sub_tokens);
+  for (const kind of payload.kinds || []) {
+    push(kind.kind + " - events", kind.events);
+    if (kind.out_tokens && kind.out_tokens.reason !== "not_applicable") {
+      push(kind.kind + " - out tokens", kind.out_tokens);
+    }
+  }
+  for (const skill of payload.skills || []) {
+    push(skill.skill + " - invocations", skill.invocations);
+  }
+  for (const surface of payload.surfaces || []) {
+    push(surface.kind + ": " + surface.id + " - events", surface.events);
+  }
+  return rows;
+}
+
+function renderTrendChart(payload) {
+  const rows = trendChartRows(payload);
+  const wrap = el("div", "chart-wrap");
+  if (rows.length === 0) return wrap;
+  const width = 640;
+  const rowH = 46;
+  const labelW = 200;
+  const badgeW = 90;
+  const barX = labelW + 8;
+  const barMax = width - barX - badgeW - 64;
+  const svg = svgEl("svg", {
+    viewBox: "0 0 " + width + " " + (rows.length * rowH + 8),
+    class: "chart-svg",
+    role: "img",
+    "aria-label": t("section.chart"),
+  });
+  rows.forEach((row, index) => {
+    const y = 4 + index * rowH;
+    const group = svgEl("g", null, null);
+    const label = row.label.length > 28 ? row.label.slice(0, 27) + "..." : row.label;
+    group.appendChild(svgEl("text", { x: 0, y: y + 27, fill: "var(--ink)", "font-size": "12.5" }, label));
+    const prev = Number(row.metric.previous) || 0;
+    const curr = Number(row.metric.current) || 0;
+    const rowMax = Math.max(1, prev, curr);
+    const bars = [
+      [prev, "var(--ink-subtle)", y + 6],
+      [curr, "var(--accent)", y + 24],
+    ];
+    for (const bar of bars) {
+      const value = bar[0];
+      const barW = Math.max(value > 0 ? 2 : 0, (value / rowMax) * barMax);
+      group.appendChild(svgEl("rect", { x: barX, y: bar[2], width: barW, height: 14, rx: 3, fill: bar[1] }));
+      group.appendChild(svgEl("text", { x: barX + barW + 6, y: bar[2] + 11, fill: "var(--ink-muted)", "font-size": "12" }, fmtInt(value)));
+    }
+    const badgeX = width - badgeW;
+    const direction = row.metric.direction === "unavailable" ? "n/a" : String(row.metric.direction);
+    group.appendChild(svgEl("rect", { x: badgeX, y: y + 12, width: badgeW, height: 22, rx: 11, fill: "var(--bg-muted)", stroke: "var(--border)" }));
+    group.appendChild(svgEl("text", { x: badgeX + badgeW / 2, y: y + 27, "text-anchor": "middle", fill: "var(--ink)", "font-size": "12" }, direction));
+    svg.appendChild(group);
+  });
+  wrap.appendChild(svg);
+  const legend = el("div", "chart-legend");
+  legend.appendChild(legendItem("var(--ink-subtle)", t("head.previous")));
+  legend.appendChild(legendItem("var(--accent)", t("head.current")));
+  wrap.appendChild(legend);
+  return wrap;
+}
+
 function renderTrend(payload) {
   const frag = document.createDocumentFragment();
   const current = payload.window.current || {};
@@ -909,6 +1021,7 @@ function renderTrend(payload) {
     previousSince: orDash(previous.since),
     previousUntil: orDash(previous.until),
   })));
+  frag.appendChild(section("section.chart", [renderTrendChart(payload)]));
   const kindColumns = [
     { label: t("head.kind") },
     ...trendColumns(),
