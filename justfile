@@ -70,3 +70,11 @@ icon:
 # verify the GUI build chain (frontend, JS, tests, .app, plist, Mach-O, icon)
 e2e-gui:
     ./scripts/e2e-gui.sh
+
+# assemble dist/saniwalens.app and install into $APPDIR (default ~/Applications; macOS only; APPDIR/DESTDIR come from the environment)
+install-gui:
+    ./scripts/install-gui.sh install
+
+# remove the GUI app installed by install-gui
+uninstall-gui:
+    ./scripts/install-gui.sh uninstall

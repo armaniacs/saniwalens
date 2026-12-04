@@ -96,7 +96,10 @@ The binaries are unsigned, so the first launch takes one extra step:
 - **Windows**: SmartScreen → More info → Run anyway.
 
 From source: `make gui` builds the binary and `make app` assembles
-`dist/saniwalens.app` (macOS). Linux needs the WebKitGTK dev packages first;
+`dist/saniwalens.app` (macOS). On macOS, `make install-gui` installs the
+freshly assembled app into `~/Applications` (`APPDIR=/Applications make
+install-gui` for the system folder) and `make uninstall-gui` removes it.
+Linux needs the WebKitGTK dev packages first;
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the dev setup.
 
 ## Commands

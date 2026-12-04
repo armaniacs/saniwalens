@@ -99,7 +99,10 @@ gh attestation verify saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip --repo a
 - **Windows**: SmartScreen の More info → Run anyway。
 
 ソースからは `make gui` でバイナリをビルドし、`make app` で
-`dist/saniwalens.app`（macOS）を組み立てます。Linux は先に WebKitGTK 系の
+`dist/saniwalens.app`（macOS）を組み立てます。macOS では
+`make install-gui` で組立済みのアプリを `~/Applications` に入れられます
+（`APPDIR=/Applications make install-gui` でシステム側へ。削除は
+`make uninstall-gui`）。Linux は先に WebKitGTK 系の
 開発パッケージを入れてください。開発環境の詳細は
 [`CONTRIBUTING.ja.md`](CONTRIBUTING.ja.md) を参照してください。
 
