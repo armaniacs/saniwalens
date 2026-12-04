@@ -144,6 +144,13 @@ event emission. Invariants:
 | `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1; parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
 
+A missing store is a **clean empty state, not the web's `store_not_found`
+error**: the web answers 404 because its config-`db` rule guards against
+read-write store materialization, while the GUI is read-only and has nothing
+to materialize. `get_meta` / `get_view` therefore answer with the web
+handlers' `store_exists: false` payloads and the window guides to Analyze
+instead of surfacing an error (Task 2, 2026-12-04).
+
 ## Frontend Contract (`gui/dist/`)
 
 Zero-build, ES modules, talking to Tauri v2's global bridge
@@ -192,11 +199,12 @@ keeps the deny-checked graph smaller.
 
 - **CI shape** (per the 3-OS gate): Linux checks the core crate only (the GUI
   needs WebKitGTK to compile there; keeping Linux CI on the core keeps it
-  fast), macOS and Windows check the whole workspace
-  (`cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`) plus the static frontend gates (`node --check`,
-  `bash -n` on the scripts). `cargo fmt` and `cargo deny check` already cover
-  the workspace on every OS.
+  fast). macOS supplements the nix gate with a workspace clippy
+  (`cargo clippy --workspace --all-targets -- -D warnings`) plus the static
+  frontend gates (`node --check gui/dist/app.js`, `bash -n` on the scripts),
+  and macOS and Windows both run `cargo test --workspace` (Windows swaps its
+  root-scope test for the workspace one; its clippy stays root-scoped).
+  `cargo fmt` and `cargo deny check` already cover the workspace on every OS.
 - **Release**: the GUI ships as `saniwalens-gui-<tag>-<triple>.zip` archives
   (macOS `.app` zipped with `ditto`, Windows exe renamed friendly inside the
   zip) attached to the same GitHub Release as the CLI archives, covered by the

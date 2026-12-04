@@ -64,6 +64,45 @@ transcript は飛ばすので速く、更新時刻の行を stderr に出しま�
 ストアをそのまま読むなら `--frozen` を付けます。`saniwalens analyze` を
 自分で打つのは、読まずに更新だけしたいときです。
 
+## デスクトップ GUI
+
+同じレンズをネイティブウィンドウで。`saniwalens-gui` は Tauri のデスクトップ
+アプリで、`saniwalens web` と同じストアを読み、同じ型付きペイロードを描画
+します。doctor / waste / inventory / usage のタブ、進捗が流れる Analyze、
+en/ja の切り替えを、ダブルクリックで開けるアプリに載せました。ネットワーク
+接続は一切行いません。**開発中**のため、画面やオプションはリリース間で
+変わります。
+
+[GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS に
+合ったアーカイブを展開してください。macOS は
+`saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip`、Windows は
+`saniwalens-gui-<tag>-x86_64-pc-windows-msvc.zip` です。アーカイブは CLI と
+同じ checksum と build provenance の対象です:
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+gh attestation verify saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip --repo armaniacs/saniwalens
+```
+
+| OS | 起こし方 |
+| --- | --- |
+| macOS 11+（Apple silicon） | Release の `.app` をそのまま |
+| macOS（Intel） | ソースからビルド（下記） |
+| Windows 10/11 x64 | Release の exe zip。WebView2 は Windows 11 に同梱。Windows 10 では無ければインストール |
+| Linux | ソースからビルド（下記）。`webkit2gtk-4.1`・`gtk3` などの開発パッケージが必要 |
+
+バイナリは未署名のため、初回起動に一手間かけます:
+
+- **macOS 15+**: System Settings → Privacy & Security → Open Anyway。
+  「破損している」と表示されるときは
+  `xattr -dr com.apple.quarantine /Applications/saniwalens.app` を実行します。
+- **Windows**: SmartScreen の More info → Run anyway。
+
+ソースからは `make gui` でバイナリをビルドし、`make app` で
+`dist/saniwalens.app`（macOS）を組み立てます。Linux は先に WebKitGTK 系の
+開発パッケージを入れてください。開発環境の詳細は
+[`CONTRIBUTING.ja.md`](CONTRIBUTING.ja.md) を参照してください。
+
 ## コマンド
 
 ### パイプライン

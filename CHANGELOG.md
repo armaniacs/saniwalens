@@ -8,6 +8,20 @@
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 各節はタグ間差分単位で記録する（ブランチ差分単位ではない）。
 
+## [Unreleased]
+
+### Added
+
+- Tauri ネイティブ GUI（`saniwalens-gui`）: `saniwalens web` と同じストア・
+  同じ型付きペイロードを読むデスクトップアプリ。doctor / waste / inventory /
+  usage の 4 ビュー、進捗イベント付きの analyze、en/ja 切り替えを、ソケットを
+  開かないネイティブウィンドウで提供する。バックエンドはライブラリの薄い IPC
+  層（`spawn_blocking` + `saniwalens://progress`）、フロントエンドはゼロビルド
+  （`gui/dist/`）。ja 文言は CP932 ゲートの `gui` ファミリ（下限 93）が検査する。
+  リリースには macOS の `.app`（ditto で zip 化）と Windows のフレンドリー名
+  exe zip を同一リリースへ添付し、`SHA256SUMS.txt` と build provenance の対象
+  にする。crates.io publish と Homebrew tap は CLI 専用のまま無変更。
+
 ## [0.6.10] - 2026-12-04
 
 ### Added
