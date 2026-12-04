@@ -1,7 +1,7 @@
 [package]
 name = "saniwalens-gui"
 # Placeholder, same convention as the root crate: the tags are the record.
-version = "0.0.0"
+version = "0.6.10"
 edition = "2024"
 description = "Native desktop GUI for saniwalens (Tauri v2, macOS & Windows)"
 license = "MIT"
