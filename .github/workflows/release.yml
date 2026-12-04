@@ -132,6 +132,10 @@ jobs:
           for f in saniwalens-*.tar.gz saniwalens-gui-*.zip; do
             sha256sum "$f" > "$f.sha256"
           done
+          # One aggregate for the README's verification flow, which checks
+          # against a single SHA256SUMS.txt rather than the per-file sidecars.
+          # It is written after the loop above so the sidecar set is final.
+          cat ./*.sha256 > SHA256SUMS.txt
           cat ./*.sha256
 
       # `gh release upload` only adds assets. An action that creates-or-updates
