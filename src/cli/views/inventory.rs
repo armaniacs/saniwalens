@@ -17,7 +17,7 @@ use super::super::{
 
 /// One surface (or orphaned usage entry) in [`InventoryPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct InventoryItemPayload {
+pub struct InventoryItemPayload {
     pub kind: String,
     pub id: String,
     pub scope: Option<String>,
@@ -31,7 +31,7 @@ pub(crate) struct InventoryItemPayload {
 
 /// Typed payload for `saniwalens inventory --format json` and `/api/views/inventory`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct InventoryPayload {
+pub struct InventoryPayload {
     pub surfaces: Vec<InventoryItemPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowMeta>,
@@ -39,13 +39,13 @@ pub(crate) struct InventoryPayload {
 
 /// Assembled inventory payload plus the pre-filter empty check.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InventoryAssembly {
+pub struct InventoryAssembly {
     pub payload: InventoryPayload,
     pub is_empty: bool,
 }
 
 /// Join catalogued surfaces against usage into a typed inventory payload.
-pub(crate) fn build_inventory_payload(
+pub fn build_inventory_payload(
     store: &Store,
     filter: &ScopeFilter,
     window: TimeRange,

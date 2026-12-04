@@ -15,3 +15,20 @@ pub mod session_env;
 pub mod store;
 pub mod time;
 pub mod web;
+
+/// The version stamped by the root `build.rs` (`git describe`).
+pub fn version() -> &'static str {
+    env!("SANIWALENS_VERSION")
+}
+
+#[cfg(test)]
+mod version_tests {
+    /// Same pin as the `--version` test in `cli`: the placeholder only ships
+    /// where git cannot answer, and this checkout can.
+    #[test]
+    fn version_is_stamped_and_not_the_placeholder() {
+        let version = super::version();
+        assert!(!version.is_empty());
+        assert_ne!(version, "0.0.0");
+    }
+}

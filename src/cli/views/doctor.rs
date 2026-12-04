@@ -21,7 +21,7 @@ use super::super::{
 /// Global findings payload: the global fields of [`optimize_mod::Findings`]
 /// without `projects` (which lives at the top level of [`DoctorPayload`]).
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub(crate) struct GlobalFindingsPayload {
+pub struct GlobalFindingsPayload {
     pub main_out: i64,
     pub sub_tokens: i64,
     pub sub_agents: i64,
@@ -41,7 +41,7 @@ pub(crate) struct GlobalFindingsPayload {
 
 /// Typed payload for `saniwalens doctor --format json` and `/api/views/doctor`.
 #[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct DoctorPayload {
+pub struct DoctorPayload {
     pub global: Option<GlobalFindingsPayload>,
     pub projects: Vec<optimize_mod::ProjectFindings>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,7 +49,7 @@ pub(crate) struct DoctorPayload {
 }
 
 /// Assemble the scope- and window-filtered doctor payload from the store.
-pub(crate) fn build_doctor_payload(
+pub fn build_doctor_payload(
     store: &Store,
     filter: &ScopeFilter,
     window: TimeRange,

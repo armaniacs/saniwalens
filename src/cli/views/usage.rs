@@ -19,7 +19,7 @@ use super::super::{
 
 /// Main-thread skill output vs subagent output totals in [`UsagePayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct UsageTokensPayload {
+pub struct UsageTokensPayload {
     pub main_out: i64,
     pub sub_tokens: i64,
     pub sub_agents: i64,
@@ -27,7 +27,7 @@ pub(crate) struct UsageTokensPayload {
 
 /// Typed payload for `saniwalens usage --format json` and `/api/views/usage`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct UsagePayload {
+pub struct UsagePayload {
     pub tokens: UsageTokensPayload,
     pub agent_split: SplitCoverage,
     pub agents: Vec<AgentCost>,
@@ -38,7 +38,7 @@ pub(crate) struct UsagePayload {
 
 /// One time-bucketed skill rollup row in [`UsageByTimePayload`].
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct UsageBucketRowPayload {
+pub struct UsageBucketRowPayload {
     pub bucket: String,
     pub count: i64,
     pub out_tokens: i64,
@@ -48,14 +48,14 @@ pub(crate) struct UsageBucketRowPayload {
 
 /// Typed payload for `saniwalens usage --by <bucket> --format json` and time-bucketed `/api/views/usage`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct UsageByTimePayload {
+pub struct UsageByTimePayload {
     pub buckets: Vec<UsageBucketRowPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowMeta>,
 }
 
 /// Assemble the per-skill and per-agent usage payload from the store.
-pub(crate) fn build_usage_payload(store: &Store, window: TimeRange) -> Result<UsagePayload> {
+pub fn build_usage_payload(store: &Store, window: TimeRange) -> Result<UsagePayload> {
     let skills = store.skill_usage(window)?;
     // Where the tokens actually go: main-thread skill output vs subagents. The
     // subagent figure is usually the larger by far — worth seeing before reading

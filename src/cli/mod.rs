@@ -27,8 +27,8 @@ pub(crate) mod handoff;
 pub(crate) mod headless;
 pub mod heartbeat;
 pub(crate) mod report;
-pub(crate) mod views;
-pub(crate) mod window;
+pub mod views;
+pub mod window;
 
 pub use deliver::{AdvisorLaunch, DeliveryMode, DeliveryPlan, deliver};
 use deliver::{ProcessAdvisor, delivery_mode};

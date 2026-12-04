@@ -34,7 +34,7 @@ const READ_TARGETS_LIMIT: usize = 5_000;
 /// How removing a waste row saves context at session start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum WasteSavingsKind {
+pub enum WasteSavingsKind {
     Tokens,
     UnknownSchema,
     Declutter,
@@ -52,7 +52,7 @@ impl From<StartupSavings> for WasteSavingsKind {
 
 /// One ranked cleanup opportunity in [`WastePayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct WasteRowPayload {
+pub struct WasteRowPayload {
     pub wedge: String,
     pub kind: String,
     pub id: String,
@@ -79,14 +79,14 @@ impl WasteRowPayload {
 
 /// Excluded catalog rows whose `load_mode` label did not parse.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct UnknownLoadModesPayload {
+pub struct UnknownLoadModesPayload {
     pub count: usize,
     pub labels: Vec<String>,
 }
 
 /// Typed payload for `/api/views/waste` (and backing `saniwalens waste --format json`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct WastePayload {
+pub struct WastePayload {
     pub wedges: Vec<WasteRowPayload>,
     pub unknown_load_modes: UnknownLoadModesPayload,
     pub unresolved_rules: Vec<String>,
@@ -115,7 +115,7 @@ impl WastePayload {
 
 /// Assembled waste payload plus CLI stderr warning formatter.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WasteAssembly {
+pub struct WasteAssembly {
     pub payload: WastePayload,
 }
 
@@ -152,7 +152,7 @@ impl WasteAssembly {
 }
 
 /// Assemble the ranked waste opportunities and degraded-evidence metadata.
-pub(crate) fn build_waste_payload(
+pub fn build_waste_payload(
     store: &Store,
     filter: &ScopeFilter,
     window: TimeRange,

@@ -388,7 +388,7 @@ pub(crate) fn window_line(window: TimeRange) -> Option<String> {
 /// The JSON `window` object's typed shape — `{ "since": ..., "until": ... }`,
 /// `Some` only when the window is bounded (`!window.is_all()`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct WindowMeta {
+pub struct WindowMeta {
     pub since: Option<String>,
     pub until: Option<String>,
 }
