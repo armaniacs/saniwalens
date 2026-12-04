@@ -108,8 +108,10 @@ impl Session {
 
     /// Resolve without writing anything: no legacy-store move — frozen must
     /// not touch the store before the open either. Pure over its inputs; the
-    /// default resolution with the move is [`Session::resolve_path`].
-    pub(crate) fn resolve_frozen_path(
+    /// default resolution with the move is [`Session::resolve_path`]. `pub`
+    /// so the GUI resolves the same store path the Web handlers do
+    /// (`docs/specs/gui.md` seam table).
+    pub fn resolve_frozen_path(
         harness: &Harness,
         db: Option<PathBuf>,
         config_db: Option<&Path>,
@@ -243,7 +245,9 @@ impl Session {
 
 /// Refuse to open a store another harness built. A store with no `harness`
 /// key predates the flag and is adopted (the Claude default), never refused.
-pub(crate) fn guard_harness(store: &Store, harness: &Harness, db: &Path) -> Result<()> {
+/// `pub` so the GUI guards its reads exactly like the Web handlers do
+/// (`docs/specs/gui.md` seam table).
+pub fn guard_harness(store: &Store, harness: &Harness, db: &Path) -> Result<()> {
     if let Some(existing) = store.meta("harness")?
         && existing != harness.label()
     {

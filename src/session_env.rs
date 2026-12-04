@@ -55,8 +55,10 @@ pub(crate) fn xdg_from_env(var: &str) -> Option<PathBuf> {
 /// directory that does not exist and report "no transcripts" instead of an
 /// error, so on Windows a candidate has to name a real directory to win. The
 /// check stays off on unix, where a home that does not exist is worth surfacing
-/// as itself rather than silently falling through to another variable.
-pub(crate) fn home_dir() -> Option<&'static str> {
+/// as itself rather than silently falling through to another variable. `pub`
+/// so the GUI builds its [`SessionEnv`] through this read site too, never a
+/// re-derivation (`docs/specs/gui.md` seam table).
+pub fn home_dir() -> Option<&'static str> {
     static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         ["HOME", "USERPROFILE"]

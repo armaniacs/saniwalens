@@ -91,8 +91,10 @@ impl WebStateConfig {
 /// switched harness must never resolve to it — its analyze would open (and
 /// `ReadWrite` materialize) the wrong store. Pure over its inputs, and the
 /// single gate every store-resolving route (open / readonly / analyze / plan)
-/// goes through; `--db` precedence is resolved by the caller, not here.
-pub(crate) fn config_db_for_harness(
+/// goes through; `--db` precedence is resolved by the caller, not here. `pub`
+/// so the GUI's harness switch applies the same rule
+/// (`docs/specs/gui.md` seam table).
+pub fn config_db_for_harness(
     harness: Harness,
     default_harness: Harness,
     config_db: Option<&Path>,
