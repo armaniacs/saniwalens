@@ -47,8 +47,10 @@ pub struct UsageBucketRowPayload {
 }
 
 /// Typed payload for `saniwalens usage --by <bucket> --format json` and time-bucketed `/api/views/usage`.
+/// Crate-internal: the time-bucketed shape has no Slice 1 GUI consumer
+/// (charts are a later slice), so it stays `pub(crate)` like its builder.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct UsageByTimePayload {
+pub(crate) struct UsageByTimePayload {
     pub buckets: Vec<UsageBucketRowPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowMeta>,
