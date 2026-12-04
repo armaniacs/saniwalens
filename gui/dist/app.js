@@ -764,7 +764,10 @@ async function onAnalyzeClick() {
   // backend emits stage frames plus one terminal done/failed frame.
   let unlisten = () => {};
   try {
-    unlisten = await listen(PROGRESS_EVENT, onProgressFrame);
+  // Tauri delivers an Event envelope ({event, id, payload}); the frame the
+  // backend emits is the payload. Passing the envelope straight through
+  // rendered every stage as "undefined".
+  unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
   } catch {
     // Progress is best-effort; the returned outcome is authoritative.
   }
