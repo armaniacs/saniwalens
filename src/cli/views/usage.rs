@@ -37,8 +37,10 @@ pub struct UsagePayload {
 }
 
 /// One time-bucketed skill rollup row in [`UsageByTimePayload`].
+/// Crate-internal: its only consumer is [`UsageByTimePayload`], so it stays
+/// `pub(crate)` with it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct UsageBucketRowPayload {
+pub(crate) struct UsageBucketRowPayload {
     pub bucket: String,
     pub count: i64,
     pub out_tokens: i64,
