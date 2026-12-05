@@ -29,6 +29,7 @@ prematurely). A change to code maps to the spec that owns its concern:
 | SQLite schema, incremental ingest, idempotency (the store layer) | `docs/specs/storage.md` |
 | CLI commands, flags, time bucketing, output formats | `docs/specs/cli.md` |
 | Web GUI (`saniwalens web`, HTTP adapter, auth/security, API endpoints, embedded UI assets) | `docs/specs/web.md` |
+| Desktop GUI (`saniwalens-gui`, Tauri IPC commands, `gui/dist/` frontend, icons, `.app` bundling) | `docs/specs/gui.md` |
 | Layer boundaries, two-stage flow, resilience to upstream format changes (cross-cutting) | `docs/specs/architecture.md` |
 
 If a change spans concerns, update each owning spec. If you can't find an owning

@@ -54,12 +54,76 @@ jobs:
     secrets:
       cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
+  # The desktop GUI rides the same release as the CLI archives (spec gui.md):
+  # a zipped .app assembled by the same script `make app` runs, and a
+  # friendly-named exe zip on Windows. Both are unsigned by design — the README
+  # documents the first-launch steps — and the release job below checksums and
+  # attests them together with the CLI tarballs. The crates.io publish and the
+  # Homebrew tap stay CLI-only, so neither job is a dependency here.
+  # NOTE (PBI 07): these two jobs only run on a published release, so they are
+  # unproven until the first tag. No workflow_dispatch is added on purpose:
+  # TAG comes from the release event and a manual run would package with an
+  # empty TAG. First tag run is the proof; watch it, then delete this note.
+  gui-macos:
+    name: GUI archive (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/build-macos-app.sh
+      # The archive moves to the repository root before upload so the release
+      # job's flat download sees it next to the CLI tarballs.
+      - run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            dist/saniwalens.app \
+            dist/saniwalens-gui-${TAG}-aarch64-apple-darwin.app.zip
+          mv dist/saniwalens-gui-*.app.zip .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gui-macos
+          path: saniwalens-gui-*.app.zip
+          if-no-files-found: error
+
+  gui-windows:
+    name: GUI archive (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p saniwalens-gui
+      - name: Package
+        # A cmdlet failure must fail the step, not print and continue.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/saniwalens-gui.exe saniwalens.exe
+          Compress-Archive -Path saniwalens.exe -DestinationPath "dist/saniwalens-gui-${env:TAG}-x86_64-pc-windows-msvc.zip" -Force
+          Move-Item "dist/saniwalens-gui-${env:TAG}-x86_64-pc-windows-msvc.zip" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gui-windows
+          path: saniwalens-gui-*.zip
+          if-no-files-found: error
+
   # One job owns the upload so the matrix builds cannot race, and so the checksums
   # are computed from exactly the bytes that get attached.
   release:
     name: attach assets
-    needs: build
+    needs: [build, gui-macos, gui-windows]
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow-level ones, so contents: write
+    # is restated here (the upload needs it). The provenance step mints its
+    # statement with an OIDC token and records the attestation, which the two
+    # scopes next to it allow.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -69,9 +133,13 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          for f in saniwalens-*.tar.gz; do
+          for f in saniwalens-*.tar.gz saniwalens-gui-*.zip; do
             sha256sum "$f" > "$f.sha256"
           done
+          # One aggregate for the README's verification flow, which checks
+          # against a single SHA256SUMS.txt rather than the per-file sidecars.
+          # It is written after the loop above so the sidecar set is final.
+          cat ./*.sha256 > SHA256SUMS.txt
           cat ./*.sha256
 
       # `gh release upload` only adds assets. An action that creates-or-updates
@@ -86,6 +154,13 @@ jobs:
           # told explicitly.
           GH_REPO: ${{ github.repository }}
         run: gh release upload "$TAG" dist/* --clobber
+
+      # The same provenance the CLI archives get, extended to the GUI archives
+      # (the pattern covers the checksum sidecars too — harmless extra
+      # subjects, and everything attached above is then attestable).
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/saniwalens-*
 
   # Pin the tap to the archives this release just published. Runs after the
   # assets are attached so the URLs in the formula resolve the moment it lands.

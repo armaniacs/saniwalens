@@ -388,15 +388,17 @@ pub(crate) fn window_line(window: TimeRange) -> Option<String> {
 /// The JSON `window` object's typed shape — `{ "since": ..., "until": ... }`,
 /// `Some` only when the window is bounded (`!window.is_all()`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct WindowMeta {
+pub struct WindowMeta {
     pub since: Option<String>,
     pub until: Option<String>,
 }
 
 /// Typed `window` metadata — `None` when unbounded (`TimeRange::ALL`), so
 /// payloads with `#[serde(skip_serializing_if = "Option::is_none")]` match
-/// [`with_window`] identically.
-pub(crate) fn window_meta(window: TimeRange) -> Option<WindowMeta> {
+/// [`with_window`] identically. `pub` so the GUI's store-less default
+/// payloads carry the same `window` object the Web handlers build
+/// (`docs/specs/gui.md` seam table).
+pub fn window_meta(window: TimeRange) -> Option<WindowMeta> {
     (!window.is_all()).then(|| {
         let (since, until) = period::bounds(window, JST_OFFSET_SECS);
         WindowMeta { since, until }

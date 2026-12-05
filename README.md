@@ -61,6 +61,47 @@ transcripts, and print a freshness line on stderr. Pass `--frozen` to read the
 store as it is. Run `saniwalens analyze` yourself only to refresh without
 reading.
 
+## Desktop GUI
+
+The same lens in a native window. `saniwalens-gui` is a Tauri desktop app that
+reads the same store and renders the same typed payloads as `saniwalens web` ―
+doctor / waste / inventory / usage tabs, an Analyze button with progress
+events, and en/ja switching ― in a double-clickable app that opens no network
+socket at all. **In development**; its screens and options may change between
+releases.
+
+Download the archive for your OS from a
+[GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip
+it: `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip` (macOS) or
+`saniwalens-gui-<tag>-x86_64-pc-windows-msvc.zip` (Windows). The archives are
+covered by the same checksums and build provenance as the CLI archives:
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+gh attestation verify saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip --repo armaniacs/saniwalens
+```
+
+| OS | How to run it |
+| --- | --- |
+| macOS 11+ (Apple silicon) | The prebuilt `.app` from the Release |
+| macOS (Intel) | Build from source (below) |
+| Windows 10/11 x64 | The prebuilt exe zip. Windows 11 ships WebView2; on Windows 10 install the WebView2 Runtime if it is missing |
+| Linux | Build from source (below); needs the WebKitGTK and GTK3 dev packages (`webkit2gtk-4.1`, `gtk3`, and friends) |
+
+The binaries are unsigned, so the first launch takes one extra step:
+
+- **macOS 15+**: System Settings → Privacy & Security → Open Anyway. If macOS
+  calls the app damaged, run
+  `xattr -dr com.apple.quarantine /Applications/saniwalens.app`.
+- **Windows**: SmartScreen → More info → Run anyway.
+
+From source: `make gui` builds the binary and `make app` assembles
+`dist/saniwalens.app` (macOS). On macOS, `make install-gui` installs the
+freshly assembled app into `~/Applications` (`APPDIR=/Applications make
+install-gui` for the system folder) and `make uninstall-gui` removes it.
+Linux needs the WebKitGTK dev packages first;
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the dev setup.
+
 ## Commands
 
 ### Pipeline

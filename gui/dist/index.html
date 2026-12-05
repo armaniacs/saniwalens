@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>saniwalens</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="workspace">
+      <aside class="rail">
+        <header class="rail-brand">
+          <span class="rail-title">saniwalens</span>
+          <span id="version-badge" class="version-badge mono" hidden></span>
+        </header>
+
+        <section class="rail-group">
+          <label class="field-label" for="harness-select" data-i18n="rail.harness">Harness</label>
+          <select id="harness-select"></select>
+        </section>
+
+        <section class="rail-group">
+          <span class="field-label" data-i18n="rail.window">Window</span>
+          <div class="field-row">
+            <input id="window-last" class="text-input mono" type="text"
+                   data-i18n-placeholder="window.lastPlaceholder" placeholder="7d"
+                   autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field-row window-pair">
+            <input id="window-since" class="text-input mono" type="text"
+                   data-i18n-placeholder="window.sincePlaceholder" placeholder="2026-01-01"
+                   autocomplete="off" spellcheck="false" />
+            <input id="window-until" class="text-input mono" type="text"
+                   data-i18n-placeholder="window.untilPlaceholder" placeholder="2026-12-31"
+                   autocomplete="off" spellcheck="false" />
+          </div>
+        </section>
+
+        <section class="rail-group">
+          <label class="field-label" for="scope-input" data-i18n="rail.scope">Scope</label>
+          <input id="scope-input" class="text-input mono" type="text"
+                 placeholder="global | project:<slug>"
+                 autocomplete="off" spellcheck="false" />
+        </section>
+
+        <section class="rail-group">
+          <span class="field-label" data-i18n="rail.language">Language</span>
+          <div class="lang-toggle" role="group">
+            <button id="lang-en" class="lang-button" type="button" data-lang="en">EN</button>
+            <button id="lang-ja" class="lang-button" type="button" data-lang="ja">JA</button>
+          </div>
+        </section>
+
+        <button id="analyze-button" class="analyze-button" type="button" data-i18n="rail.analyze">
+          Analyze
+        </button>
+
+        <section id="progress-panel" class="rail-group" hidden>
+          <span class="field-label" data-i18n="progress.title">Progress</span>
+          <ul id="progress-log" class="progress-log"></ul>
+        </section>
+
+        <section class="rail-group store-status">
+          <span class="field-label" data-i18n="rail.store">Store</span>
+          <code id="store-path" class="store-path mono"></code>
+          <button id="reveal-button" class="reveal-button" type="button" data-i18n="rail.reveal" hidden>
+            Reveal
+          </button>
+          <dl class="store-facts">
+            <dt data-i18n="rail.analyzedAt">Analyzed at</dt>
+            <dd id="store-analyzed-at" class="mono"></dd>
+            <dt data-i18n="rail.sessions">Sessions</dt>
+            <dd id="store-sessions" class="mono"></dd>
+            <dt data-i18n="rail.projects">Projects</dt>
+            <dd id="store-projects" class="mono"></dd>
+          </dl>
+        </section>
+      </aside>
+
+      <main class="stage">
+        <nav id="tabs" class="tabs" role="tablist">
+          <button class="tab is-active" type="button" role="tab" data-view="doctor"
+                  data-i18n="tabs.doctor" aria-selected="true">Doctor</button>
+          <button class="tab" type="button" role="tab" data-view="waste"
+                  data-i18n="tabs.waste" aria-selected="false">Waste</button>
+          <button class="tab" type="button" role="tab" data-view="inventory"
+                  data-i18n="tabs.inventory" aria-selected="false">Inventory</button>
+          <button class="tab" type="button" role="tab" data-view="usage"
+                  data-i18n="tabs.usage" aria-selected="false">Usage</button>
+        </nav>
+
+        <section id="error-panel" class="panel panel-error" hidden>
+          <p id="error-title" class="panel-title" data-i18n="error.title">Something went wrong</p>
+          <p id="error-message" class="error-message mono"></p>
+        </section>
+
+        <section id="empty-panel" class="panel panel-empty" hidden>
+          <p id="empty-title" class="panel-title"></p>
+          <p id="empty-hint" class="panel-hint"></p>
+        </section>
+
+        <section id="view-stage" class="view-stage" aria-live="polite"></section>
+      </main>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

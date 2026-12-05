@@ -27,8 +27,8 @@ pub(crate) mod handoff;
 pub(crate) mod headless;
 pub mod heartbeat;
 pub(crate) mod report;
-pub(crate) mod views;
-pub(crate) mod window;
+pub mod views;
+pub mod window;
 
 pub use deliver::{AdvisorLaunch, DeliveryMode, DeliveryPlan, deliver};
 use deliver::{ProcessAdvisor, delivery_mode};
@@ -784,8 +784,10 @@ pub(crate) fn run_analyze(
 }
 
 /// [`run_analyze`] reporting its stages to `progress` (the Web worker's
-/// digest); the guard runs inside the prepare stage.
-pub(crate) fn run_analyze_with_progress(
+/// digest); the guard runs inside the prepare stage. `pub` so the GUI's
+/// analyze runs through the same guard-then-analyze entry as the Web jobs
+/// (`docs/specs/gui.md` seam table).
+pub fn run_analyze_with_progress(
     harness: &Harness,
     projects: Option<PathBuf>,
     db: &Path,

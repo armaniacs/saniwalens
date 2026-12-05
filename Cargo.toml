@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "gui/src-tauri"]
+resolver = "2"
+
 [package]
 name = "saniwalens"
 # Placeholder. The release workflow rewrites this from the tag of the published
@@ -27,6 +31,7 @@ exclude = [
   "e2e/",
   "flake.lock",
   "flake.nix",
+  "gui/",
   "justfile",
   "Makefile",
   "rust-toolchain.toml",

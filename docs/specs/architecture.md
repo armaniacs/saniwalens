@@ -31,6 +31,7 @@ flowchart LR
     raw["transcripts + config"] -->|analyze| db[("SQLite<br/>sessions ・ surfaces ・ events")]
     db -->|views / sql| out["CLI tables / Markdown"]
     db -->|views / typed payloads| web["web GUI (saniwalens web)"]
+    db -->|views / typed payloads| gui["desktop GUI (saniwalens-gui)"]
     db -->|optimize| ai["interactive claude session<br/>(AI optimization proposals)"]
 ```
 
@@ -42,6 +43,9 @@ flowchart LR
 - **The Web GUI (`saniwalens web`)** serves a local browser dashboard
   (`127.0.0.1`) over the same store via shared typed view payloads
   (`web.md`).
+- **The desktop GUI (`saniwalens-gui`)** is the same lens as a native Tauri
+  window: a thin IPC layer over the same typed view payloads, no socket at
+  all (`gui.md`).
 
 The stages are decoupled *only* by the store. The read commands' **rendering**
 never reads raw input; `analyze` never renders. But the stages **compose**: a
@@ -101,7 +105,9 @@ flowchart TD
     C -->|surfaces / events| S["store (SQLite)"]
     S --> R["report (store → CLI presentation & typed payloads)"]
     S --> W["web (stateless ReadOnly store + tiny_http adapter)"]
+    S --> G["gui backend (thin Tauri IPC adapter)"]
     R -.->|shared typed payloads| W
+    R -.->|shared typed payloads| G
 ```
 
 | Layer | Owns | Must NOT know |
@@ -111,6 +117,7 @@ flowchart TD
 | **store** | Persisting and querying `sessions` / `surfaces` / `events` in SQLite. | Raw input shapes. |
 | **report** | Turning query results into tables / Markdown / typed JSON payloads and ranking wedges (`src/cli/`, laid out below). | Raw input shapes; SQL beyond the store's API. |
 | **web** | Local loopback HTTP dashboard (`src/web/`, `docs/specs/web.md`): HTTP-library-isolated router, auth, query parsing, typed API handlers reusing the views' shared payloads, embedded zero-build assets, and a thin `tiny_http` adapter. Opens `Store` statelessly per request (`OpenMode::ReadOnly`). | Raw input shapes; SQL beyond the store's API; HTTP crate types outside `src/web/server.rs`. |
+| **gui** | Native Tauri window (`gui/src-tauri/`, `docs/specs/gui.md`): a thin IPC translation layer calling the same views' shared payloads and the `Harness::analyze` seam, with all blocking work off the UI thread. Owns no transport of its own beyond Tauri IPC. | Raw input shapes; SQL beyond the store's API; any metric computation (it never re-derives what a payload builder already returns). |
 
 The report layer is laid out as:
 

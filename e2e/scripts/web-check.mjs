@@ -59,16 +59,20 @@ const testFiles = [
   // with its key and character named is a permanent assertion, not a
   // one-off manual edit.
   "cp932-fixture.test.mjs",
+  // The gate's gui/dist walk (Tauri GUI Slice 1, 2026-12-04): the desktop
+  // app.js ja literals, extracted from source text (the boot.js t1
+  // precedent), with the failure path pinned against a violating fixture.
+  "cp932-gui.test.mjs",
 ].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const tests = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...testFiles], {
   stdio: "inherit",
 });
 if (tests.status !== 0) {
   console.error(
-    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture) failed",
+    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui) failed",
   );
   process.exit(tests.status ?? 1);
 }
 console.log(
-  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture) ok",
+  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui) ok",
 );
