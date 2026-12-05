@@ -219,7 +219,92 @@ check(
   "no cancel guard after coerceDialogSelection",
 );
 
-// (8) Slice 3a pure helpers, executed: app.js binds window.__TAURI__ at
+// (9) Slice 3b Task B plan side: the rail導線 into the plan → review flow.
+// Harness and scope ride the existing rail controls; only the directives
+// textarea lives in the optimize panel.
+const OPTIMIZE_IDS = [
+  "optimize-open-button",
+  "optimize-panel",
+  "optimize-directives",
+  "optimize-plan-button",
+  "optimize-back-button",
+  "optimize-notice",
+  "optimize-briefing",
+  "optimize-preview",
+];
+for (const id of OPTIMIZE_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "optimize panel starts hidden ([hidden] contract)",
+  /id="optimize-panel"[^>]*hidden/.test(html),
+  "the optimize panel must hide until the rail導線 opens it",
+);
+const OPTIMIZE_DICT_KEYS = [
+  "optimize.open",
+  "optimize.title",
+  "optimize.directives",
+  "optimize.directivesPlaceholder",
+  "optimize.plan",
+  "optimize.planning",
+  "optimize.back",
+  "optimize.briefing",
+  "optimize.previewApplicable",
+  "optimize.previewProposal",
+  "optimize.emptyPlan",
+  "optimize.planPath",
+  "optimize.none",
+  "optimize.notice.busy",
+  "optimize.notice.headless",
+  "optimize.stagePlan",
+  "optimize.stageApply",
+];
+for (const key of OPTIMIZE_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "plan runs through run_optimize_plan",
+  js.includes('"run_optimize_plan"'),
+  "no run_optimize_plan invoke",
+);
+check(
+  "plan reads the rail harness and scope (no second copy)",
+  js.includes("dom.harnessSelect.value") && js.includes("dom.scopeInput.value"),
+  "the plan invoke must read the shared rail controls",
+);
+check(
+  "plan carries the panel directives",
+  js.includes("dom.optimizeDirectives.value") && js.includes("parseDirectives("),
+  "no directives textarea read through parseDirectives",
+);
+check(
+  "optimize stages are told apart by stage string",
+  js.includes('stage === "optimize-plan"') && js.includes('stage === "optimize-apply"'),
+  "stageLabel must match the optimize-plan / optimize-apply strings",
+);
+check(
+  "optimize panel toggles through [hidden]",
+  js.includes("dom.optimizePanel.hidden = false") && js.includes("dom.optimizePanel.hidden = true"),
+  "the rail導線 must show/hide #optimize-panel, never remove it",
+);
+check(
+  "leaving the panel through a tab returns to the live view",
+  js.includes("showingOptimize"),
+  "no showingOptimize guard on the tab path",
+);
+check(
+  "preview distinguishes applicable checkboxes from proposal-only rows",
+  js.includes('box.type = "checkbox"') && js.includes("proposal_only.map("),
+  "applicable must offer checkboxes while proposal-only never does",
+);
 // module scope, so it cannot load under Node — extract the
 // dependency-free functions out of the source text and run them instead.
 function extractFunction(source, name) {
@@ -368,6 +453,41 @@ check(
   "empty first drop path is ignored",
   coerceDropPayload({ paths: [""] }) === null,
   "got " + JSON.stringify(coerceDropPayload({ paths: [""] })),
+);
+
+// (10) Slice 3b Task B pure helpers, executed through the same extractor:
+// directives parsing, headless-refusal routing, and the plan → apply-item
+// mapping the checkboxes feed (proposal-only never becomes an item).
+const parseDirectives = loadPure("parseDirectives");
+check(
+  "directives split per line and trim",
+  JSON.stringify(parseDirectives("  keep skills on\n\n  drop this  \n")) ===
+    JSON.stringify(["keep skills on", "drop this"]),
+  "got " + JSON.stringify(parseDirectives("  keep skills on\n\n  drop this  \n")),
+);
+check(
+  "blank directives vanish",
+  JSON.stringify(parseDirectives("  \n \n")) === JSON.stringify([]),
+  "got " + JSON.stringify(parseDirectives("  \n \n")),
+);
+check(
+  "missing directives read as empty",
+  JSON.stringify(parseDirectives(null)) === JSON.stringify([]) &&
+    JSON.stringify(parseDirectives(undefined)) === JSON.stringify([]),
+  "null/undefined must parse to []",
+);
+
+const isHeadlessRefusal = loadPure("isHeadlessRefusal");
+check(
+  "interactive-harness refusal routes to the headless notice",
+  isHeadlessRefusal("optimize: `optimize` needs a headless harness (opencode)") === true,
+  "the backend headless wording must match",
+);
+check(
+  "ordinary failures do not route to the headless notice",
+  isHeadlessRefusal("run optimize plan: no analyzed store found") === false &&
+    isHeadlessRefusal(null) === false,
+  "only the headless wording routes",
 );
 
 for (const line of passes) console.log(line);
