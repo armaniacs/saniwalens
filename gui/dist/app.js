@@ -167,6 +167,23 @@ const DICTIONARIES = {
     "head.candidate": "Candidate",
     "head.example": "Example",
     "head.from": "From",
+    "optimize.open": "Optimize...",
+    "optimize.title": "Optimize",
+    "optimize.directives": "Directives (one per line)",
+    "optimize.directivesPlaceholder": "e.g. keep skills enabled",
+    "optimize.plan": "Run plan",
+    "optimize.planning": "Planning...",
+    "optimize.back": "Back to views",
+    "optimize.briefing": "Briefing",
+    "optimize.previewApplicable": "Applicable changes",
+    "optimize.previewProposal": "Proposal only (not applied)",
+    "optimize.emptyPlan": "Run a plan to preview applicable changes and proposals here.",
+    "optimize.planPath": "Plan",
+    "optimize.none": "None",
+    "optimize.notice.busy": "An optimize run is already running.",
+    "optimize.notice.headless": "The {harness} session is interactive and cannot run headless plans here. Use opencode, or run the CLI instead.",
+    "optimize.stagePlan": "Running optimize plan...",
+    "optimize.stageApply": "Applying optimize plan...",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -313,6 +330,23 @@ const DICTIONARIES = {
     "head.candidate": "候補",
     "head.example": "例",
     "head.from": "出典",
+    "optimize.open": "最適化する",
+    "optimize.title": "最適化",
+    "optimize.directives": "追加指示（1行1件）",
+    "optimize.directivesPlaceholder": "例: スキルは有効のままにする",
+    "optimize.plan": "プランを作る",
+    "optimize.planning": "プラン作成中...",
+    "optimize.back": "ビューに戻る",
+    "optimize.briefing": "概要",
+    "optimize.previewApplicable": "適用可能な変更",
+    "optimize.previewProposal": "提案のみ（適用しない）",
+    "optimize.emptyPlan": "プランを実行すると、適用可能な変更と提案がここに表示されます。",
+    "optimize.planPath": "プラン",
+    "optimize.none": "なし",
+    "optimize.notice.busy": "最適化の実行がすでに進行中です。",
+    "optimize.notice.headless": "このハーネス（{harness}）は対話式のため、ここでプランを実行できません。opencode を使うか、CLI で実行してください。",
+    "optimize.stagePlan": "最適化プラン実行中...",
+    "optimize.stageApply": "最適化プラン適用中...",
   },
 };
 
@@ -516,6 +550,13 @@ let pickedRoot = null;
 // The last root an Analyze accepted: a refused override reverts to this,
 // never silently to the default.
 let committedRoot = null;
+// --- optimize panel state (Slice 3b Task B) ----------------------------------
+let showingOptimize = false;
+let optimizeRunning = false;
+// The last good plan payload (OptimizePlanPayload camelCase); null until the
+// first successful plan run. The checked applicable paths (apply side).
+let currentPlan = null;
+let selectedPaths = new Set();
 
 // --- panels ----------------------------------------------------------------
 
@@ -1247,6 +1288,10 @@ const VIEW_RENDERERS = {
 function stageLabel(stage) {
   if (stage === "done") return t("progress.done");
   if (stage === "failed") return t("progress.failed");
+  // Slice 3b optimize runs reuse the shared progress event: the stage string
+  // alone tells a plan run from an apply (counts-only, never bodies).
+  if (stage === "optimize-plan") return t("optimize.stagePlan");
+  if (stage === "optimize-apply") return t("optimize.stageApply");
   const key = "stage." + stage;
   const label = t(key);
   // An unknown future stage name shows raw instead of the missing-key
@@ -1370,6 +1415,187 @@ async function subscribeRootDrop() {
   }
 }
 
+// --- optimize (Slice 3b Task B, plan side) --------------------------------------
+//
+// Rail導線 into the plan → review flow. Harness and scope ride the existing
+// rail controls (the plan invoke reads them, so no second copy drifts); only
+// the directives textarea lives in the panel. The preview maps the IPC
+// payload through pure helpers the smoke pins under Node; the apply side
+// (confirm dialog, dry-run, frozen gate) lands in the follow-up commit.
+
+function parseDirectives(text) {
+  return String(text === null || text === undefined ? "" : text)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+// The backend refuses interactive harnesses with a headless-harness wording
+// (require_headless_gui in lib.rs): route that refusal to the CLI-copy notice
+// instead of the generic error panel. Pure so the smoke pins the routing.
+function isHeadlessRefusal(message) {
+  return String(message === null || message === undefined ? "" : message).includes("headless harness");
+}
+
+function setOptimizeNotice(text) {
+  dom.optimizeNotice.textContent = text === null || text === undefined ? "" : String(text);
+  dom.optimizeNotice.hidden = text === null || text === undefined || text === "";
+}
+
+function showOptimize() {
+  showingOptimize = true;
+  hideErrorPanel();
+  dom.emptyPanel.hidden = true;
+  dom.viewStage.hidden = true;
+  dom.optimizePanel.hidden = false;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    tab.classList.remove("is-active");
+    tab.setAttribute("aria-selected", "false");
+  }
+  renderOptimizePanel();
+}
+
+function returnToViews() {
+  showingOptimize = false;
+  dom.optimizePanel.hidden = true;
+  dom.viewStage.hidden = false;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    const selected = tab.dataset.view === activeView;
+    tab.classList.toggle("is-active", selected);
+    tab.setAttribute("aria-selected", selected ? "true" : "false");
+  }
+  loadCurrentView();
+}
+
+// Briefing is display-only (no editing in the window): the saved plan path
+// plus the applicable / proposal-only counts the IPC payload carries.
+function renderOptimizeBriefing(plan) {
+  return section("optimize.briefing", [
+    tableNote(t("optimize.planPath") + ": " + plan.plan_path),
+    cardRow([
+      [t("optimize.previewApplicable"), plan.applicable.length],
+      [t("optimize.previewProposal"), plan.proposal_only.length],
+    ]),
+  ]);
+}
+
+// The preview split the PBI pins: applicable rows carry a checkbox (the
+// apply side reads the checked set), proposal-only rows reuse dataTable and
+// never offer one. Every backend string reaches the DOM via textContent.
+function renderOptimizePreview(plan) {
+  const frag = document.createDocumentFragment();
+  const applicableBox = section("optimize.previewApplicable", []);
+  if (plan.applicable.length === 0) {
+    applicableBox.appendChild(tableNote(t("optimize.none")));
+  } else {
+    const wrap = el("div", "table-wrap");
+    const table = el("table");
+    const head = el("thead");
+    const headRow = el("tr");
+    headRow.appendChild(el("th"));
+    headRow.appendChild(el("th", null, t("head.path")));
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = el("tbody");
+    for (const change of plan.applicable) {
+      const tr = el("tr");
+      const pick = el("td");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = selectedPaths.has(change.path);
+      box.dataset.planPath = change.path;
+      box.setAttribute("aria-label", change.path);
+      box.addEventListener("change", () => {
+        if (box.checked) {
+          selectedPaths.add(change.path);
+        } else {
+          selectedPaths.delete(change.path);
+        }
+      });
+      pick.appendChild(box);
+      tr.appendChild(pick);
+      const pathCell = el("td", "wrap", change.path);
+      tr.appendChild(pathCell);
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    wrap.appendChild(table);
+    applicableBox.appendChild(wrap);
+  }
+  frag.appendChild(applicableBox);
+  const proposalBox = section("optimize.previewProposal", []);
+  if (plan.proposal_only.length === 0) {
+    proposalBox.appendChild(tableNote(t("optimize.none")));
+  } else {
+    proposalBox.appendChild(dataTable(
+      [
+        { label: t("head.path"), wrap: true },
+        { label: t("head.reason"), wrap: true },
+        { label: t("head.line"), numeric: true },
+      ],
+      plan.proposal_only.map((item) => [item.path, item.reason, item.line]),
+    ));
+  }
+  frag.appendChild(proposalBox);
+  return frag;
+}
+
+function renderOptimizePanel() {
+  dom.optimizeBriefing.replaceChildren();
+  dom.optimizePreview.replaceChildren();
+  if (!currentPlan) {
+    dom.optimizePreview.appendChild(tableNote(t("optimize.emptyPlan")));
+    return;
+  }
+  dom.optimizeBriefing.appendChild(renderOptimizeBriefing(currentPlan));
+  dom.optimizePreview.appendChild(renderOptimizePreview(currentPlan));
+}
+
+async function onOptimizePlanClick() {
+  if (optimizeRunning) return;
+  optimizeRunning = true;
+  dom.optimizePlanButton.disabled = true;
+  dom.optimizePlanButton.textContent = t("optimize.planning");
+  setOptimizeNotice(null);
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const scope = dom.scopeInput.value.trim();
+    const outcome = await invoke("run_optimize_plan", {
+      harness: harness || undefined,
+      scope: scope || undefined,
+      directives: parseDirectives(dom.optimizeDirectives.value),
+    });
+    if (outcome.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (outcome.ok && outcome.plan) {
+      currentPlan = outcome.plan;
+      selectedPaths = new Set(outcome.plan.applicable.map((change) => change.path));
+      renderOptimizePanel();
+    } else {
+      const message = outcome.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
+      } else {
+        setOptimizeNotice(message);
+      }
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizePlanButton.disabled = false;
+    dom.optimizePlanButton.textContent = t("optimize.plan");
+  }
+}
+
 // --- actions ------------------------------------------------------------------
 
 async function onAnalyzeClick() {
@@ -1462,7 +1688,17 @@ function bindEvents() {
     const button = event.target.closest("[data-view]");
     if (!button) return;
     const view = button.dataset.view;
-    if (!VIEWS.includes(view) || view === activeView) return;
+    if (!VIEWS.includes(view)) return;
+    if (showingOptimize) {
+      // Leaving the optimize panel through a tab: the rail導線 is modal to
+      // the stage, so any tab returns to the live view (even re-clicking the
+      // already-active one, which the early return below would swallow).
+      showingOptimize = false;
+      dom.optimizePanel.hidden = true;
+      dom.viewStage.hidden = false;
+    } else if (view === activeView) {
+      return;
+    }
     activeView = view;
     for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
       const selected = tab.dataset.view === activeView;
@@ -1475,10 +1711,14 @@ function bindEvents() {
     button.addEventListener("click", () => {
       if (button.dataset.lang === lang) return;
       setLang(button.dataset.lang);
+      if (showingOptimize) renderOptimizePanel();
       loadCurrentView();
     });
   }
   dom.analyzeButton.addEventListener("click", onAnalyzeClick);
+  dom.optimizeOpenButton.addEventListener("click", showOptimize);
+  dom.optimizeBackButton.addEventListener("click", returnToViews);
+  dom.optimizePlanButton.addEventListener("click", onOptimizePlanClick);
   dom.rootPickButton.addEventListener("click", onPickRootClick);
   dom.rootResetButton.addEventListener("click", onResetRootClick);
   dom.revealButton.addEventListener("click", onRevealClick);
@@ -1520,6 +1760,14 @@ async function boot() {
   dom.storeSessions = byId("store-sessions");
   dom.storeProjects = byId("store-projects");
   dom.tabs = byId("tabs");
+  dom.optimizePanel = byId("optimize-panel");
+  dom.optimizeOpenButton = byId("optimize-open-button");
+  dom.optimizeDirectives = byId("optimize-directives");
+  dom.optimizePlanButton = byId("optimize-plan-button");
+  dom.optimizeBackButton = byId("optimize-back-button");
+  dom.optimizeNotice = byId("optimize-notice");
+  dom.optimizeBriefing = byId("optimize-briefing");
+  dom.optimizePreview = byId("optimize-preview");
   dom.errorPanel = byId("error-panel");
   dom.errorMessage = byId("error-message");
   dom.emptyPanel = byId("empty-panel");

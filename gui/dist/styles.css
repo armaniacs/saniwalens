@@ -513,6 +513,26 @@ td.wrap {
   color: var(--ink-subtle);
 }
 
+/* Optimize panel (Slice 3b Task B): rail導線 for the plan → review flow.
+   Harness and scope ride the existing rail controls; only the directives
+   textarea lives here. The confirm dialog overlay lands in Task B commit 2. */
+#optimize-directives {
+  min-height: 3.5rem;
+  resize: vertical;
+}
+
+.optimize-actions {
+  margin: 0.5rem 0;
+}
+
+.optimize-actions .analyze-button {
+  flex: 2;
+}
+
+.optimize-actions .root-button {
+  flex: 1;
+}
+
 /* Trend chart: inline SVG paired bars plus a two-swatch legend. The bar
    colors reuse theme tokens so both OS themes render without new paint. */
 .chart-wrap {

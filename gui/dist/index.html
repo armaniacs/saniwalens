@@ -73,6 +73,12 @@
           Analyze
         </button>
 
+        <section class="rail-group">
+          <button id="optimize-open-button" class="root-button" type="button" data-i18n="optimize.open">
+            Optimize...
+          </button>
+        </section>
+
         <section id="progress-panel" class="rail-group" hidden>
           <span class="field-label" data-i18n="progress.title">Progress</span>
           <ul id="progress-log" class="progress-log"></ul>
@@ -118,6 +124,25 @@
           <button class="tab" type="button" role="tab" data-view="prompts"
                   data-i18n="tabs.prompts" aria-selected="false">Prompts</button>
         </nav>
+
+        <section id="optimize-panel" class="panel" hidden>
+          <p class="panel-title" data-i18n="optimize.title">Optimize</p>
+          <label class="field-label" for="optimize-directives" data-i18n="optimize.directives">Directives (one per line)</label>
+          <textarea id="optimize-directives" class="text-input mono" rows="3"
+                    data-i18n-placeholder="optimize.directivesPlaceholder" placeholder="e.g. keep skills enabled"
+                    autocomplete="off" spellcheck="false"></textarea>
+          <div class="field-row optimize-actions">
+            <button id="optimize-plan-button" class="analyze-button" type="button" data-i18n="optimize.plan">
+              Run plan
+            </button>
+            <button id="optimize-back-button" class="root-button" type="button" data-i18n="optimize.back">
+              Back to views
+            </button>
+          </div>
+          <p id="optimize-notice" class="table-note" hidden></p>
+          <div id="optimize-briefing"></div>
+          <div id="optimize-preview"></div>
+        </section>
 
         <section id="error-panel" class="panel panel-error" hidden>
           <p id="error-title" class="panel-title" data-i18n="error.title">Something went wrong</p>
