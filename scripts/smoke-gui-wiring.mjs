@@ -1,4 +1,5 @@
-// Static wiring smoke for the Tauri GUI frontend (Slice 2, Task D).
+// Static wiring smoke for the Tauri GUI frontend (Slice 2, Task D;
+// extended for Slice 3a: the transcript-root picker).
 //
 // What this is: a stand-in for opening the real window. It cross-checks
 // gui/dist/index.html against gui/dist/app.js with node stdlib only:
@@ -6,7 +7,14 @@
 // VIEW_RENDERERS entry pointing at a defined render function, and an
 // en/ja tabs.* label; and the trend view must keep its inline-SVG chart
 // path (renderTrend -> renderTrendChart -> .chart-svg via
-// createElementNS, no libraries, no CDN, no build step).
+// createElementNS, no libraries, no CDN, no build step). The Slice 3a
+// extension pins the root picker the same way: the rail elements exist in
+// the HTML, the drop path arrives only through the Tauri window event
+// (never competing DOM drop handlers), the dialog opens a single folder,
+// the override rides run_analyze as projectsRoot, and the two pure helpers
+// (coerceDialogSelection, mapRootError) are extracted from the source and
+// executed — including a pseudo drop payload flowing through the same
+// setProjectsRoot path the dialog picker uses.
 //
 // Why static instead of a browser: this environment has no Playwright
 // browsers and no system chromium, and the zero-build / zero-npm-install
@@ -136,6 +144,230 @@ check(
   "chart is built with createElementNS (inline SVG, no library)",
   js.includes("createElementNS"),
   "no createElementNS call",
+);
+
+// (6) Slice 3a root picker elements in index.html.
+const ROOT_IDS = [
+  "root-pick-button",
+  "root-reset-button",
+  "root-dropzone",
+  "root-path",
+  "root-rerun-hint",
+];
+for (const id of ROOT_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+
+// (7) Slice 3a wiring in app.js: one drop path, one dialog path, one IPC arg.
+const ROOT_DICT_KEYS = [
+  "rail.root",
+  "root.choose",
+  "root.reset",
+  "root.dropHint",
+  "root.default",
+  "root.rerun",
+  "root.error.empty",
+  "root.error.missing",
+  "root.error.notDir",
+];
+for (const key of ROOT_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "drop arrives via the Tauri window event",
+  js.includes('"tauri://drag-drop"'),
+  'no "tauri://drag-drop" listener',
+);
+check(
+  "drop highlight tracks drag-over/leave window events",
+  js.includes('"tauri://drag-over"') && js.includes('"tauri://drag-leave"'),
+  "missing drag-over/drag-leave highlight",
+);
+check(
+  "no competing DOM drop handlers (Tauri owns the gesture)",
+  !js.includes('addEventListener("drop"') &&
+    !js.includes("addEventListener('drop'") &&
+    !html.includes("ondrop"),
+  "a DOM drop handler would compete with dragDropEnabled",
+);
+check(
+  "picker opens a single folder dialog",
+  js.includes("directory: true") && js.includes("multiple: false"),
+  "no { directory: true, multiple: false } open call",
+);
+check(
+  "picker reaches the dialog plugin",
+  js.includes("plugin:dialog|open") && js.includes("dialog.open"),
+  "neither the bridge dialog.open nor the plugin:dialog|open fallback",
+);
+check(
+  "analyze carries the override as projectsRoot",
+  js.includes("projectsRoot"),
+  "no projectsRoot in the run_analyze invoke",
+);
+check(
+  "dialog cancel leaves root state untouched",
+  js.includes("if (picked === null) return"),
+  "no cancel guard after coerceDialogSelection",
+);
+
+// (8) Slice 3a pure helpers, executed: app.js binds window.__TAURI__ at
+// module scope, so it cannot load under Node — extract the
+// dependency-free functions out of the source text and run them instead.
+function extractFunction(source, name) {
+  const start = source.indexOf("function " + name + "(");
+  if (start === -1) throw new Error("function " + name + " not found in app.js");
+  const open = source.indexOf("{", start);
+  let i = open + 1;
+  let depth = 1;
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  while (i < source.length && depth > 0) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (ch === "\n") lineComment = false;
+      i += 1;
+    } else if (blockComment) {
+      if (ch === "*" && next === "/") {
+        blockComment = false;
+        i += 2;
+      } else {
+        i += 1;
+      }
+    } else if (quote) {
+      if (ch === "\\") {
+        i += 2;
+      } else if (ch === quote) {
+        quote = null;
+        i += 1;
+      } else {
+        i += 1;
+      }
+    } else if (ch === "/" && next === "/") {
+      lineComment = true;
+      i += 2;
+    } else if (ch === "/" && next === "*") {
+      blockComment = true;
+      i += 2;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      i += 1;
+    } else {
+      if (ch === "{") depth += 1;
+      if (ch === "}") depth -= 1;
+      i += 1;
+    }
+  }
+  if (depth !== 0) throw new Error("unbalanced braces extracting " + name);
+  return source.slice(start, i);
+}
+
+function loadPure(name) {
+  const factory = new Function(extractFunction(js, name) + "\nreturn " + name + ";");
+  return factory();
+}
+
+const coerceDialogSelection = loadPure("coerceDialogSelection");
+check(
+  "dialog array resolves to its first entry",
+  coerceDialogSelection(["/a", "/b"]) === "/a",
+  "got " + JSON.stringify(coerceDialogSelection(["/a", "/b"])),
+);
+check(
+  "dialog bare string passes through",
+  coerceDialogSelection("/a") === "/a",
+  "got " + JSON.stringify(coerceDialogSelection("/a")),
+);
+check(
+  "dialog cancel (null) stays null",
+  coerceDialogSelection(null) === null,
+  "got " + JSON.stringify(coerceDialogSelection(null)),
+);
+check(
+  "dialog cancel (undefined) stays null",
+  coerceDialogSelection(undefined) === null,
+  "got " + JSON.stringify(coerceDialogSelection(undefined)),
+);
+check(
+  "dialog empty array is a cancel",
+  coerceDialogSelection([]) === null,
+  "got " + JSON.stringify(coerceDialogSelection([])),
+);
+check(
+  "dialog empty string is a cancel",
+  coerceDialogSelection("") === null,
+  "got " + JSON.stringify(coerceDialogSelection("")),
+);
+
+const mapRootError = loadPure("mapRootError");check(
+  "empty root refusal maps to root.error.empty",
+  JSON.stringify(mapRootError("parse projects root: path is empty")) ===
+    JSON.stringify({ key: "root.error.empty", path: null }),
+  "got " + JSON.stringify(mapRootError("parse projects root: path is empty")),
+);
+check(
+  "missing root refusal maps to root.error.missing with the path",
+  JSON.stringify(mapRootError("parse projects root: projects root does not exist: /nope")) ===
+    JSON.stringify({ key: "root.error.missing", path: "/nope" }),
+  "got " + JSON.stringify(mapRootError("parse projects root: projects root does not exist: /nope")),
+);
+check(
+  "file root refusal maps to root.error.notDir with the path",
+  JSON.stringify(mapRootError("parse projects root: projects root is not a directory: /f.jsonl")) ===
+    JSON.stringify({ key: "root.error.notDir", path: "/f.jsonl" }),
+  "got " + JSON.stringify(mapRootError("parse projects root: projects root is not a directory: /f.jsonl")),
+);
+check(
+  "downstream opencode refusal is not a root error (shown verbatim)",
+  mapRootError("run analyze: no opencode database at /x/opencode.db") === null,
+  "got " + JSON.stringify(mapRootError("run analyze: no opencode database at /x/opencode.db")),
+);
+check(
+  "unknown analyze failure passes through unmapped",
+  mapRootError("run analyze: boom") === null,
+  "got " + JSON.stringify(mapRootError("run analyze: boom")),
+);
+
+// A pseudo drop event through the same coercion the tauri://drag-drop
+// listener runs: the first payload path becomes the root candidate,
+// anything else is ignored without touching root state.
+const coerceDropPayload = loadPure("coerceDropPayload");
+check(
+  "drop listener funnels through coerceDropPayload",
+  js.includes("coerceDropPayload(event"),
+  "the drag-drop listener bypasses the pinned coercion",
+);
+check(
+  "pseudo drop event resolves to its first path",
+  coerceDropPayload({ paths: ["/drop/dir"], position: { x: 1, y: 2 } }) === "/drop/dir",
+  "got " + JSON.stringify(coerceDropPayload({ paths: ["/drop/dir"] })),
+);
+check(
+  "bare array drop payload passes through",
+  coerceDropPayload(["/a"]) === "/a",
+  "got " + JSON.stringify(coerceDropPayload(["/a"])),
+);
+check(
+  "empty drop payload is ignored",
+  coerceDropPayload({ paths: [] }) === null &&
+    coerceDropPayload({}) === null &&
+    coerceDropPayload(null) === null,
+  "an empty payload must coerce to null",
+);
+check(
+  "empty first drop path is ignored",
+  coerceDropPayload({ paths: [""] }) === null,
+  "got " + JSON.stringify(coerceDropPayload({ paths: [""] })),
 );
 
 for (const line of passes) console.log(line);

@@ -297,6 +297,47 @@ button:focus-visible {
   text-align: right;
 }
 
+/* Transcript root picker (Slice 3a): a dashed drop target fed only by the
+   tauri://drag-drop window event (never DOM drop handlers — the Tauri
+   dragDropEnabled setting owns the gesture), plus a rerun nudge. */
+.dropzone {
+  padding: 0.6rem 0.5rem;
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.dropzone.is-over {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.root-button {
+  flex: 1;
+  padding: 0.3rem 0.6rem;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.root-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.root-rerun {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--warn);
+}
+
 .stage {
   display: flex;
   flex-direction: column;

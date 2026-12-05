@@ -33,6 +33,15 @@ const DICTIONARIES = {
     "rail.analyze": "Analyze",
     "rail.analyzing": "Analyzing...",
     "rail.store": "Store",
+    "rail.root": "Transcript root",
+    "root.choose": "Choose folder...",
+    "root.reset": "Clear override",
+    "root.dropHint": "Or drop a folder here",
+    "root.default": "Default",
+    "root.rerun": "Root changed. Run Analyze to apply it.",
+    "root.error.empty": "The root path is empty.",
+    "root.error.missing": "Folder not found: {path}",
+    "root.error.notDir": "Not a folder: {path}",
     "rail.reveal": "Reveal",
     "rail.analyzedAt": "Analyzed at",
     "rail.sessions": "Sessions",
@@ -170,6 +179,15 @@ const DICTIONARIES = {
     "rail.analyze": "解析",
     "rail.analyzing": "解析中...",
     "rail.store": "ストア",
+    "rail.root": "transcript の場所",
+    "root.choose": "フォルダを指定する",
+    "root.reset": "指定を消す",
+    "root.dropHint": "フォルダをここにドロップ",
+    "root.default": "既定",
+    "root.rerun": "場所を変えました。解析を実行してください。",
+    "root.error.empty": "場所が空です。",
+    "root.error.missing": "フォルダがありません: {path}",
+    "root.error.notDir": "フォルダではありません: {path}",
     "rail.reveal": "保存場所を表示",
     "rail.analyzedAt": "解析日時",
     "rail.sessions": "セッション",
@@ -361,6 +379,61 @@ function fmtInt(value) {
   return Number(value).toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
 }
 
+// --- transcript root pure helpers (Slice 3a) ---------------------------------
+//
+// Dependency-free on purpose: scripts/smoke-gui-wiring.mjs extracts these two
+// functions out of the source text and executes them under Node (no browser
+// here), so they must never touch t(), the DOM, or the bridge.
+
+// The dialog plugin answers `open` with an array (single-select included) or
+// null on cancel; a bare string is tolerated so a future shape cannot wedge
+// the picker.
+function coerceDialogSelection(value) {
+  if (value === null || value === undefined) return null;
+  const first = Array.isArray(value) ? value[0] : value;
+  if (typeof first !== "string" || first === "") return null;
+  return first;
+}
+
+// The tauri://drag-drop payload carries the dropped paths ({paths,
+// position} in Tauri v2; a bare array is tolerated). The first path becomes
+// the root candidate; anything else is not a drop to act on.
+function coerceDropPayload(payload) {
+  if (payload === null || payload === undefined) return null;
+  const paths = Array.isArray(payload) ? payload : payload.paths;
+  if (!Array.isArray(paths) || paths.length === 0) return null;
+  if (typeof paths[0] !== "string" || paths[0] === "") return null;
+  return paths[0];
+}
+
+// Map a backend root-validation refusal to its localized notice. The backend
+// prefixes every root refusal with "parse projects root: " (lib.rs), so the
+// match keys on the library's own phrases ("path is empty",
+// "projects root does not exist: <path>",
+// "projects root is not a directory: <path>"). Anything else — a downstream
+// CLI refusal such as "no opencode database at ..." — is not a
+// root-validation failure: null means the caller shows the backend wording
+// through textContent instead of a dictionary key.
+function mapRootError(message) {
+  const text = typeof message === "string" ? message : String(message);
+  if (text.includes("path is empty")) {
+    return { key: "root.error.empty", path: null };
+  }
+  const missingMarker = "projects root does not exist: ";
+  const missingAt = text.indexOf(missingMarker);
+  if (missingAt !== -1) {
+    const path = text.slice(missingAt + missingMarker.length).trim();
+    return { key: "root.error.missing", path: path === "" ? null : path };
+  }
+  const notDirMarker = "projects root is not a directory: ";
+  const notDirAt = text.indexOf(notDirMarker);
+  if (notDirAt !== -1) {
+    const path = text.slice(notDirAt + notDirMarker.length).trim();
+    return { key: "root.error.notDir", path: path === "" ? null : path };
+  }
+  return null;
+}
+
 // One view section: a heading plus any number of pre-built children.
 function section(titleKey, children) {
   const box = el("section", "view-section");
@@ -435,6 +508,14 @@ let lastMeta = null;
 let activeView = "doctor";
 let viewSeq = 0;
 let analyzeRunning = false;
+// The picked transcript-root override (Slice 3a): frontend-owned, the
+// backend keeps no root state. null is the default (the invoke omits the
+// arg, so the backend resolves recorded-or-default); a string is the
+// one-shot override sent as projectsRoot until the user clears it.
+let pickedRoot = null;
+// The last root an Analyze accepted: a refused override reverts to this,
+// never silently to the default.
+let committedRoot = null;
 
 // --- panels ----------------------------------------------------------------
 
@@ -478,6 +559,7 @@ function setLang(next) {
   lang = DICTIONARIES[next] ? next : "en";
   applyStaticI18n();
   renderStoreStatus();
+  renderRoot();
 }
 
 function initHarnessSelect(meta) {
@@ -1204,6 +1286,90 @@ function appendProgressSummary(stats) {
   });
 }
 
+// --- transcript root (Slice 3a) ------------------------------------------------
+
+// The current override, or the localized "Default" when no override is set.
+// The picked root survives every analyze and view switch until the user
+// clears it; only a refused override reverts (to committedRoot, in the
+// analyze failure path below).
+function renderRoot() {
+  dom.rootPath.textContent = pickedRoot === null ? t("root.default") : pickedRoot;
+  dom.rootResetButton.hidden = pickedRoot === null;
+  dom.rootRerunHint.hidden = pickedRoot === committedRoot;
+}
+
+function setProjectsRoot(path) {
+  pickedRoot = path;
+  hideErrorPanel();
+  renderRoot();
+}
+
+function onResetRootClick() {
+  pickedRoot = null;
+  hideErrorPanel();
+  renderRoot();
+}
+
+// The folder picker: the dialog plugin's `open` through the window bridge,
+// falling back to the same plugin command by name (both covered by the one
+// dialog:allow-open grant). Cancel resolves to null and leaves every bit of
+// root state untouched.
+async function openRootPicker() {
+  const options = { directory: true, multiple: false };
+  const dialog = bridge.dialog;
+  if (dialog && typeof dialog.open === "function") {
+    return dialog.open(options);
+  }
+  return invoke("plugin:dialog|open", { options });
+}
+
+async function onPickRootClick() {
+  let selection;
+  try {
+    selection = await openRootPicker();
+  } catch (err) {
+    showErrorPanel(errorText(err));
+    return;
+  }
+  // Cancel (null) is not a choice: state stays exactly as it was.
+  const picked = coerceDialogSelection(selection);
+  if (picked === null) return;
+  setProjectsRoot(picked);
+}
+
+// The one drop path: Tauri's window-level drag-drop (dragDropEnabled in
+// tauri.conf.json) surfaces as tauri://drag-drop payloads. Raw DOM
+// dragover/drop handlers are deliberately absent — they would compete with
+// the window setting for the same gesture. Existence/directory validation
+// cannot run here (no fs capability in this window); it runs at Analyze
+// through the backend's own gate, which reverts a refused override with a
+// localized notice, so the previous root always survives a bad drop.
+async function subscribeRootDrop() {
+  if (!listen) return () => {};
+  try {
+    const unlistenDrop = await listen("tauri://drag-drop", (event) => {
+      const picked = coerceDropPayload(event && event.payload);
+      if (picked === null) return;
+      dom.rootDropzone.classList.remove("is-over");
+      setProjectsRoot(picked);
+    });
+    const unlistenOver = await listen("tauri://drag-over", () => {
+      dom.rootDropzone.classList.add("is-over");
+    });
+    const unlistenLeave = await listen("tauri://drag-leave", () => {
+      dom.rootDropzone.classList.remove("is-over");
+    });
+    return () => {
+      unlistenDrop();
+      unlistenOver();
+      unlistenLeave();
+    };
+  } catch {
+    // Drop highlighting is best-effort; the picker button always works.
+    return () => {};
+  }
+}
+
 // --- actions ------------------------------------------------------------------
 
 async function onAnalyzeClick() {
@@ -1226,16 +1392,40 @@ async function onAnalyzeClick() {
   }
   try {
     const harness = dom.harnessSelect.value;
-    const outcome = await invoke("run_analyze", { harness: harness || undefined });
+    // null stays the default: undefined serializes the arg away, so the
+    // backend resolves recorded-or-default exactly like the arg-less call
+    // the window made before Slice 3a.
+    const outcome = await invoke("run_analyze", {
+      harness: harness || undefined,
+      projectsRoot: pickedRoot === null ? undefined : pickedRoot,
+    });
     if (outcome.ok) {
+      committedRoot = pickedRoot;
       if (outcome.stats) appendProgressSummary(outcome.stats);
+      renderRoot();
       await refreshMeta();
       await loadCurrentView();
     } else if (outcome.alreadyRunning) {
       onProgressFrame({ stage: "busy" });
     } else {
-      onProgressFrame({ stage: "failed", message: outcome.error || "" });
-      showErrorPanel(outcome.error || "");
+      const mapped = mapRootError(outcome.error || "");
+      if (mapped) {
+        // The backend refused the override (empty / missing / not a
+        // directory): fall back to the last root that analyzed cleanly and
+        // say so in the window language, never in the backend's English.
+        pickedRoot = committedRoot;
+        renderRoot();
+        const notice = mapped.path === null ? t(mapped.key) : t(mapped.key, { path: mapped.path });
+        onProgressFrame({ stage: "failed", message: notice });
+        showErrorPanel(notice);
+      } else {
+        // A downstream refusal (for example the CLI's "no opencode database
+        // at ..." under an override): the picked root stands — the folder
+        // may just need its database — and the backend wording rides the
+        // existing notice path through textContent.
+        onProgressFrame({ stage: "failed", message: outcome.error || "" });
+        showErrorPanel(outcome.error || "");
+      }
     }
   } catch (err) {
     showErrorPanel(errorText(err));
@@ -1289,6 +1479,8 @@ function bindEvents() {
     });
   }
   dom.analyzeButton.addEventListener("click", onAnalyzeClick);
+  dom.rootPickButton.addEventListener("click", onPickRootClick);
+  dom.rootResetButton.addEventListener("click", onResetRootClick);
   dom.revealButton.addEventListener("click", onRevealClick);
   dom.harnessSelect.addEventListener("change", loadCurrentView);
   // One commit path for the rail text inputs (tiny-fix g4): "change" alone
@@ -1315,6 +1507,11 @@ async function boot() {
   dom.scopeInput = byId("scope-input");
   dom.langButtons = Array.from(document.querySelectorAll(".lang-button"));
   dom.analyzeButton = byId("analyze-button");
+  dom.rootPickButton = byId("root-pick-button");
+  dom.rootResetButton = byId("root-reset-button");
+  dom.rootPath = byId("root-path");
+  dom.rootDropzone = byId("root-dropzone");
+  dom.rootRerunHint = byId("root-rerun-hint");
   dom.progressPanel = byId("progress-panel");
   dom.progressLog = byId("progress-log");
   dom.storePath = byId("store-path");
@@ -1337,6 +1534,8 @@ async function boot() {
   }
   assertDictionaryParity();
   bindEvents();
+  subscribeRootDrop();
+  renderRoot();
   try {
     lastMeta = await invoke("get_meta");
     initHarnessSelect(lastMeta);
