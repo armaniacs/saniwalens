@@ -32,6 +32,10 @@ use saniwalens::cli::views::usage::{UsagePayload, UsageTokensPayload, build_usag
 use saniwalens::cli::views::waste::{UnknownLoadModesPayload, WastePayload, build_waste_payload};
 use saniwalens::cli::window::window_meta;
 use saniwalens::core::optimize::AdvisorLanguage;
+use saniwalens::core::optimize::{
+    DIRECTIVE_MAX_CHARS, DIRECTIVES_MAX_COUNT, RunMode, collapse_directive,
+};
+use saniwalens::core::optimize_apply::{DiffKind, ParsedPlan};
 use saniwalens::core::period::{TimeRange, WindowPair};
 use saniwalens::core::progress::{ProgressSink, ProgressUpdate};
 use saniwalens::core::scope::ScopeFilter;
@@ -927,6 +931,157 @@ fn reveal_store(path: String) -> Result<(), String> {
     Ok(())
 }
 
+// ---- Slice 3b Task A, Subtask S2a: the plan-side pure layer ----
+//
+// DTOs and pure translations for the plan preview. No IPC yet (S2b), no
+// progress (S2c): everything here is a pure function over owned values, so
+// the pin tests run without a store, a window, or an advisor.
+
+/// One line of a plan change's diff, in the web's `ChangeView` vocabulary.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeDiffPayload {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// One auto-applicable plan change, exactly the web's `ChangeView` shape.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeChangePayload {
+    pub path: String,
+    pub expected_sha256: String,
+    pub before_text: String,
+    pub after_text: String,
+    pub diff: Vec<OptimizeDiffPayload>,
+}
+
+/// One quarantined plan item, exactly the web's `ProposalView` shape.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeProposalPayload {
+    pub path: Option<String>,
+    pub reason: String,
+    pub line: usize,
+}
+
+/// The plan preview: the saved plan's path plus the strict parse split into
+/// applicable changes and proposal-only items.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizePlanPayload {
+    pub plan_path: String,
+    pub applicable: Vec<OptimizeChangePayload>,
+    pub proposal_only: Vec<OptimizeProposalPayload>,
+}
+
+/// Pure mapping of the strict parse into the preview payload — the same
+/// field vocabulary `GET /api/optimize/plans/:job_id` serves, so the window
+/// and the browser agree on every field.
+fn optimize_plan_payload(plan_path: &Path, parsed: &ParsedPlan) -> OptimizePlanPayload {
+    OptimizePlanPayload {
+        plan_path: plan_path.display().to_string(),
+        applicable: parsed
+            .applicable
+            .iter()
+            .map(|change| OptimizeChangePayload {
+                path: change.path.display().to_string(),
+                expected_sha256: change.expected_sha256.clone(),
+                before_text: change.before_text.clone(),
+                after_text: change.after_text.clone(),
+                diff: saniwalens::core::optimize_apply::diff_lines(
+                    &change.before_text,
+                    &change.after_text,
+                )
+                .into_iter()
+                .map(|line| OptimizeDiffPayload {
+                    kind: match line.kind {
+                        DiffKind::Same => "same",
+                        DiffKind::Add => "add",
+                        DiffKind::Del => "del",
+                    },
+                    text: line.text,
+                })
+                .collect(),
+            })
+            .collect(),
+        proposal_only: parsed
+            .proposal_only
+            .iter()
+            .map(|item| OptimizeProposalPayload {
+                path: item.path.as_ref().map(|path| path.display().to_string()),
+                reason: item.reason.clone(),
+                line: item.line,
+            })
+            .collect(),
+    }
+}
+
+// Mirror of src/web/optimize.rs:resolve_scope_request (web frozen; canonical until Phase 17 moves it to lib).
+/// Validate GUI-supplied directives with the web's own limits: at most
+/// [`DIRECTIVES_MAX_COUNT`] notes, each at most [`DIRECTIVE_MAX_CHARS`]
+/// characters. Blanks vanish (the web flow's rule); over-count and over-long
+/// notes fail loudly with the true limit named.
+fn validate_directives_gui(raw: &[String]) -> Result<Vec<String>, String> {
+    if raw.len() > DIRECTIVES_MAX_COUNT {
+        return Err(format_gui_error(
+            "optimize plan",
+            format!(
+                "at most {DIRECTIVES_MAX_COUNT} directives are accepted (got {})",
+                raw.len()
+            ),
+        ));
+    }
+    let mut directives = Vec::new();
+    for item in raw {
+        let Some(clean) = collapse_directive(item) else {
+            continue;
+        };
+        if clean.chars().count() > DIRECTIVE_MAX_CHARS {
+            return Err(format_gui_error(
+                "optimize plan",
+                format!(
+                    "each directive must be at most {DIRECTIVE_MAX_CHARS} characters (got {})",
+                    clean.chars().count()
+                ),
+            ));
+        }
+        directives.push(clean);
+    }
+    Ok(directives)
+}
+
+// Mirror of src/cli/handoff.rs:require_headless (canonical until Phase 17 moves it to lib).
+/// Refuse interactive harnesses at the optimize IPC entries — a plan run
+/// hands a headless run's text to an apply, and an already-interactive
+/// session has no headless output to hand off. An exhaustive match with no
+/// wildcard: a future third run mode fails to compile here instead of
+/// slipping through at runtime.
+fn headless_harness_labels_gui() -> String {
+    Harness::ALL
+        .iter()
+        .filter(|harness| harness.launch_command().2 == RunMode::Headless)
+        .map(|harness| harness.label())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// Mirror of src/cli/handoff.rs:require_headless (canonical until Phase 17 moves it to lib).
+fn require_headless_gui(harness: &Harness) -> Result<(), String> {
+    match harness.launch_command().2 {
+        RunMode::Headless => Ok(()),
+        RunMode::Interactive => Err(format_gui_error(
+            "optimize",
+            format!(
+                "`optimize` needs a headless harness ({}): the {} session is already \
+                 interactive and applies its own plan",
+                headless_harness_labels_gui(),
+                harness.display_name(),
+            ),
+        )),
+    }
+}
+
 /// Build the Tauri app and run its event loop: the five IPC commands and
 /// the shared state holding the analyze guard — the window logic lives in
 /// the frontend.
@@ -1511,5 +1666,90 @@ mod tests {
             .expect_err("a whitespace root fails");
         assert!(err.contains("path is empty"), "was: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2a): plan pure layer ----
+
+    #[test]
+    fn require_headless_gui_accepts_only_the_headless_run() {
+        // The gate's contract, pinned directly: opencode passes, the
+        // interactive harnesses fail. A future third run mode must extend
+        // the table — and the exhaustive match forces that at compile time.
+        assert!(require_headless_gui(&Harness::Opencode).is_ok());
+        for harness in [Harness::Claude, Harness::Kilocode] {
+            let err = require_headless_gui(&harness).expect_err("interactive refuses");
+            assert!(err.contains("headless"), "was: {err}");
+            assert!(
+                err.contains("opencode"),
+                "the refusal names the allowed headless harness: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_directives_gui_collapses_blanks_and_pins_the_limits() {
+        assert!(
+            validate_directives_gui(&[])
+                .expect("no directives pass")
+                .is_empty()
+        );
+        // Blanks vanish instead of shipping an empty section.
+        let cleaned = validate_directives_gui(&[
+            "  keep  skills  ".to_string(),
+            "   ".to_string(),
+            String::new(),
+        ])
+        .expect("blanks collapse away");
+        assert_eq!(cleaned, vec!["keep skills".to_string()]);
+
+        // Over-count fails with the true limit named.
+        let many: Vec<String> = (0..=DIRECTIVES_MAX_COUNT)
+            .map(|i| format!("note {i}"))
+            .collect();
+        let err = validate_directives_gui(&many).expect_err("over-count fails");
+        assert!(
+            err.contains(&DIRECTIVES_MAX_COUNT.to_string()),
+            "was: {err}"
+        );
+
+        // Over-long fails with the true limit named; exactly at it passes.
+        let err = validate_directives_gui(&["x".repeat(DIRECTIVE_MAX_CHARS + 1)])
+            .expect_err("over-long fails");
+        assert!(err.contains(&DIRECTIVE_MAX_CHARS.to_string()), "was: {err}");
+        let exact = "x".repeat(DIRECTIVE_MAX_CHARS);
+        assert_eq!(
+            validate_directives_gui(&[exact.clone()]).expect("at-limit passes"),
+            vec![exact]
+        );
+    }
+
+    #[test]
+    fn optimize_plan_payload_maps_applicable_and_proposal_only() {
+        // The preview vocabulary matches the web's `PlanView` field for
+        // field: paths, hashes, before/after texts, line diffs, and the
+        // quarantined items with their reasons.
+        let text = "### change /tmp/plan-settings.json\nsha-before: 0000000000000000000000000000000000000000000000000000000000000000\n--- before\nold line\n--- after\nnew line\n--- end\n\n### Change /tmp/near-miss.md\n";
+        let parsed =
+            saniwalens::core::optimize_apply::parse_plan(text).expect("the fixture parses");
+        assert_eq!(parsed.applicable.len(), 1);
+        assert_eq!(parsed.proposal_only.len(), 1);
+
+        let payload = optimize_plan_payload(Path::new("/tmp/plan.md"), &parsed);
+        assert_eq!(payload.plan_path, "/tmp/plan.md");
+        let change = &payload.applicable[0];
+        assert_eq!(change.path, "/tmp/plan-settings.json");
+        assert_eq!(
+            change.expected_sha256,
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        );
+        let kinds: Vec<&str> = change.diff.iter().map(|line| line.kind).collect();
+        assert!(kinds.contains(&"del"), "the old line reads as a deletion");
+        assert!(kinds.contains(&"add"), "the new line reads as an addition");
+
+        // The near-miss header quarantines without a path — never silent.
+        let proposal = &payload.proposal_only[0];
+        assert!(proposal.path.is_none());
+        assert!(!proposal.reason.is_empty());
+        assert!(proposal.line > 0);
     }
 }
