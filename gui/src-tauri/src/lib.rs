@@ -36,7 +36,7 @@ use saniwalens::core::optimize::AdvisorLanguage;
 use saniwalens::core::optimize::{
     DIRECTIVE_MAX_CHARS, DIRECTIVES_MAX_COUNT, RunMode, collapse_directive,
 };
-use saniwalens::core::optimize_apply::{DiffKind, ParsedPlan};
+use saniwalens::core::optimize_apply::{AllowRoots, DiffKind, ParsedPlan};
 use saniwalens::core::period::{TimeRange, WindowPair};
 use saniwalens::core::progress::{ProgressSink, ProgressUpdate};
 use saniwalens::core::scope::ScopeFilter;
@@ -48,6 +48,7 @@ use saniwalens::session_env::{
 use saniwalens::store::{OpenMode, Store};
 use saniwalens::time::now_epoch_secs;
 use saniwalens::web::config_db_for_harness;
+use saniwalens::web::optimize_transact::PendingWrite;
 use saniwalens::web::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
 use serde::Serialize;
 use tauri::Emitter;
@@ -1265,7 +1266,322 @@ async fn run_optimize_plan(
     .map_err(|err| format_gui_error("run optimize plan", err))?
 }
 
-/// Build the Tauri app and run its event loop: the six IPC commands and
+// ---- Slice 3b Task A, Subtask S3a: the apply side ----
+//
+// Pure translations plus the `apply_optimize` IPC. The transaction itself
+// runs library-side (`optimize_transact::{dry_run_apply, apply_selected}`,
+// already public); the GUI only translates inputs, folds the dialog verdict,
+// and assembles the write boundary from already-owned values.
+
+// Mirror of src/web/optimize.rs:adopt_project_roots (web frozen; canonical until Phase 17 moves it to lib).
+/// Adopt store project roots that exist as absolute directories today.
+/// Store roots are transcript-sourced strings; the boundary's authority is
+/// the live environment, never the database's text.
+fn adopt_project_roots_gui(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    roots
+        .into_iter()
+        .filter(|root| root.is_absolute() && root.is_dir())
+        .collect()
+}
+
+/// Pure assembly of the apply's write boundary from already-owned values —
+/// the same rule as the web's `allow_roots_for`: the harness's global root
+/// plus the adopted project roots, failing when nothing resolves (editing
+/// against an empty boundary would deny every path one by one instead of
+/// saying the roots are missing).
+fn allow_roots_gui(
+    harness: Harness,
+    claude_config_dir: Option<PathBuf>,
+    config_home: Option<&Path>,
+    home: Option<&Path>,
+    project_roots: Vec<PathBuf>,
+) -> Result<AllowRoots, String> {
+    let global =
+        saniwalens::web::optimize::global_root_for(harness, claude_config_dir, config_home, home);
+    let mut projects = adopt_project_roots_gui(project_roots);
+    projects.sort();
+    projects.dedup();
+    if global.is_none() && projects.is_empty() {
+        return Err(format_gui_error(
+            "resolve config roots",
+            format!("no config roots resolve for harness '{}'", harness.label()),
+        ));
+    }
+    Ok(AllowRoots {
+        global: global.into_iter().collect(),
+        projects,
+    })
+}
+
+/// The production boundary gather: the explicit Claude dir from the process
+/// (mirroring the web handler — never read in unit tests, which call
+/// [`allow_roots_gui`] directly) plus the analyzed store's project roots.
+fn allow_roots_live(
+    harness: Harness,
+    store: &Store,
+    env: &SessionEnv,
+) -> Result<AllowRoots, String> {
+    let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let projects: Vec<PathBuf> = store
+        .session_roots()
+        .map_err(|err| format_gui_error("read store roots", err))?
+        .into_iter()
+        .map(|(root, _project)| PathBuf::from(root))
+        .collect();
+    allow_roots_gui(
+        harness,
+        claude_dir,
+        env.config_home,
+        env.home.map(Path::new),
+        projects,
+    )
+}
+
+/// One IPC apply item: the preview-time hash plus the new bytes as text, or
+/// `None` to delete the file (the web's `ApplyItemRequest` shape).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeApplyItem {
+    pub path: String,
+    pub expected_sha256: String,
+    #[serde(default)]
+    pub new_body: Option<String>,
+}
+
+/// Pure translation of the IPC items into the transaction's writes: every
+/// path must be absolute (the web handler's rule), and at least one item is
+/// required. `None` bodies stay `None` — a deletion, never an empty write.
+fn build_pending_writes(items: &[OptimizeApplyItem]) -> Result<Vec<PendingWrite>, String> {
+    if items.is_empty() {
+        return Err(format_gui_error(
+            "apply optimize",
+            "expected at least one item to apply",
+        ));
+    }
+    items
+        .iter()
+        .map(|item| {
+            let path = PathBuf::from(&item.path);
+            if !path.is_absolute() {
+                return Err(format_gui_error(
+                    "apply optimize",
+                    format!("every item path must be absolute: '{}'", item.path),
+                ));
+            }
+            Ok(PendingWrite {
+                path,
+                expected_sha256: item.expected_sha256.clone(),
+                new_body: item.new_body.as_ref().map(|text| text.as_bytes().to_vec()),
+            })
+        })
+        .collect()
+}
+
+/// The frontend dialog's verdict, folded without touching the filesystem:
+/// `Proceed` carries the validated writes, `Aborted` keeps the plan file and
+/// changes nothing. Pure over the dialog result — Task B's dialog only
+/// supplies the `confirmed` bit.
+#[derive(Debug)]
+pub enum ApplyDecision {
+    Proceed { items: Vec<PendingWrite> },
+    Aborted,
+}
+
+fn decide_apply_confirmation(confirmed: bool, items: Vec<PendingWrite>) -> ApplyDecision {
+    if confirmed {
+        ApplyDecision::Proceed { items }
+    } else {
+        ApplyDecision::Aborted
+    }
+}
+
+/// The `apply_optimize` result: the same always-answer shape — a refusal or
+/// a failed write is a `false` outcome, not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeApplyOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub dry_run: bool,
+    pub applied: Vec<String>,
+    pub generation: String,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn apply_outcome_busy(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// The cancelled outcome: the dialog said no, so nothing ran and nothing
+/// changed — the created plan stays where it is (only an explicit cleanup
+/// sweep removes plans).
+fn apply_outcome_aborted(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some("apply cancelled: the plan is kept and nothing was changed".to_string()),
+    }
+}
+
+/// Map an apply refusal to the user-facing wording. The typed errors carry
+/// paths and hashes only — never file bodies — so the message is safe to
+/// show (pinned by `apply_errors_carry_paths_never_bodies`).
+fn map_apply_error_gui(err: saniwalens::web::optimize_transact::ApplyError) -> String {
+    format_gui_error("apply optimize", err)
+}
+
+/// The one `optimize-apply` frame a finished apply emits on the shared
+/// event: the applied count on the existing envelope, never bodies. Pure so
+/// the shape is pinned without a window.
+fn apply_progress_event(applied: usize) -> ProgressEvent {
+    ProgressEvent {
+        stage: OPTIMIZE_APPLY_STAGE,
+        done: Some(applied),
+        total: None,
+        message: None,
+    }
+}
+
+/// Apply (or validate only, with `dry_run`) the selected plan items on the
+/// blocking pool, through the web's own transaction. `confirmed` is the
+/// frontend dialog's verdict (Task B): `false` changes nothing and keeps the
+/// plan. Frozen wiring lands in S4; this step never consults it.
+#[tauri::command]
+async fn apply_optimize(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+    items: Vec<OptimizeApplyItem>,
+    confirmed: bool,
+    dry_run: bool,
+) -> Result<OptimizeApplyOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        require_headless_gui(&target)?;
+        let pending = build_pending_writes(&items)?;
+        // The dialog said no: nothing runs, nothing changes. This folds
+        // before the slot — a cancel needs no serialization.
+        let ApplyDecision::Proceed { items: pending } =
+            decide_apply_confirmation(confirmed, pending)
+        else {
+            return Ok(apply_outcome_aborted(target, dry_run));
+        };
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(apply_outcome_busy(target, dry_run));
+        };
+        let outcome = (|| -> Result<OptimizeApplyOutcome, String> {
+            let store = open_store_readonly(&target, &db_path)?;
+            let Some(store) = store else {
+                return Ok(OptimizeApplyOutcome {
+                    ok: false,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: Vec::new(),
+                    generation: String::new(),
+                    error: Some(format_gui_error(
+                        "apply optimize",
+                        format!("no analyzed store found for harness '{}'", target.label()),
+                    )),
+                });
+            };
+            let allow_roots = allow_roots_live(target, &store, &env)?;
+            let backups = saniwalens::cli::backups_dir(env.state_home, env.home.map(Path::new))
+                .map_err(|err| format_gui_error("resolve backups dir", err))?;
+            // S4 threads the frozen flag through here; until then the seam
+            // runs open (the IPC-level gate lands with `GuiState.frozen`).
+            let frozen = false;
+            if dry_run {
+                // Validate-only: the real apply's own refusal ladder, without
+                // a generation or a target write.
+                saniwalens::web::optimize_transact::dry_run_apply(&allow_roots, &pending, frozen)
+                    .map_err(map_apply_error_gui)?;
+                Ok(OptimizeApplyOutcome {
+                    ok: true,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: pending
+                        .iter()
+                        .map(|item| item.path.display().to_string())
+                        .collect(),
+                    generation: String::new(),
+                    error: None,
+                })
+            } else {
+                let applied = saniwalens::web::optimize_transact::apply_selected(
+                    &backups,
+                    &allow_roots,
+                    &pending,
+                    frozen,
+                )
+                .map_err(map_apply_error_gui)?;
+                Ok(OptimizeApplyOutcome {
+                    ok: true,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: applied
+                        .applied
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect(),
+                    generation: applied.generation.display().to_string(),
+                    error: None,
+                })
+            }
+        })();
+        drop(slot);
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => OptimizeApplyOutcome {
+                ok: false,
+                already_running: false,
+                harness: target.label(),
+                dry_run,
+                applied: Vec::new(),
+                generation: String::new(),
+                error: Some(error),
+            },
+        };
+        if outcome.ok {
+            let _ = emitter.emit(PROGRESS_EVENT, apply_progress_event(outcome.applied.len()));
+        }
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("apply optimize", err))?
+}
+
+/// Build the Tauri app and run its event loop: the seven IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -1279,6 +1595,7 @@ pub fn run() {
             get_view,
             reveal_store,
             run_optimize_plan,
+            apply_optimize,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -2017,5 +2334,188 @@ mod tests {
         assert_eq!(frame["stage"], OPTIMIZE_PLAN_STAGE);
         assert_eq!(frame["done"], 2);
         assert_eq!(frame["message"], serde_json::Value::Null);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S3a): apply ----
+
+    /// One IPC apply item over a synthetic target, for the translation tests.
+    fn apply_item(path: &Path, hash: &str, body: Option<&str>) -> OptimizeApplyItem {
+        OptimizeApplyItem {
+            path: path.display().to_string(),
+            expected_sha256: hash.to_string(),
+            new_body: body.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn build_pending_writes_rejects_empty_batches_and_relative_paths() {
+        let err = build_pending_writes(&[]).expect_err("an empty batch fails");
+        assert!(err.contains("at least one"), "was: {err}");
+
+        // The web handler's rule, pinned with `.expect`: every path absolute.
+        let err = build_pending_writes(&[apply_item(
+            Path::new("relative/settings.json"),
+            "abc",
+            Some("x"),
+        )])
+        .expect_err("a relative path fails");
+        assert!(err.contains("absolute"), "was: {err}");
+        assert!(err.contains("relative/settings.json"), "was: {err}");
+    }
+
+    #[test]
+    fn build_pending_writes_maps_a_delete_and_a_write() {
+        let dir = temp_root("pending-map");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let gone = dir.join("gone.md");
+        std::fs::write(&gone, "stale\n").expect("write the fixture");
+
+        let pending = build_pending_writes(&[
+            apply_item(&target, "hash-target", Some("after\n")),
+            apply_item(&gone, "hash-gone", None),
+        ])
+        .expect("absolute items translate");
+        assert_eq!(pending.len(), 2);
+        assert_eq!(
+            pending[0].new_body.as_deref(),
+            Some(b"after\n".as_slice()),
+            "a body travels as bytes"
+        );
+        assert!(
+            pending[1].new_body.is_none(),
+            "a missing body is a deletion, never an empty write"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decide_confirmation_approved_carries_the_writes() {
+        let dir = temp_root("confirm-approved");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let pending = build_pending_writes(&[apply_item(&target, "hash", Some("after\n"))])
+            .expect("items translate");
+
+        let ApplyDecision::Proceed { items } = decide_apply_confirmation(true, pending) else {
+            panic!("an approval must proceed");
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].path, target);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decide_confirmation_cancelled_keeps_the_plan_and_writes_nothing() {
+        // BDD "適用の取り止め": cancel changes nothing — the plan file stays
+        // and the target is byte-identical. The decision is pure over the
+        // dialog result, so the test asserts the filesystem, not a mock.
+        let dir = temp_root("confirm-cancelled");
+        let plan = dir.join("plan-1.md");
+        std::fs::write(&plan, "the saved plan").expect("write the plan");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let pending = build_pending_writes(&[apply_item(&target, "hash", Some("after\n"))])
+            .expect("items translate");
+
+        let decision = decide_apply_confirmation(false, pending);
+        assert!(
+            matches!(decision, ApplyDecision::Aborted),
+            "a cancel aborts"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&plan).expect("the plan is kept"),
+            "the saved plan"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("the target is untouched"),
+            "before\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adopt_project_roots_gui_keeps_only_live_absolute_dirs() {
+        // The mirror's rule, pinned directly: absolute + existing adopts,
+        // everything else drops. The web side is frozen, so this table is
+        // the contract's second copy, not a guess.
+        let live = temp_root("adopt-live");
+        let gone = live.join("no-such-dir");
+        let adopted =
+            adopt_project_roots_gui(vec![live.clone(), PathBuf::from("relative/dir"), gone]);
+        assert_eq!(adopted, vec![live.clone()]);
+        let _ = std::fs::remove_dir_all(&live);
+    }
+
+    #[test]
+    fn allow_roots_gui_assembles_global_and_projects_or_refuses_empty() {
+        // Empty everywhere refuses instead of denying every path one by one.
+        let err = allow_roots_gui(Harness::Opencode, None, None, None, Vec::new())
+            .expect_err("no roots fail");
+        assert!(err.contains("no config roots resolve"), "was: {err}");
+
+        // A synthetic config home resolves the global root; a live project
+        // dir adopts beside it.
+        let config = temp_root("allowroots-config");
+        let project = temp_root("allowroots-project");
+        let roots = allow_roots_gui(
+            Harness::Opencode,
+            None,
+            Some(&config),
+            None,
+            vec![project.clone(), PathBuf::from("relative/dir")],
+        )
+        .expect("a config home plus a live project resolve");
+        assert_eq!(roots.global.len(), 1);
+        assert!(
+            roots.global[0].starts_with(&config),
+            "the global root lives under the config home: {:?}",
+            roots.global[0]
+        );
+        assert_eq!(roots.projects, vec![project.clone()]);
+        let _ = std::fs::remove_dir_all(&config);
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn apply_outcomes_mark_busy_cancelled_and_failed_shapes() {
+        let busy = apply_outcome_busy(Harness::Claude, false);
+        assert!(!busy.ok && busy.already_running && busy.applied.is_empty());
+
+        let aborted = apply_outcome_aborted(Harness::Opencode, true);
+        assert!(!aborted.ok && !aborted.already_running && aborted.dry_run);
+        assert!(aborted.error.as_deref().is_some_and(|e| e.contains("kept")));
+    }
+
+    #[test]
+    fn apply_errors_carry_paths_never_bodies() {
+        // The refusal wording names the path, never the bytes: bodies must
+        // not leak into the IPC error strings the window shows.
+        use saniwalens::web::optimize_transact::ApplyError;
+        let body = "SECRET_BODY_9f31-never-in-an-error";
+        let path = PathBuf::from("/tmp/saniwalens-gui-test/settings.json");
+        for err in [
+            ApplyError::NotAllowed(vec![path.clone()]),
+            ApplyError::ChangedSincePreview(vec![path.clone()]),
+        ] {
+            let message = map_apply_error_gui(err);
+            assert!(
+                message.contains(&path.display().to_string()),
+                "was: {message}"
+            );
+            assert!(!message.contains(body), "was: {message}");
+        }
+    }
+
+    #[test]
+    fn apply_progress_event_carries_the_count_on_the_shared_envelope() {
+        let event = apply_progress_event(3);
+        assert_eq!(event.stage, OPTIMIZE_APPLY_STAGE);
+        assert_eq!(event.done, Some(3));
+        assert!(event.total.is_none());
+        assert!(event.message.is_none());
+        let json = serde_json::to_value(&event).expect("event serializes");
+        assert_eq!(json["stage"], OPTIMIZE_APPLY_STAGE);
+        assert_eq!(json["message"], serde_json::Value::Null);
     }
 }

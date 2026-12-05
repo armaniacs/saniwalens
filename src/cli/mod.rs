@@ -36,7 +36,9 @@ pub use deliver::{AdvisorLaunch, DeliveryMode, DeliveryPlan, deliver};
 // GUI plan and a CLI `--apply` plan are the same entity under `plans/`.
 use deliver::{ProcessAdvisor, delivery_mode};
 pub(crate) use deliver::{private_temp_path, write_private_file};
-pub use handoff::{GuiHeadlessPlanInputs, GuiHeadlessPlanOutput, plans_dir, run_gui_headless_plan};
+pub use handoff::{
+    GuiHeadlessPlanInputs, GuiHeadlessPlanOutput, backups_dir, plans_dir, run_gui_headless_plan,
+};
 pub(crate) use report::*;
 pub(crate) use views::trend::*;
 pub(crate) use views::{
