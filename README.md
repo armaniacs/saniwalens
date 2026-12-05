@@ -65,10 +65,12 @@ reading.
 
 The same lens in a native window. `saniwalens-gui` is a Tauri desktop app that
 reads the same store and renders the same typed payloads as `saniwalens web` ―
-doctor / waste / inventory / usage tabs, an Analyze button with progress
-events, and en/ja switching ― in a double-clickable app that opens no network
-socket at all. **In development**; its screens and options may change between
-releases.
+all ten read views (doctor / waste / inventory / usage / failures / stuck /
+trend / models / sessions / prompts) as tables, plus an inline-SVG chart on
+the trend tab (no chart library, no CDN, no build step), an Analyze button
+with progress events, and en/ja switching ― in a double-clickable app that
+opens no network socket at all. **In development**; its screens and options
+may change between releases.
 
 Download the archive for your OS from a
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip

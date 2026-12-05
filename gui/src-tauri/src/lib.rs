@@ -19,12 +19,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use saniwalens::adapter::harness::{AnalyzeStats, Harness};
 use saniwalens::cli::run_analyze_with_progress;
 use saniwalens::cli::views::doctor::{DoctorPayload, GlobalFindingsPayload, build_doctor_payload};
+use saniwalens::cli::views::failures::{
+    FailuresPayload, UnknownLabelsPayload, build_failures_payload,
+};
 use saniwalens::cli::views::inventory::{InventoryPayload, build_inventory_payload};
+use saniwalens::cli::views::models::{ModelsPayload, build_models_payload};
+use saniwalens::cli::views::prompts::{PromptsPayload, build_prompts_payload};
+use saniwalens::cli::views::sessions::{SessionsPayload, build_sessions_payload, parse_sort};
+use saniwalens::cli::views::stuck::{StuckPayload, build_stuck_payload};
+use saniwalens::cli::views::trend::{build_trend_payload, empty_trend_payload};
 use saniwalens::cli::views::usage::{UsagePayload, UsageTokensPayload, build_usage_payload};
 use saniwalens::cli::views::waste::{UnknownLoadModesPayload, WastePayload, build_waste_payload};
 use saniwalens::cli::window::window_meta;
 use saniwalens::core::optimize::AdvisorLanguage;
-use saniwalens::core::period::TimeRange;
+use saniwalens::core::period::{TimeRange, WindowPair};
 use saniwalens::core::progress::{ProgressSink, ProgressUpdate};
 use saniwalens::core::scope::ScopeFilter;
 use saniwalens::core::subagent::SplitCoverage;
@@ -35,7 +43,7 @@ use saniwalens::session_env::{
 use saniwalens::store::{OpenMode, Store};
 use saniwalens::time::now_epoch_secs;
 use saniwalens::web::config_db_for_harness;
-use saniwalens::web::query::{parse_scope_param, parse_window_params_at};
+use saniwalens::web::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
 use serde::Serialize;
 use tauri::Emitter;
 
@@ -159,6 +167,12 @@ enum ViewName {
     Waste,
     Inventory,
     Usage,
+    Failures,
+    Stuck,
+    Trend,
+    Models,
+    Sessions,
+    Prompts,
 }
 
 impl ViewName {
@@ -170,9 +184,17 @@ impl ViewName {
             "waste" => Ok(Self::Waste),
             "inventory" => Ok(Self::Inventory),
             "usage" => Ok(Self::Usage),
+            "failures" => Ok(Self::Failures),
+            "stuck" => Ok(Self::Stuck),
+            "trend" => Ok(Self::Trend),
+            "models" => Ok(Self::Models),
+            "sessions" => Ok(Self::Sessions),
+            "prompts" => Ok(Self::Prompts),
             other => Err(format_gui_error(
                 "parse view",
-                format!("unknown view '{other}' (doctor | waste | inventory | usage)"),
+                format!(
+                    "unknown view '{other}' (doctor | waste | inventory | usage | failures | stuck | trend | models | sessions | prompts)"
+                ),
             )),
         }
     }
@@ -183,6 +205,12 @@ impl ViewName {
             Self::Waste => "waste",
             Self::Inventory => "inventory",
             Self::Usage => "usage",
+            Self::Failures => "failures",
+            Self::Stuck => "stuck",
+            Self::Trend => "trend",
+            Self::Models => "models",
+            Self::Sessions => "sessions",
+            Self::Prompts => "prompts",
         }
     }
 }
@@ -191,6 +219,23 @@ impl ViewName {
 /// rule the web query parser applies.
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
+}
+
+/// The discrete IPC window args as the web query map, skipping absent and
+/// empty values — the one map both the single-window and the trend-pair
+/// parsers read, so the window vocabulary has exactly one definition.
+fn window_param_map(
+    last: Option<&str>,
+    since: Option<&str>,
+    until: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut params = BTreeMap::new();
+    for (key, value) in [("last", last), ("since", since), ("until", until)] {
+        if let Some(value) = non_empty(value) {
+            params.insert(key.to_string(), value.to_string());
+        }
+    }
+    params
 }
 
 /// `last` / `since` / `until` at an explicit clock: the same
@@ -202,13 +247,7 @@ fn window_from_parts(
     until: Option<&str>,
     now_epoch_secs: i64,
 ) -> Result<TimeRange, String> {
-    let mut params = BTreeMap::new();
-    for (key, value) in [("last", last), ("since", since), ("until", until)] {
-        if let Some(value) = non_empty(value) {
-            params.insert(key.to_string(), value.to_string());
-        }
-    }
-    parse_window_params_at(&params, now_epoch_secs)
+    parse_window_params_at(&window_param_map(last, since, until), now_epoch_secs)
         .map_err(|err| format_gui_error("parse window", err))
 }
 
@@ -237,13 +276,15 @@ fn harness_from_parts(value: Option<&str>, default: Harness) -> Result<Harness, 
 }
 
 /// The parsed `get_view` request, owning its strings so it can cross into
-/// the blocking task.
+/// the blocking task. `pair` is the trend comparison the web handler resolves
+/// from the same args, so every view parses the window vocabulary once.
 #[derive(Debug)]
 struct ViewParams {
     view: ViewName,
     harness: Option<String>,
     scope: ScopeFilter,
     window: TimeRange,
+    pair: WindowPair,
 }
 
 /// Pure translation of the discrete IPC args into the web query vocabulary:
@@ -258,11 +299,17 @@ fn parse_view_params(
     until: Option<&str>,
     now_epoch_secs: i64,
 ) -> Result<ViewParams, String> {
+    // The pair parse runs on the same discrete args through the web's own
+    // `parse_pair_window`, so trend's comparison windows fail exactly like
+    // `GET /api/views/trend` does on a bad window.
+    let pair = parse_pair_window(&window_param_map(last, since, until), now_epoch_secs)
+        .map_err(|err| format_gui_error("parse window", err))?;
     Ok(ViewParams {
         view: ViewName::parse(view)?,
         harness: non_empty(harness).map(str::to_string),
         scope: scope_from_parts(scope)?,
         window: window_from_parts(last, since, until, now_epoch_secs)?,
+        pair,
     })
 }
 
@@ -385,12 +432,16 @@ fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
 
 /// Build one view's payload JSON plus its `empty` flag, on the same builder
 /// calls the web handlers make. Doctor's emptiness is the session count
-/// (its payload is scope-shaped, not row-shaped), matching `handle_doctor`.
+/// (its payload is scope-shaped, not row-shaped), matching `handle_doctor`;
+/// every other arm mirrors its handler's `empty` expression, including
+/// prompts' harness-capability gate.
 fn build_view(
     view: ViewName,
+    harness: &Harness,
     store: &Store,
     filter: &ScopeFilter,
     window: TimeRange,
+    pair: WindowPair,
     session_count: i64,
 ) -> Result<(serde_json::Value, bool), String> {
     Ok(match view {
@@ -422,13 +473,56 @@ fn build_view(
                     && payload.tokens.sub_tokens == 0,
             )
         }
+        ViewName::Failures => {
+            let payload = build_failures_payload(store, harness, filter, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, payload.total == 0)
+        }
+        ViewName::Stuck => {
+            let payload = build_stuck_payload(store, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, payload.episodes.is_empty())
+        }
+        ViewName::Trend => {
+            let payload = build_trend_payload(store, pair)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, payload.is_empty())
+        }
+        ViewName::Models => {
+            let payload = build_models_payload(store, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (
+                to_json(&payload)?,
+                payload.main.is_empty() && payload.subagents.is_empty(),
+            )
+        }
+        ViewName::Sessions => {
+            // No sort rail yet (Task B): the web default, through the web's
+            // own `parse_sort` vocabulary.
+            let sort = parse_sort(None).map_err(|err| format_gui_error("parse sort", err))?;
+            let payload = build_sessions_payload(store, sort, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, payload.sessions.is_empty())
+        }
+        ViewName::Prompts => {
+            let supported = harness.capabilities().supports_prompts;
+            let payload = build_prompts_payload(store, window)
+                .map_err(|err| format_gui_error("build view", err))?;
+            (to_json(&payload)?, !supported || payload.total == 0)
+        }
     })
 }
 
 /// The store-less default payloads, mirroring each web handler's `None` arm:
 /// `store_exists: false` never invents rows, and the `window` object still
-/// reflects the requested window.
-fn empty_view_json(view: ViewName, filter: &ScopeFilter, window: TimeRange) -> serde_json::Value {
+/// reflects the requested window. Trend's arm takes the comparison pair, as
+/// `handle_trend` builds `empty_trend_payload` from it.
+fn empty_view_json(
+    view: ViewName,
+    filter: &ScopeFilter,
+    window: TimeRange,
+    pair: WindowPair,
+) -> serde_json::Value {
     let value = match view {
         ViewName::Doctor => serde_json::to_value(DoctorPayload {
             global: filter
@@ -461,6 +555,36 @@ fn empty_view_json(view: ViewName, filter: &ScopeFilter, window: TimeRange) -> s
             skills: Vec::new(),
             window: window_meta(window),
         }),
+        ViewName::Failures => serde_json::to_value(FailuresPayload {
+            total: 0,
+            failures: Vec::new(),
+            unknown_labels: UnknownLabelsPayload {
+                count: 0,
+                labels: Vec::new(),
+            },
+            window: window_meta(window),
+        }),
+        ViewName::Stuck => serde_json::to_value(StuckPayload {
+            episodes: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Trend => serde_json::to_value(empty_trend_payload(pair)),
+        ViewName::Models => serde_json::to_value(ModelsPayload {
+            main: Vec::new(),
+            subagents: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Sessions => serde_json::to_value(SessionsPayload {
+            sessions: Vec::new(),
+            window: window_meta(window),
+        }),
+        ViewName::Prompts => serde_json::to_value(PromptsPayload {
+            total: 0,
+            behaviors: Vec::new(),
+            candidates: Vec::new(),
+            pruned_prompts: 0,
+            window: window_meta(window),
+        }),
     };
     value.unwrap_or(serde_json::Value::Null)
 }
@@ -472,6 +596,7 @@ fn view_payload(
     harness: Harness,
     filter: &ScopeFilter,
     window: TimeRange,
+    pair: WindowPair,
     store: Option<&Store>,
 ) -> Result<ViewPayload, String> {
     match store {
@@ -479,7 +604,8 @@ fn view_payload(
             let (session_count, project_count) = store
                 .session_stats(window)
                 .map_err(|err| format_gui_error("read store stats", err))?;
-            let (payload, empty) = build_view(view, store, filter, window, session_count)?;
+            let (payload, empty) =
+                build_view(view, &harness, store, filter, window, pair, session_count)?;
             Ok(ViewPayload {
                 view: view.label(),
                 harness: harness.label(),
@@ -497,7 +623,7 @@ fn view_payload(
             empty: true,
             session_count: 0,
             project_count: 0,
-            payload: empty_view_json(view, filter, window),
+            payload: empty_view_json(view, filter, window, pair),
         }),
     }
 }
@@ -659,6 +785,7 @@ async fn get_view(
             target,
             &parsed.scope,
             parsed.window,
+            parsed.pair,
             store.as_ref(),
         )
     })
@@ -757,22 +884,34 @@ mod tests {
     }
 
     #[test]
-    fn view_name_parses_the_four_views_and_rejects_the_rest() {
+    fn view_name_parses_the_ten_views_and_rejects_the_rest() {
         for (value, label) in [
             ("doctor", "doctor"),
             ("waste", "waste"),
             ("inventory", "inventory"),
             ("usage", "usage"),
+            ("failures", "failures"),
+            ("stuck", "stuck"),
+            ("trend", "trend"),
+            ("models", "models"),
+            ("sessions", "sessions"),
+            ("prompts", "prompts"),
         ] {
             let view = ViewName::parse(value).expect("known view parses");
             assert_eq!(view.label(), label);
+            // The IPC translation accepts the name end to end.
+            let parsed = parse_view_params(value, None, None, None, None, None, NOW)
+                .expect("known view passes parse_view_params");
+            assert_eq!(parsed.view.label(), label);
         }
         // Lowercase-only, exactly the web route segments.
         assert!(ViewName::parse("Doctor").is_err());
         let err = ViewName::parse("settings").expect_err("unknown view fails");
         assert!(err.contains("unknown view 'settings'"), "was: {err}");
         assert!(
-            err.contains("doctor | waste | inventory | usage"),
+            err.contains(
+                "doctor | waste | inventory | usage | failures | stuck | trend | models | sessions | prompts"
+            ),
             "was: {err}"
         );
     }
@@ -1048,7 +1187,12 @@ mod tests {
 
     #[test]
     fn empty_view_json_mirrors_the_web_store_less_arms() {
-        let doctor = empty_view_json(ViewName::Doctor, &ScopeFilter::All, TimeRange::ALL);
+        // The trend arm needs the comparison pair the web handler resolves
+        // from the same query vocabulary; the default pair is what an
+        // arg-less request carries on both sides.
+        let pair =
+            saniwalens::web::query::parse_pair_window(&BTreeMap::new(), NOW).expect("pair parses");
+        let doctor = empty_view_json(ViewName::Doctor, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(doctor["projects"], serde_json::json!([]));
         assert!(
             doctor.get("global").is_some(),
@@ -1059,19 +1203,89 @@ mod tests {
             "ALL carries no window object"
         );
 
-        let waste = empty_view_json(ViewName::Waste, &ScopeFilter::All, TimeRange::ALL);
+        let waste = empty_view_json(ViewName::Waste, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(waste["wedges"], serde_json::json!([]));
         assert_eq!(waste["unknown_load_modes"]["count"], 0);
         assert_eq!(waste["unresolved_rules"], serde_json::json!([]));
 
-        let inventory = empty_view_json(ViewName::Inventory, &ScopeFilter::All, TimeRange::ALL);
+        let inventory =
+            empty_view_json(ViewName::Inventory, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(inventory["surfaces"], serde_json::json!([]));
 
-        let usage = empty_view_json(ViewName::Usage, &ScopeFilter::All, TimeRange::ALL);
+        let usage = empty_view_json(ViewName::Usage, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(usage["skills"], serde_json::json!([]));
         assert_eq!(usage["agents"], serde_json::json!([]));
         assert_eq!(usage["tokens"]["main_out"], 0);
         assert_eq!(usage["tokens"]["sub_tokens"], 0);
+
+        // The six Slice 2 arms mirror each web handler's `None` (store-less)
+        // response: the same empty payload shape, so the window's tables and
+        // the web rows agree before any store exists.
+        let failures = empty_view_json(ViewName::Failures, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(failures["total"], 0);
+        assert_eq!(failures["failures"], serde_json::json!([]));
+        assert_eq!(failures["unknown_labels"]["count"], 0);
+        assert_eq!(failures["unknown_labels"]["labels"], serde_json::json!([]));
+        assert!(
+            failures.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        let stuck = empty_view_json(ViewName::Stuck, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(stuck["episodes"], serde_json::json!([]));
+        assert!(
+            stuck.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        // Trend is the odd one out: its payload always names both comparison
+        // windows, so the object is present even for an arg-less request.
+        let trend = empty_view_json(ViewName::Trend, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(trend["kinds"], serde_json::json!([]));
+        assert_eq!(trend["skills"], serde_json::json!([]));
+        assert_eq!(trend["surfaces"], serde_json::json!([]));
+        assert_eq!(trend["sessions"]["current"], 0);
+        assert_eq!(trend["sessions"]["previous"], 0);
+        assert!(
+            trend["window"]["current"]["since"].is_string(),
+            "was: {trend}"
+        );
+        assert!(
+            trend["window"]["previous"]["since"].is_string(),
+            "was: {trend}"
+        );
+
+        let models = empty_view_json(ViewName::Models, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(models["main"], serde_json::json!([]));
+        assert_eq!(models["subagents"], serde_json::json!([]));
+        assert!(
+            models.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        let sessions = empty_view_json(ViewName::Sessions, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(sessions["sessions"], serde_json::json!([]));
+        assert!(
+            sessions.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        let prompts = empty_view_json(ViewName::Prompts, &ScopeFilter::All, TimeRange::ALL, pair);
+        assert_eq!(prompts["total"], 0);
+        assert_eq!(prompts["behaviors"], serde_json::json!([]));
+        assert_eq!(prompts["candidates"], serde_json::json!([]));
+        assert_eq!(prompts["pruned_prompts"], 0);
+        assert!(
+            prompts.get("window").is_none(),
+            "ALL carries no window object"
+        );
+
+        // A bounded window still attaches the object, exactly like the web's
+        // `window_meta`: the absence above is the ALL shape, not a missing
+        // field.
+        let bounded = window_from_parts(Some("7d"), None, None, NOW).expect("last parses");
+        let failures = empty_view_json(ViewName::Failures, &ScopeFilter::All, bounded, pair);
+        assert!(failures["window"]["since"].is_string(), "was: {failures}");
     }
 
     #[cfg(target_os = "macos")]

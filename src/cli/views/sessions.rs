@@ -15,7 +15,7 @@ use super::super::{
 
 /// One session cost/duration/friction row in [`SessionsPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct SessionItemPayload {
+pub struct SessionItemPayload {
     pub session: String,
     pub project: String,
     pub slug: String,
@@ -27,14 +27,14 @@ pub(crate) struct SessionItemPayload {
 
 /// Typed payload for `saniwalens sessions --format json` and `/api/views/sessions`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct SessionsPayload {
+pub struct SessionsPayload {
     pub sessions: Vec<SessionItemPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowMeta>,
 }
 
 /// Assemble the sorted, window-filtered sessions breakdown payload from the store.
-pub(crate) fn build_sessions_payload(
+pub fn build_sessions_payload(
     store: &Store,
     sort: SessionSort,
     window: TimeRange,
@@ -62,7 +62,7 @@ pub(crate) fn build_sessions_payload(
 /// Sort key for the sessions table. Tokens first: cost is what the view is
 /// for; duration and friction are the alternate cuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SessionSort {
+pub enum SessionSort {
     Tokens,
     Duration,
     Friction,
@@ -80,7 +80,7 @@ impl SessionSort {
 }
 
 /// Parse `--sort`. Unknown values fail with the accepted list, like `--by`.
-pub(crate) fn parse_sort(value: Option<&str>) -> Result<SessionSort> {
+pub fn parse_sort(value: Option<&str>) -> Result<SessionSort> {
     match value.unwrap_or("tokens") {
         "tokens" => Ok(SessionSort::Tokens),
         "duration" => Ok(SessionSort::Duration),

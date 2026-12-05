@@ -16,7 +16,7 @@ use super::super::{Align, Format, TableSpec, ViewCtx, WindowMeta, note, render_v
 
 /// One behavioral prompt category share in [`PromptsPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PromptBehaviorPayload {
+pub struct PromptBehaviorPayload {
     pub behavior: String,
     pub count: i64,
     pub share_pct: i64,
@@ -24,7 +24,7 @@ pub(crate) struct PromptBehaviorPayload {
 
 /// One repeated prompt template candidate in [`PromptsPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PromptCandidatePayload {
+pub struct PromptCandidatePayload {
     pub template: String,
     pub count: usize,
     pub example: String,
@@ -37,7 +37,7 @@ pub(crate) struct PromptCandidatePayload {
 
 /// Typed payload for `saniwalens prompts --format json` and `/api/views/prompts`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PromptsPayload {
+pub struct PromptsPayload {
     pub total: i64,
     pub behaviors: Vec<PromptBehaviorPayload>,
     pub candidates: Vec<PromptCandidatePayload>,
@@ -47,7 +47,7 @@ pub(crate) struct PromptsPayload {
 }
 
 /// Assemble the window-filtered prompt behavior and skill-candidate payload from the store.
-pub(crate) fn build_prompts_payload(store: &Store, window: TimeRange) -> Result<PromptsPayload> {
+pub fn build_prompts_payload(store: &Store, window: TimeRange) -> Result<PromptsPayload> {
     let counts = store.prompt_behavior_counts(window)?;
     let total: i64 = counts.iter().map(|(_, n)| n).sum();
     // Skill candidates (PBI 12): repeated prompt shapes are skill material.

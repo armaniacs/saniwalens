@@ -16,7 +16,7 @@ use super::super::{
 
 /// One rapid re-edit burst episode in [`StuckPayload`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct StuckEpisodePayload {
+pub struct StuckEpisodePayload {
     pub project: String,
     pub session_id: String,
     pub file: String,
@@ -27,14 +27,14 @@ pub(crate) struct StuckEpisodePayload {
 
 /// Typed payload for `saniwalens stuck --format json` and `/api/views/stuck`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct StuckPayload {
+pub struct StuckPayload {
     pub episodes: Vec<StuckEpisodePayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowMeta>,
 }
 
 /// Assemble the window-filtered thrash-episode payload from the store.
-pub(crate) fn build_stuck_payload(store: &Store, window: TimeRange) -> Result<StuckPayload> {
+pub fn build_stuck_payload(store: &Store, window: TimeRange) -> Result<StuckPayload> {
     let episodes = findings::stuck_episodes(&store.file_edits(window)?)
         .into_iter()
         .map(|e| {

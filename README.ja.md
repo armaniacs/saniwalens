@@ -68,10 +68,12 @@ transcript は飛ばすので速く、更新時刻の行を stderr に出しま�
 
 同じレンズをネイティブウィンドウで。`saniwalens-gui` は Tauri のデスクトップ
 アプリで、`saniwalens web` と同じストアを読み、同じ型付きペイロードを描画
-します。doctor / waste / inventory / usage のタブ、進捗が流れる Analyze、
-en/ja の切り替えを、ダブルクリックで開けるアプリに載せました。ネットワーク
-接続は一切行いません。**開発中**のため、画面やオプションはリリース間で
-変わります。
+します。10 の読み取りビュー（doctor / waste / inventory / usage / failures /
+stuck / trend / models / sessions / prompts）を表で示し、trend タブには
+インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて
+います。進捗が流れる Analyze、en/ja の切り替えを、ダブルクリックで開ける
+アプリに載せました。ネットワーク接続は一切行いません。**開発中**のため、
+画面やオプションはリリース間で変わります。
 
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS に
 合ったアーカイブを展開してください。macOS は

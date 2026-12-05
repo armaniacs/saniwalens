@@ -63,16 +63,20 @@ const testFiles = [
   // app.js ja literals, extracted from source text (the boot.js t1
   // precedent), with the failure path pinned against a violating fixture.
   "cp932-gui.test.mjs",
+  // The gui/dist dictionary key symmetry (Tauri GUI Slice 2 tiny-fix g8,
+  // 2026-12-04): en/ja key-name parity by set, which the CP932 family
+  // floor cannot see. Same source-text extraction idiom as the gui walk.
+  "gui-parity.test.mjs",
 ].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const tests = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...testFiles], {
   stdio: "inherit",
 });
 if (tests.status !== 0) {
   console.error(
-    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui) failed",
+    "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui, gui parity) failed",
   );
   process.exit(tests.status ?? 1);
 }
 console.log(
-  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui) ok",
+  "[web-check] node:test suite (keydiff, i18n parity, junitagg, first-paint, elapsed, briefing-diff, cp932, cp932 fixture, cp932 gui, gui parity) ok",
 );
