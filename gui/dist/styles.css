@@ -526,10 +526,53 @@ td.wrap {
 }
 
 .optimize-actions .analyze-button {
-  flex: 2;
+  flex: 1;
 }
 
 .optimize-actions .root-button {
+  flex: 1;
+}
+
+/* Inline confirm dialog (Slice 3b Task B): an overlay inside the stage, not
+   an OS dialog — no tauri-plugin-dialog ask/confirm. Escape cancels, initial
+   focus lands on cancel, and the plan stays put on cancel either way. */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+  z-index: 50;
+}
+
+#optimize-dialog {
+  max-width: 36rem;
+  width: calc(100% - 2.5rem);
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.dialog-paths {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  font-size: var(--text-xs);
+  word-break: break-all;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.dialog-buttons {
+  margin-top: 0.75rem;
+}
+
+.dialog-buttons .root-button {
+  flex: 1;
+}
+
+.dialog-buttons .analyze-button {
   flex: 1;
 }
 
