@@ -9,7 +9,27 @@ export interface WebServer {
   launchUrl: string;
 }
 
+// Startup-wait budget (PBI 2026-12-04-08): shared runners occasionally take
+// longer than the old 15 s to print the launch URL, so the launch wait is
+// 30 s. Only the failure path gets slower: the fast path still resolves as
+// soon as the URL line appears. The worst case per startWeb call stays
+// bounded at LAUNCH_TIMEOUT_MS + READY_TIMEOUT_MS (30 s + 20 s = 50 s),
+// under the 60 s per-test Playwright timeout so the stderr evidence below
+// still surfaces. No inner retry loop: Playwright retries: 1 already reruns
+// the whole test (including startWeb) once, so a helper-level retry would
+// double-dip and risk blowing the test timeout.
+const LAUNCH_TIMEOUT_MS = 30_000;
+const READY_TIMEOUT_MS = 20_000;
+const READY_POLL_MS = 200;
 const LAUNCH_RE = /http:\/\/127\.0\.0\.1:(\d+)\/#exchange=([0-9a-fA-F]+)/;
+// Failure evidence: the server's stderr is only visible through the thrown
+// error (browser-side trace/screenshot/video cannot show it), so errors
+// carry the last STDERR_TAIL_CHARS instead of the old 500-char window.
+const STDERR_TAIL_CHARS = 4_000;
+
+function stderrTail(stderr: string): string {
+  return stderr.slice(-STDERR_TAIL_CHARS);
+}
 
 /** The repo's debug binary: the web helper launches it, tests may pre-step it. */
 export const repoBinary = `${new URL("../../", import.meta.url).pathname}target/debug/saniwalens`;
@@ -28,7 +48,7 @@ export async function startWeb(
   });
   let stderr = "";
   const found = new Promise<WebServer>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`launch URL not seen; stderr=${stderr.slice(-500)}`)), 15_000);
+    const timer = setTimeout(() => reject(new Error(`launch URL not seen; stderr=${stderrTail(stderr)}`)), LAUNCH_TIMEOUT_MS);
     proc.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
       const m = LAUNCH_RE.exec(stderr);
@@ -43,18 +63,18 @@ export async function startWeb(
       }
     });
     proc.on("error", reject);
-    proc.on("exit", (code) => reject(new Error(`server exited early code=${code} stderr=${stderr.slice(-500)}`)));
+    proc.on("exit", (code) => reject(new Error(`server exited early code=${code} stderr=${stderrTail(stderr)}`)));
   });
   const srv = await found;
   await waitForReady(srv.port);
   if (proc.exitCode !== null) {
-    throw new Error(`server died after launch; stderr=${stderr.slice(-500)}`);
+    throw new Error(`server died after launch; stderr=${stderrTail(stderr)}`);
   }
   return srv;
 }
 
 async function waitForReady(port: number): Promise<void> {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + READY_TIMEOUT_MS;
   for (;;) {
     try {
       const [root, app] = await Promise.all([
@@ -70,7 +90,7 @@ async function waitForReady(port: number): Promise<void> {
     if (Date.now() > deadline) {
       throw new Error(`server on port ${port} never served static assets`);
     }
-    await delay(200);
+    await delay(READY_POLL_MS);
   }
 }
 
