@@ -157,6 +157,11 @@ impl Drop for OptimizeSlot<'_> {
 pub struct GuiState {
     analyze_running: AnalyzeGuard,
     optimize_running: OptimizeGuard,
+    /// The GUI's frozen mode: while set, mutations are disabled (the apply
+    /// IPC refuses) and plan runs skip the store refresh, mirroring the web
+    /// server's `--frozen` and the CLI's `--frozen` refresh skip. Default
+    /// false; the toggle IPC is Task B scope — Task A only reads it.
+    frozen: AtomicBool,
 }
 
 /// One frame of analyze progress on `saniwalens://progress`. `stage` is a
@@ -426,6 +431,11 @@ pub struct MetaPayload {
     pub session_count: i64,
     pub project_count: i64,
     pub language: &'static str,
+    /// Whether this GUI runs frozen: the apply IPC refuses while set. The
+    /// only field Slice 3b brings in from the web's session state (no
+    /// briefing editing, no session tokens) — Task B reads it to disable the
+    /// apply button before the backend ever refuses.
+    pub frozen: bool,
 }
 
 /// The hermetic [`SessionEnv`] for the live roots — the same build site the
@@ -455,8 +465,14 @@ fn open_store_readonly(harness: &Harness, db_path: &Path) -> Result<Option<Store
 }
 
 /// Assemble [`MetaPayload`] from the same parts as `GET /api/meta`, at the
-/// caller's environment and locale vote (tests pass synthetic ones).
-fn meta_payload(env: &SessionEnv, locale: Option<AdvisorLanguage>) -> Result<MetaPayload, String> {
+/// caller's environment and locale vote (tests pass synthetic ones). `frozen`
+/// rides along untouched — the caller reads `GuiState.frozen`, so tests pin
+/// the field hermetically without touching shared state.
+fn meta_payload(
+    env: &SessionEnv,
+    locale: Option<AdvisorLanguage>,
+    frozen: bool,
+) -> Result<MetaPayload, String> {
     let resolved = resolve_cli_with_language(None, None, None, locale, env)
         .map_err(|err| format_gui_error("resolve config", err))?;
     let harness = resolved.harness;
@@ -487,6 +503,7 @@ fn meta_payload(env: &SessionEnv, locale: Option<AdvisorLanguage>) -> Result<Met
         session_count,
         project_count,
         language: resolved.language.label(),
+        frozen,
     })
 }
 
@@ -775,13 +792,15 @@ fn get_app_version() -> String {
 }
 
 /// The meta payload, assembled on the blocking pool: the config file and
-/// the store reads are I/O, so they never touch the UI thread.
+/// the store reads are I/O, so they never touch the UI thread. The frozen
+/// bit rides from shared state (default false; the toggle is Task B scope).
 #[tauri::command]
-async fn get_meta() -> Result<MetaPayload, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn get_meta(state: tauri::State<'_, Arc<GuiState>>) -> Result<MetaPayload, String> {
+    let frozen = state.frozen.load(Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
         let roots = env_roots();
         let env = session_env_of(&roots);
-        meta_payload(&env, process_locale_language())
+        meta_payload(&env, process_locale_language(), frozen)
     })
     .await
     .map_err(|err| format_gui_error("load meta", err))?
@@ -1197,10 +1216,17 @@ async fn run_optimize_plan(
         let emitter = EmitProgress {
             app: emitter.clone(),
         };
-        // The refresh runs through the same guard-then-analyze entry the
-        // `run_analyze` command uses; the seam below only ever reads.
-        let projects = projects_dir_best_effort(&db_path);
-        let outcome = match run_analyze_with_progress(&target, projects, &db_path, &emitter) {
+        // Frozen skips the refresh and reads the store as-is (the CLI
+        // `--frozen` rule); otherwise the plan builds on a just-refreshed
+        // store, through the same guard-then-analyze entry the `run_analyze`
+        // command uses. The seam below only ever reads.
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        let outcome = match if frozen {
+            Ok(())
+        } else {
+            let projects = projects_dir_best_effort(&db_path);
+            run_analyze_with_progress(&target, projects, &db_path, &emitter).map(|_| ())
+        } {
             Err(err) => OptimizePlanOutcome {
                 ok: false,
                 already_running: false,
@@ -1424,6 +1450,24 @@ fn apply_outcome_busy(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
     }
 }
 
+/// The frozen refusal: mutations are disabled, so nothing runs. The web's
+/// `frozen_mode` refusal as an outcome, so the window shows it where the
+/// apply button already went inert (Task B reads `MetaPayload.frozen`).
+fn apply_outcome_frozen(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some(format_gui_error(
+            "apply optimize",
+            "mutations are disabled (frozen mode): refusing to apply",
+        )),
+    }
+}
+
 /// The cancelled outcome: the dialog said no, so nothing ran and nothing
 /// changed — the created plan stays where it is (only an explicit cleanup
 /// sweep removes plans).
@@ -1492,6 +1536,13 @@ async fn apply_optimize(
             config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
         let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
             .map_err(|err| format_gui_error("resolve store path", err))?;
+        // Frozen refuses before the slot: nothing runs, nothing changes.
+        // The same bit rides into the transaction below (the web's own
+        // `frozen` argument) as defense in depth.
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        if frozen {
+            return Ok(apply_outcome_frozen(target, dry_run));
+        }
         let Some(slot) = gui.optimize_running.try_slot() else {
             return Ok(apply_outcome_busy(target, dry_run));
         };
@@ -1514,9 +1565,6 @@ async fn apply_optimize(
             let allow_roots = allow_roots_live(target, &store, &env)?;
             let backups = saniwalens::cli::backups_dir(env.state_home, env.home.map(Path::new))
                 .map_err(|err| format_gui_error("resolve backups dir", err))?;
-            // S4 threads the frozen flag through here; until then the seam
-            // runs open (the IPC-level gate lands with `GuiState.frozen`).
-            let frozen = false;
             if dry_run {
                 // Validate-only: the real apply's own refusal ladder, without
                 // a generation or a target write.
@@ -2107,7 +2155,7 @@ mod tests {
             home: None,
             config_home: Some(&config),
         };
-        let meta = meta_payload(&env, None).expect("meta assembles without any store");
+        let meta = meta_payload(&env, None, false).expect("meta assembles without any store");
         assert_eq!(meta.harness, "claude");
         assert_eq!(meta.language, "en");
         assert_eq!(meta.available_harnesses.len(), 3);
@@ -2144,7 +2192,7 @@ mod tests {
             home: None,
             config_home: Some(&config),
         };
-        let meta = meta_payload(&env, None).expect("meta assembles with a config file");
+        let meta = meta_payload(&env, None, false).expect("meta assembles with a config file");
         assert_eq!(meta.harness, "opencode");
         assert_eq!(meta.language, "ja");
         let _ = std::fs::remove_dir_all(&state);
@@ -2696,7 +2744,6 @@ mod tests {
     }
 
     // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S3b): cleanup ----
-
     #[test]
     fn cleanup_entries_payload_sorts_newest_first_with_rfc3339_times() {
         // The display order matches the sweep's keep order: newest first,
@@ -2812,5 +2859,50 @@ mod tests {
         assert!(report.removed.is_empty());
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S4): frozen ----
+
+    #[test]
+    fn gui_state_starts_unfrozen() {
+        // Default false: the toggle IPC (Task B scope) is the only writer.
+        assert!(!GuiState::default().frozen.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn meta_payload_carries_the_frozen_field_through() {
+        // The one Slice 3b field: the backend threads the bit untouched, so
+        // Task B can disable apply before ever calling it.
+        let state = temp_root("meta-frozen-state");
+        let config = temp_root("meta-frozen-config");
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: None,
+            config_home: Some(&config),
+        };
+        assert!(
+            meta_payload(&env, None, true)
+                .expect("meta assembles frozen")
+                .frozen
+        );
+        assert!(
+            !meta_payload(&env, None, false)
+                .expect("meta assembles open")
+                .frozen
+        );
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn apply_outcome_frozen_refuses_mutations() {
+        let outcome = apply_outcome_frozen(Harness::Opencode, false);
+        assert!(!outcome.ok);
+        assert!(!outcome.already_running);
+        assert!(outcome.applied.is_empty());
+        assert!(outcome.generation.is_empty());
+        let error = outcome.error.expect("a frozen refusal names itself");
+        assert!(error.contains("frozen"), "was: {error}");
+        assert!(error.contains("refusing to apply"), "was: {error}");
     }
 }
