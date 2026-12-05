@@ -490,6 +490,150 @@ check(
   "only the headless wording routes",
 );
 
+// (11) Slice 3b Task B apply side: the inline confirm dialog (never an OS
+// dialog), the dry-run → confirm ladder, the frozen pre-disable, and the
+// generation display.
+const OPTIMIZE_APPLY_IDS = [
+  "optimize-apply-button",
+  "optimize-copy-cli-button",
+  "optimize-cli-command",
+  "optimize-result",
+  "optimize-dialog-overlay",
+  "optimize-dialog",
+  "optimize-dialog-title",
+  "optimize-dialog-lead",
+  "optimize-dialog-paths",
+  "optimize-dialog-generation",
+  "optimize-dialog-cancel",
+  "optimize-dialog-confirm",
+];
+for (const id of OPTIMIZE_APPLY_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "confirm dialog is an inline overlay, not an OS dialog",
+  html.includes('role="dialog"') && html.includes('aria-modal="true"'),
+  "the dialog must carry role=dialog and aria-modal",
+);
+check(
+  "dialog overlay starts hidden ([hidden] contract)",
+  /id="optimize-dialog-overlay"[^>]*hidden/.test(html),
+  "the dialog overlay must hide until a dry-run opens it",
+);
+check(
+  "apply button starts disabled (no plan, maybe frozen)",
+  /id="optimize-apply-button"[^>]*disabled/.test(html),
+  "the apply button must start inert",
+);
+const OPTIMIZE_APPLY_DICT_KEYS = [
+  "optimize.apply",
+  "optimize.applying",
+  "optimize.selected",
+  "optimize.result",
+  "optimize.applied",
+  "optimize.generation",
+  "optimize.generationPending",
+  "optimize.dialog.title",
+  "optimize.dialog.lead",
+  "optimize.dialog.wouldApply",
+  "optimize.dialog.backups",
+  "optimize.dialog.confirm",
+  "optimize.dialog.cancel",
+  "optimize.dialog.kept",
+  "optimize.notice.frozen",
+  "optimize.notice.copied",
+  "optimize.copyCli",
+];
+for (const key of OPTIMIZE_APPLY_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "apply runs through apply_optimize with the confirmed/dryRun verdict",
+  js.includes('"apply_optimize"') && js.includes("dryRun: true") && js.includes("confirmed: true"),
+  "no apply_optimize invoke carrying the dialog verdict",
+);
+check(
+  "dry-run opens the dialog; cancel keeps the plan without IPC",
+  js.includes("openOptimizeDialog(preview.applied)") &&
+    js.includes("setOptimizeNotice(t(\"optimize.dialog.kept\"))"),
+  "the validated would-apply list must feed the dialog, cancel must keep",
+);
+check(
+  "dialog cancels on Escape with initial focus on cancel",
+  js.includes('"Escape"') && js.includes("dom.optimizeDialogCancel.focus()"),
+  "no Escape path or no cancel-first focus",
+);
+check(
+  "no OS dialog plugin path (inline overlay only)",
+  !js.includes("plugin:dialog|confirm") && !js.includes("plugin:dialog|ask"),
+  "tauri-plugin-dialog confirm/ask must not appear",
+);
+check(
+  "generation rides textContent into #optimize-generation",
+  js.includes('generation.id = "optimize-generation"') && js.includes("textContent"),
+  "the generation path must display through textContent",
+);
+check(
+  "apply button pre-disables on the frozen bit",
+  js.includes("lastMeta.frozen") && js.includes("dom.optimizeApplyButton.disabled"),
+  "no frozen-bit gate on the apply button",
+);
+check(
+  "headless refusal offers a clipboard CLI command",
+  js.includes("navigator.clipboard") && js.includes("optimizeCliCommand("),
+  "no navigator.clipboard copy path for the headless refusal",
+);
+
+// (12) The preview → IPC mapping, executed: only checked applicable rows
+// become items (proposal-only never does), and an empty after-text deletes.
+const buildApplyItems = loadPure("buildApplyItems");
+const fixturePlan = {
+  applicable: [
+    { path: "/cfg/a", expected_sha256: "h1", before_text: "x", after_text: "y" },
+    { path: "/cfg/b", expected_sha256: "h2", before_text: "x", after_text: "" },
+  ],
+  proposal_only: [{ path: "/cfg/c", reason: "r", line: 1 }],
+};
+check(
+  "checked applicable rows become IPC items",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/a"])) ===
+    JSON.stringify([{ path: "/cfg/a", expectedSha256: "h1", newBody: "y" }]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/a"])),
+);
+check(
+  "empty after-text maps to a deletion (null body)",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/b"])) ===
+    JSON.stringify([{ path: "/cfg/b", expectedSha256: "h2", newBody: null }]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/b"])),
+);
+check(
+  "unchecked and proposal-only paths never become items",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/c", "/cfg/nope"])) ===
+    JSON.stringify([]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/c", "/cfg/nope"])),
+);
+
+const optimizeCliCommand = loadPure("optimizeCliCommand");
+check(
+  "CLI hint carries the scope when one is set",
+  optimizeCliCommand("project:web") === "saniwalens optimize --apply --scope project:web",
+  "got " + JSON.stringify(optimizeCliCommand("project:web")),
+);
+check(
+  "CLI hint omits an empty scope",
+  optimizeCliCommand("  ") === "saniwalens optimize --apply" &&
+    optimizeCliCommand(null) === "saniwalens optimize --apply",
+  "got " + JSON.stringify(optimizeCliCommand("  ")),
+);
+
 for (const line of passes) console.log(line);
 if (failures.length > 0) {
   for (const line of failures) console.error(line);
