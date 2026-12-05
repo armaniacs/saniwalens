@@ -43,6 +43,25 @@
         </section>
 
         <section class="rail-group">
+          <span class="field-label" data-i18n="rail.root">Transcript root</span>
+          <code id="root-path" class="store-path mono"></code>
+          <div class="field-row">
+            <button id="root-pick-button" class="root-button" type="button" data-i18n="root.choose">
+              Choose folder...
+            </button>
+            <button id="root-reset-button" class="root-button" type="button" data-i18n="root.reset" hidden>
+              Clear override
+            </button>
+          </div>
+          <div id="root-dropzone" class="dropzone">
+            <span data-i18n="root.dropHint">Or drop a folder here</span>
+          </div>
+          <p id="root-rerun-hint" class="root-rerun" data-i18n="root.rerun" hidden>
+            Root changed. Run Analyze to apply it.
+          </p>
+        </section>
+
+        <section class="rail-group">
           <span class="field-label" data-i18n="rail.language">Language</span>
           <div class="lang-toggle" role="group">
             <button id="lang-en" class="lang-button" type="button" data-lang="en">EN</button>

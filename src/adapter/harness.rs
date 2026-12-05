@@ -521,6 +521,22 @@ impl Harness {
         }
     }
 
+    /// The explicit transcript-root gate the CLI's `--projects` directory
+    /// inputs and the GUI root picker share: an override must name an
+    /// existing directory. A typo or a dropped file must never reach the
+    /// walker — Claude's lists a missing dir as zero sessions by design (a
+    /// new user's first run never fails, PBI 2026-11-22-01), which would
+    /// silently re-analyze an empty root over a healthy store.
+    pub fn validate_projects_dir(path: &Path) -> Result<PathBuf> {
+        if !path.exists() {
+            anyhow::bail!("projects root does not exist: {}", path.display());
+        }
+        if !path.is_dir() {
+            anyhow::bail!("projects root is not a directory: {}", path.display());
+        }
+        Ok(path.to_path_buf())
+    }
+
     /// The plain harness data every prompt and briefing renders from —
     /// assembled here so the shell never spells `HarnessCopy` field by field
     /// and the core stays harness-agnostic (`core::optimize::HarnessCopy`).

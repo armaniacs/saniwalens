@@ -778,12 +778,15 @@ pub fn analyze(
         Some(path) => path,
         None => default_kilocode_tasks()?,
     };
-    if !input.is_dir() {
-        anyhow::bail!(
+    // The directory gate lives on `Harness` so the GUI picker's override
+    // runs the same check; the message stays kilocode's own — it names the
+    // install and the `--projects` flag, exactly as before.
+    crate::adapter::harness::Harness::validate_projects_dir(&input).map_err(|_| {
+        anyhow::anyhow!(
             "no kilocode tasks directory at {} — is the kilocode extension installed (or pass its path via --projects)?",
             input.display()
-        );
-    }
+        )
+    })?;
     let config_dir = kilo_home()?;
     let mut task_dirs: Vec<PathBuf> = std::fs::read_dir(&input)
         .with_context(|| format!("read {}", input.display()))?

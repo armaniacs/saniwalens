@@ -71,7 +71,8 @@ transcript は飛ばすので速く、更新時刻の行を stderr に出しま�
 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures /
 stuck / trend / models / sessions / prompts）を表で示し、trend タブには
 インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて
-います。進捗が流れる Analyze、en/ja の切り替えを、ダブルクリックで開ける
+います。進捗が流れる Analyze、transcript の場所の指定（フォルダ選択か
+ドロップで上書きし、消すまで保持。再解析で反映）、en/ja の切り替えを、ダブルクリックで開ける
 アプリに載せました。ネットワーク接続は一切行いません。**開発中**のため、
 画面やオプションはリリース間で変わります。
 

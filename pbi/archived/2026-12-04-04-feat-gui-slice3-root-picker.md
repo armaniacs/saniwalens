@@ -72,26 +72,30 @@ Scenario: 不適なパスは丁寧に拒否される
 
 ## 受け入れ基準
 
-- [ ] `tauri-plugin-dialog` が gui クレートに追加され、capability は
+- [x] `tauri-plugin-dialog` が gui クレートに追加され、capability は
   必要最小限である。`cargo deny check` が新グラフで通る（重複が出た
   場合は理由コメント付き skip。policy は緩和しない）
-  （証拠: deny 出力 + Cargo.toml の差分）
-- [ ] `run_analyze` が transcript root 上書き（省略可）を受け、CLI
+  （証拠: fc0591a。deny 全 ok・skip なし・policy 無変更）
+- [x] `run_analyze` が transcript root 上書き（省略可）を受け、CLI
   `--projects` と同じ検証経路（存在・ディレクトリ判定）を通る。
   単体テストが失敗経路（不存在 / ファイルを指す / 空文字）を
-  `.expect` で pin する（証拠: テスト名）
-- [ ] gui/dist に root 選択 UI（フォルダ選択ボタン、ドロップ領域、
+  `.expect` で pin する（証拠: analyze_inputs_* 3件＋kilocode 等価維持）
+- [x] gui/dist に root 選択 UI（フォルダ選択ボタン、ドロップ領域、
   現在の root 表示、既定へ戻す）があり、root 変更後は再 Analyze を
-  促す（証拠: スモーク driver か報告の該当行）
-- [ ] drop されたパスの検証（ディレクトリ以外は拒否して通知）があり、
-  キャンセルで状態が変わらない（証拠: テスト / 報告）
-- [ ] en/ja 辞書のキー対称 + CP932 ファミリ下限の更新
-  （証拠: web-check 計数）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+  促す（証拠: c2115c5。smoke 64件の結線＋実行ピン）
+- [x] drop されたパスの検証（ディレクトリ以外は拒否して通知）があり、
+  キャンセルで状態が変わらない（証拠: c2115c5。Analyze 時検証＋
+  直前 root へ revert の設計。drop 時 stat は IPC 追加が要るため見送り、
+  コミットに記録。キャンセル不変は dialog null 経路）
+- [x] en/ja 辞書のキー対称 + CP932 ファミリ下限の更新
+  （証拠: web-check の gui-parity＋cp932-gui 緑、下限144）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` 全て緑。実ダイアログの起動確認を 1 回行い、報告に
   1 行で記す（スクリーンショット等は残さない）
-- [ ] spec gui.md（Roadmap と Backend Contract の当該節）と README
-  両言語を現実へ同期（証拠: コミット）
+  （証拠: c2115c5 時点で全緑。実起動は 0.6.10-39-gdb3b58f で
+  Choose folder→キャンセル→Default 不変をユーザー確認済み）
+- [x] spec gui.md（Roadmap と Backend Contract の当該節）と README
+  両言語を現実へ同期（証拠: c2115c5）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -178,10 +182,10 @@ grep -rn "dialog" gui/src-tauri/           # 0 件であること（Slice 1 決�
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠（実起動 1 回の記録を
+- [x] 全 BDD シナリオが自動テストまたは実行証拠（実起動 1 回の記録を
       含む）として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
       `cargo deny check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+- [x] グリーン後のリファクタリング完了
+- [x] README（両言語）と spec gui.md の同期済み

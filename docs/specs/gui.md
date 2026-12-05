@@ -147,7 +147,7 @@ event emission. Invariants:
 | --- | --- | --- |
 | `get_app_version` | `() -> String` | From `saniwalens::version()`. |
 | `get_meta` | `() -> MetaPayload` | Harness options, default harness, store path, `store_exists`, `analyzed_at`, session/project counts, resolved language. GUI-shaped counterpart of `GET /api/meta`. |
-| `run_analyze` | `(harness) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. |
+| `run_analyze` | `(harness, projects_root?) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. `projects_root` (Slice 3a) is the Analyze-time one-shot transcript-root override: `Some` replaces the store's recorded root for this run through the same `Harness::validate_projects_dir` gate the CLI `--projects` inputs run (empty / missing / not-a-directory fail with `parse projects root: …` wording the window maps to en/ja notices); `None` (the arg omitted) keeps the recorded-or-default resolution. The backend holds no root state — the window keeps the picked root until the user clears it. A downstream CLI refusal under an override (for example `no opencode database at …`) rides the normal `outcome.error` notice path with the picked root kept. |
 | `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
 
@@ -182,10 +182,26 @@ Zero-build, ES modules, talking to Tauri v2's global bridge
   checked by the same walk the web assets use, extended to `gui/dist/`.
 - **Version badge**: filled from `get_app_version` at boot; non-fatal if it
   fails.
+- **Transcript-root picker** (Slice 3a): a rail group with the current root
+  (localized `Default` when no override is set), a folder-picker button (the
+  dialog plugin's `open` with `{ directory: true, multiple: false }`,
+  array-shaped answer, cancel leaves all root state untouched), a drop zone
+  fed only by the `tauri://drag-drop` window event (`dragDropEnabled` stays
+  on; no raw DOM drop handlers compete with it), a clear-override button,
+  and a re-Analyze nudge while the picked root differs from the last root an
+  Analyze accepted. The override rides `run_analyze` as `projectsRoot`;
+  progress, `analyzed_at`, and count refresh reuse the Analyze completion
+  path. A refused override reverts to the previous root with an en/ja notice
+  mapped from the backend's `parse projects root: …` wording (the three
+  refusals never surface in backend English); a downstream CLI refusal (for
+  example `no opencode database at …`) keeps the picked root and shows
+  through the normal notice path.
 
-Native drag-and-drop and file dialogs are **not** in Slice 1 (see the
-roadmap); `tauri-plugin-dialog` is deliberately not a dependency yet, which
-keeps the deny-checked graph smaller.
+Native drag-and-drop and file dialogs were **not** in Slice 1 (see the
+roadmap); `tauri-plugin-dialog` was deliberately not a dependency yet, which
+kept the deny-checked graph smaller. Slice 3a adds exactly the one dialog
+command the root picker needs (`dialog:allow-open`, folder `open` only —
+save/message stay unwired) plus the window-level `tauri://drag-drop` path.
 
 ## Icons & Bundling
 
@@ -240,12 +256,17 @@ keeps the deny-checked graph smaller.
   Slice 1, so all ten views now match the `web` typed payloads; the trend
   previous-vs-current bar chart ported from the web assets' design as
   inline SVG (`renderTrendChart`, no library / CDN / build step; hover
-  tooltips, reason text, and ja direction labels deliberately cut); the
-  en/ja dictionary holds 98 keys per language with key symmetry enforced
-  by the web-check gate (plus a boot-time console check); the CP932 gate's
-  `gui` family floor stands at 135.
-- **Slice 3**: native file dialogs + drag-and-drop (custom harness root
-  override), `tauri-plugin-dialog`, and the optimize workflow (plan preview →
-  apply with backup) if its UX survives translation from the browser.
+  tooltips, reason text, and ja direction labels deliberately cut).
+- **Slice 3a (landed)**: the transcript-root override — `tauri-plugin-dialog`
+  (capability `dialog:allow-open`, folder `open` only) and the window-level
+  `tauri://drag-drop` path feeding one rail picker (choose / drop / current
+  root / clear / re-Analyze nudge); `run_analyze` takes the optional
+  `projects_root` through the CLI `--projects` validation gate, with the
+  picked root owned by the window and the backend stateless. The en/ja
+  dictionary holds 144 keys per language with key symmetry enforced by the
+  web-check gate (plus a boot-time console check); the CP932 gate's `gui`
+  family floor stands at 144.
+- **Slice 3 (remaining)**: the optimize workflow (plan preview → apply with
+  backup), if its UX survives translation from the browser.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).

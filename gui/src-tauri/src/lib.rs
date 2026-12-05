@@ -275,6 +275,36 @@ fn harness_from_parts(value: Option<&str>, default: Harness) -> Result<Harness, 
     }
 }
 
+/// The `run_analyze` IPC args parsed together: the harness vocabulary plus
+/// the optional transcript-root override (Slice 3a). `None` is the default
+/// root; `Some` must name an existing directory through the same
+/// [`Harness::validate_projects_dir`] gate the CLI's `--projects` directory
+/// inputs run — never a reimplementation. An empty string is a bug, not a
+/// silent default: the frontend clears the root by omitting the arg
+/// (Task B), so the backend must fail loudly here instead of analyzing the
+/// default over a root the user thought they had set.
+fn resolve_analyze_inputs(
+    harness: Option<&str>,
+    projects_root: Option<&str>,
+    default: Harness,
+) -> Result<(Harness, Option<PathBuf>), String> {
+    let harness = harness_from_parts(harness, default)?;
+    let root = match projects_root {
+        None => None,
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(format_gui_error("parse projects root", "path is empty"));
+            }
+            Some(
+                Harness::validate_projects_dir(Path::new(trimmed))
+                    .map_err(|err| format_gui_error("parse projects root", err))?,
+            )
+        }
+    };
+    Ok((harness, root))
+}
+
 /// The parsed `get_view` request, owning its strings so it can cross into
 /// the blocking task. `pair` is the trend comparison the web handler resolves
 /// from the same args, so every view parses the window vocabulary once.
@@ -710,11 +740,17 @@ async fn get_meta() -> Result<MetaPayload, String> {
 /// Run one analyze for the requested (or resolved default) harness on the
 /// blocking pool, forwarding the library's stage reports as
 /// `saniwalens://progress` frames and one terminal frame after joining.
+/// `projects_root` is the Analyze-time one-shot override from the root
+/// picker (Slice 3a): `Some` replaces the store's recorded root for this
+/// run, `None` keeps the recorded-or-default resolution. The backend holds
+/// no root state — the frontend keeps the picked root until the user
+/// clears it (Task B), so nothing here ever reverts to the default.
 #[tauri::command]
 async fn run_analyze(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<GuiState>>,
     harness: Option<String>,
+    projects_root: Option<String>,
 ) -> Result<AnalyzeOutcome, String> {
     let gui = state.inner().clone();
     let emitter = app.clone();
@@ -723,7 +759,11 @@ async fn run_analyze(
         let env = session_env_of(&roots);
         let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
             .map_err(|err| format_gui_error("resolve config", err))?;
-        let harness = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        let (harness, root_override) = resolve_analyze_inputs(
+            harness.as_deref(),
+            projects_root.as_deref(),
+            resolved.harness,
+        )?;
         let config_db =
             config_db_for_harness(harness, resolved.harness, resolved.config_db.as_deref());
         let db_path = Session::resolve_frozen_path(&harness, None, config_db, &env)
@@ -734,10 +774,14 @@ async fn run_analyze(
         let sink = EmitProgress {
             app: emitter.clone(),
         };
-        // The same guard-then-analyze entry the web jobs run, with the
-        // store's recorded input root when it has one. The slot releases on
-        // drop, so a panic in the library call cannot strand the flag.
-        let projects = projects_dir_best_effort(&db_path);
+        // The same guard-then-analyze entry the Web jobs run, with the
+        // explicit picker override winning over the store's recorded root.
+        // The slot releases on drop, so a panic in the library call cannot
+        // strand the flag.
+        let projects = match root_override {
+            Some(root) => Some(root),
+            None => projects_dir_best_effort(&db_path),
+        };
         let result = run_analyze_with_progress(&harness, projects, &db_path, &sink);
         drop(slot);
         let outcome = analyze_outcome(harness, &db_path, &result);
@@ -844,6 +888,7 @@ fn reveal_store(path: String) -> Result<(), String> {
 /// the frontend.
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(GuiState::default()))
         .invoke_handler(tauri::generate_handler![
             get_app_version,
@@ -1311,5 +1356,71 @@ mod tests {
         assert!(err.contains("path is empty"), "was: {err}");
         let err = reveal_target("   ").expect_err("whitespace path fails");
         assert!(err.contains("path is empty"), "was: {err}");
+    }
+
+    // ---- Slice 3a (PBI 2026-12-04-04, Task A): the transcript-root override ----
+    //
+    // RED: `resolve_analyze_inputs` does not exist yet — this module must
+    // fail to compile until the IPC arg extension lands (GREEN).
+
+    #[test]
+    fn analyze_inputs_default_to_the_resolved_harness_without_a_root_override() {
+        let (harness, root) =
+            resolve_analyze_inputs(None, None, Harness::Claude).expect("no args is the default");
+        assert_eq!(harness, Harness::Claude);
+        assert_eq!(root, None);
+    }
+
+    #[test]
+    fn analyze_inputs_accept_an_existing_directory_override() {
+        let dir = temp_root("projects-override-ok");
+        let (harness, root) = resolve_analyze_inputs(
+            Some("opencode"),
+            Some(dir.to_str().expect("temp dir is utf-8")),
+            Harness::Claude,
+        )
+        .expect("an existing directory passes");
+        assert_eq!(harness, Harness::Opencode);
+        assert_eq!(root, Some(dir.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn analyze_inputs_reject_missing_file_and_empty_roots_with_pinned_wording() {
+        // A missing root must fail loudly: Claude's walker reads a missing
+        // dir as zero sessions by design, which would silently wipe the
+        // store on a typo'd drop.
+        let missing = std::env::temp_dir().join("saniwalens-gui-test-no-such-root-dir");
+        let _ = std::fs::remove_dir_all(&missing);
+        let err = resolve_analyze_inputs(
+            None,
+            Some(missing.to_str().expect("temp dir is utf-8")),
+            Harness::Claude,
+        )
+        .expect_err("a missing root fails");
+        assert!(err.contains("does not exist"), "was: {err}");
+        assert!(err.contains(&missing.display().to_string()), "was: {err}");
+
+        // The picker only ever yields folders: a file is a bug, not a root.
+        let dir = temp_root("projects-override-file");
+        let file = dir.join("not-a-dir.jsonl");
+        std::fs::write(&file, "{}").expect("write a file, not a dir");
+        let err = resolve_analyze_inputs(
+            None,
+            Some(file.to_str().expect("temp dir is utf-8")),
+            Harness::Claude,
+        )
+        .expect_err("a file root fails");
+        assert!(err.contains("not a directory"), "was: {err}");
+
+        // Empty/whitespace is a bug too — never a silent fall back to the
+        // default (the frontend clears the root by omitting the arg, Task B).
+        let err = resolve_analyze_inputs(None, Some(""), Harness::Claude)
+            .expect_err("an empty root fails");
+        assert!(err.contains("path is empty"), "was: {err}");
+        let err = resolve_analyze_inputs(None, Some("   "), Harness::Claude)
+            .expect_err("a whitespace root fails");
+        assert!(err.contains("path is empty"), "was: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
