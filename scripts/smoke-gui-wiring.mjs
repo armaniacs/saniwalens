@@ -634,6 +634,111 @@ check(
   "got " + JSON.stringify(optimizeCliCommand("  ")),
 );
 
+// (13) Slice 3b Task C cleanup screen: the rail導線 into the saved
+// plans/backups list, the explicit-only sweep (keep newest per area), and
+// the dictionary keys. Deletion targets follow the Task A pin (the sweep
+// keeps what the listing shows, newest first); the window only passes keep.
+const CLEANUP_IDS = [
+  "cleanup-open-button",
+  "cleanup-panel",
+  "cleanup-back-button",
+  "cleanup-keep",
+  "cleanup-refresh-button",
+  "cleanup-sweep-button",
+  "cleanup-notice",
+  "cleanup-plans",
+  "cleanup-backups",
+  "cleanup-result",
+];
+for (const id of CLEANUP_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "cleanup panel starts hidden ([hidden] contract)",
+  /id="cleanup-panel"[^>]*hidden/.test(html),
+  "the cleanup panel must hide until the rail導線 opens it",
+);
+const CLEANUP_DICT_KEYS = [
+  "cleanup.open",
+  "cleanup.title",
+  "cleanup.plans",
+  "cleanup.backups",
+  "cleanup.empty",
+  "cleanup.keep",
+  "cleanup.refresh",
+  "cleanup.sweep",
+  "cleanup.sweeping",
+  "cleanup.notice.busy",
+  "cleanup.notice.keep",
+  "cleanup.result",
+  "cleanup.removed",
+  "cleanup.kept",
+  "cleanup.skipped",
+  "head.size",
+  "head.modified",
+];
+for (const key of CLEANUP_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "cleanup list reads through get_cleanup",
+  js.includes('"get_cleanup"'),
+  "no get_cleanup invoke",
+);
+check(
+  "cleanup sweep runs through run_cleanup_keep with keep",
+  js.includes('"run_cleanup_keep"') && js.includes("{ keep }"),
+  "no run_cleanup_keep invoke carrying the keep count",
+);
+check(
+  "cleanup panel toggles through [hidden]",
+  js.includes("dom.cleanupPanel.hidden = false") && js.includes("dom.cleanupPanel.hidden = true"),
+  "the rail導線 must show/hide #cleanup-panel, never remove it",
+);
+check(
+  "leaving the panel through a tab returns to the live view",
+  js.includes("showingCleanup"),
+  "no showingCleanup guard on the tab path",
+);
+check(
+  "cleanup lists reuse dataTable with textContent hygiene",
+  js.includes("renderCleanupPanel()") && !/renderCleanup[\s\S]{0,2000}?\.innerHTML/.test(js),
+  "the cleanup list must render through dataTable, never innerHTML",
+);
+check(
+  "cleanup sweep is explicit-only (button click, never on list load)",
+  js.includes("onCleanupSweepClick") && !/loadCleanup[\s\S]{0,400}?run_cleanup_keep/.test(js),
+  "the sweep must run only from its button handler, not from the listing path",
+);
+
+// (14) The keep-count parsing, executed: empty means the default, a
+// non-negative integer passes through, anything else refuses (null) so the
+// sweep never runs on a misread count.
+const parseKeepInput = loadPure("parseKeepInput");
+check(
+  "empty keep reads as the default 3",
+  parseKeepInput("") === 3 && parseKeepInput(null) === 3,
+  "got " + JSON.stringify([parseKeepInput(""), parseKeepInput(null)]),
+);
+check(
+  "non-negative keep integers pass through",
+  parseKeepInput("0") === 0 && parseKeepInput("5") === 5,
+  "got " + JSON.stringify([parseKeepInput("0"), parseKeepInput("5")]),
+);
+check(
+  "non-numeric keep refuses instead of sweeping wide",
+  parseKeepInput("abc") === null && parseKeepInput("-1") === null && parseKeepInput("2.5") === null,
+  "got " + JSON.stringify([parseKeepInput("abc"), parseKeepInput("-1"), parseKeepInput("2.5")]),
+);
+
 for (const line of passes) console.log(line);
 if (failures.length > 0) {
   for (const line of failures) console.error(line);

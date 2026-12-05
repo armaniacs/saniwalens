@@ -79,6 +79,12 @@
           </button>
         </section>
 
+        <section class="rail-group">
+          <button id="cleanup-open-button" class="root-button" type="button" data-i18n="cleanup.open">
+            Cleanup...
+          </button>
+        </section>
+
         <section id="progress-panel" class="rail-group" hidden>
           <span class="field-label" data-i18n="progress.title">Progress</span>
           <ul id="progress-log" class="progress-log"></ul>
@@ -152,6 +158,28 @@
           <div id="optimize-briefing"></div>
           <div id="optimize-preview"></div>
           <div id="optimize-result" hidden></div>
+        </section>
+
+        <section id="cleanup-panel" class="panel" hidden>
+          <p class="panel-title" data-i18n="cleanup.title">Cleanup</p>
+          <div class="field-row optimize-actions">
+            <label class="field-label" for="cleanup-keep" data-i18n="cleanup.keep">Keep newest per area</label>
+            <input id="cleanup-keep" class="text-input mono" type="text" inputmode="numeric" value="3"
+                   autocomplete="off" spellcheck="false" />
+            <button id="cleanup-refresh-button" class="root-button" type="button" data-i18n="cleanup.refresh">
+              Refresh list
+            </button>
+            <button id="cleanup-sweep-button" class="analyze-button" type="button" data-i18n="cleanup.sweep">
+              Delete older
+            </button>
+            <button id="cleanup-back-button" class="root-button" type="button" data-i18n="optimize.back">
+              Back to views
+            </button>
+          </div>
+          <p id="cleanup-notice" class="table-note" hidden></p>
+          <div id="cleanup-plans"></div>
+          <div id="cleanup-backups"></div>
+          <div id="cleanup-result" hidden></div>
         </section>
 
         <section id="error-panel" class="panel panel-error" hidden>

@@ -201,6 +201,23 @@ const DICTIONARIES = {
     "optimize.notice.frozen": "Frozen mode: applying is disabled.",
     "optimize.notice.copied": "CLI command copied.",
     "optimize.copyCli": "Copy CLI command",
+    "cleanup.open": "Cleanup...",
+    "cleanup.title": "Cleanup",
+    "cleanup.plans": "Plans",
+    "cleanup.backups": "Backups",
+    "cleanup.empty": "Nothing saved yet.",
+    "cleanup.keep": "Keep newest per area",
+    "cleanup.refresh": "Refresh list",
+    "cleanup.sweep": "Delete older",
+    "cleanup.sweeping": "Deleting...",
+    "cleanup.notice.busy": "A cleanup or optimize run is already running.",
+    "cleanup.notice.keep": "Keep must be a non-negative integer.",
+    "cleanup.result": "Result",
+    "cleanup.removed": "Removed",
+    "cleanup.kept": "Kept",
+    "cleanup.skipped": "Skipped",
+    "head.size": "Size",
+    "head.modified": "Modified",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -381,6 +398,23 @@ const DICTIONARIES = {
     "optimize.notice.frozen": "Frozen モードのため適用は無効です。",
     "optimize.notice.copied": "CLI コマンドをコピーしました。",
     "optimize.copyCli": "CLI コマンドをコピー",
+    "cleanup.open": "整理する",
+    "cleanup.title": "整理",
+    "cleanup.plans": "プラン",
+    "cleanup.backups": "バックアップ",
+    "cleanup.empty": "保存された項目はありません。",
+    "cleanup.keep": "世代ごとに残す件数",
+    "cleanup.refresh": "一覧を更新する",
+    "cleanup.sweep": "古い項目を消す",
+    "cleanup.sweeping": "削除中...",
+    "cleanup.notice.busy": "整理または最適化の実行がすでに進行中です。",
+    "cleanup.notice.keep": "残す件数は0以上の整数で指定してください。",
+    "cleanup.result": "結果",
+    "cleanup.removed": "削除済み",
+    "cleanup.kept": "保持",
+    "cleanup.skipped": "スキップ",
+    "head.size": "サイズ",
+    "head.modified": "更新日時",
   },
 };
 
@@ -594,6 +628,14 @@ let selectedPaths = new Set();
 // The last successful apply outcome, kept to re-render the result on a
 // language switch (the payload itself is language-independent).
 let lastApplyOutcome = null;
+// --- cleanup screen state (Slice 3b Task C) -----------------------------------
+// The rail導線 and [hidden] panel mirror the optimize screen. The last good
+// listing (CleanupPayload camelCase) re-renders on a language switch; the
+// sweep never stores a victim list — it only passes `keep`, and the backend
+// keeps the newest per area (the Task A pin).
+let showingCleanup = false;
+let cleanupRunning = false;
+let lastCleanup = null;
 
 // --- panels ----------------------------------------------------------------
 
@@ -1481,9 +1523,11 @@ function setOptimizeNotice(text) {
 
 function showOptimize() {
   showingOptimize = true;
+  showingCleanup = false;
   hideErrorPanel();
   dom.emptyPanel.hidden = true;
   dom.viewStage.hidden = true;
+  dom.cleanupPanel.hidden = true;
   dom.optimizePanel.hidden = false;
   for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
     tab.classList.remove("is-active");
@@ -1494,7 +1538,9 @@ function showOptimize() {
 
 function returnToViews() {
   showingOptimize = false;
+  showingCleanup = false;
   dom.optimizePanel.hidden = true;
+  dom.cleanupPanel.hidden = true;
   dom.viewStage.hidden = false;
   for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
     const selected = tab.dataset.view === activeView;
@@ -1666,11 +1712,17 @@ function optimizeCliCommand(scope) {
 
 // The apply button is inert while frozen (MetaPayload.frozen, read at
 // refreshMeta): the backend refuses at its own entry too, so the bit is
-// doubled. Frozen never touches the plan side — reading stays allowed.
+// doubled. The cleanup sweep takes the same optimize slot the backend
+// guards, so it goes inert on frozen as well — frozen never blocks the
+// read-only listing, only the deletions. Frozen never touches the plan
+// side — reading stays allowed.
 function updateApplyState() {
   const frozen = lastMeta !== null && lastMeta.frozen === true;
   const ready = currentPlan !== null && selectedPaths.size > 0 && !optimizeRunning;
   dom.optimizeApplyButton.disabled = frozen || !ready;
+  if (dom.cleanupSweepButton) {
+    dom.cleanupSweepButton.disabled = frozen || cleanupRunning || optimizeRunning;
+  }
   if (frozen && showingOptimize) {
     setOptimizeNotice(t("optimize.notice.frozen"));
   } else if (dom.optimizeNotice.textContent === t("optimize.notice.frozen")) {
@@ -1849,6 +1901,157 @@ async function onOptimizeDialogConfirm() {
   }
 }
 
+// --- cleanup screen (Slice 3b Task C) --------------------------------------
+//
+// Saved plans/backups list + explicit-only sweep. The rail導線 and [hidden]
+// panel mirror the optimize screen; the listing shows newest first with
+// sizes (the same order the sweep keeps in, the Task A pin), and deletion
+// runs only from the sweep button — loading the list never deletes.
+// Every backend string reaches the DOM through textContent.
+
+// Empty input means the default (3); a bare non-negative integer passes
+// through; anything else refuses (null) so the sweep never runs on a
+// misread count. Pure and self-contained (no module constants, no t() /
+// DOM / bridge) so the smoke pins it under Node. The default 3 matches the
+// keep input's initial value in index.html.
+function parseKeepInput(text) {
+  if (text === null || text === undefined) return 3;
+  const trimmed = String(text).trim();
+  if (trimmed === "") return 3;
+  if (!/^[0-9]+$/.test(trimmed)) return null;
+  return Number(trimmed);
+}
+
+function setCleanupNotice(text) {
+  dom.cleanupNotice.textContent = text === null || text === undefined ? "" : String(text);
+  dom.cleanupNotice.hidden = text === null || text === undefined || text === "";
+}
+
+function showCleanup() {
+  showingCleanup = true;
+  showingOptimize = false;
+  hideErrorPanel();
+  dom.emptyPanel.hidden = true;
+  dom.viewStage.hidden = true;
+  dom.optimizePanel.hidden = true;
+  dom.cleanupPanel.hidden = false;
+  dom.cleanupResult.replaceChildren();
+  dom.cleanupResult.hidden = true;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    tab.classList.remove("is-active");
+    tab.setAttribute("aria-selected", "false");
+  }
+  loadCleanup();
+}
+
+function renderCleanupArea(titleKey, entries) {
+  const box = section(titleKey, []);
+  if (entries.length === 0) {
+    box.appendChild(tableNote(t("cleanup.empty")));
+  } else {
+    box.appendChild(dataTable(
+      [
+        { label: t("head.path"), wrap: true },
+        { label: t("head.size"), numeric: true },
+        { label: t("head.modified") },
+      ],
+      entries.map((entry) => [entry.path, entry.bytes, entry.modified]),
+    ));
+  }
+  return box;
+}
+
+function renderCleanupPanel() {
+  dom.cleanupPlans.replaceChildren();
+  dom.cleanupBackups.replaceChildren();
+  if (!lastCleanup) return;
+  dom.cleanupPlans.appendChild(renderCleanupArea("cleanup.plans", lastCleanup.plans));
+  dom.cleanupBackups.appendChild(renderCleanupArea("cleanup.backups", lastCleanup.backups));
+  if (lastCleanup.skipped > 0) {
+    dom.cleanupBackups.appendChild(tableNote(t("cleanup.skipped") + ": " + lastCleanup.skipped));
+  }
+}
+
+// Read-only: lists the saved plans and backup generations with their sizes.
+// No guard, no progress — the same instant read as get_view — and never a
+// deletion: the sweep lives only in onCleanupSweepClick below.
+async function loadCleanup() {
+  setCleanupNotice(null);
+  try {
+    const payload = await invoke("get_cleanup");
+    lastCleanup = payload;
+    dom.cleanupResult.replaceChildren();
+    dom.cleanupResult.hidden = true;
+    renderCleanupPanel();
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  }
+}
+
+function renderCleanupResult(outcome) {
+  dom.cleanupResult.replaceChildren();
+  const box = section("cleanup.result", [
+    cardRow([
+      [t("cleanup.removed"), outcome.removed.length],
+      [t("cleanup.kept"), outcome.keptPlans + outcome.keptBackups],
+      [t("cleanup.skipped"), outcome.skipped.length],
+    ]),
+  ]);
+  if (outcome.removed.length > 0) {
+    box.appendChild(dataTable(
+      [{ label: t("head.path"), wrap: true }],
+      outcome.removed.map((path) => [path]),
+    ));
+    box.appendChild(tableNote(t("head.size") + ": " + fmtInt(outcome.removedBytes)));
+  }
+  dom.cleanupResult.appendChild(box);
+  dom.cleanupResult.hidden = false;
+}
+
+// The one explicit deletion path: the button click snapshots the keep count
+// and sweeps both areas down to the newest `keep` each. Cancel/close cannot
+// reach this IPC — there is no dialog, only the button.
+async function onCleanupSweepClick() {
+  if (cleanupRunning || optimizeRunning) {
+    setCleanupNotice(t("cleanup.notice.busy"));
+    return;
+  }
+  const keep = parseKeepInput(dom.cleanupKeep.value);
+  if (keep === null) {
+    setCleanupNotice(t("cleanup.notice.keep"));
+    return;
+  }
+  cleanupRunning = true;
+  dom.cleanupSweepButton.disabled = true;
+  dom.cleanupSweepButton.textContent = t("cleanup.sweeping");
+  setCleanupNotice(null);
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const outcome = await invoke("run_cleanup_keep", { keep });
+    if (outcome.alreadyRunning) {
+      setCleanupNotice(t("cleanup.notice.busy"));
+    } else if (outcome.ok) {
+      renderCleanupResult(outcome);
+      await loadCleanup();
+    } else {
+      setCleanupNotice(outcome.error || t("error.unknown"));
+    }
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  } finally {
+    unlisten();
+    cleanupRunning = false;
+    dom.cleanupSweepButton.textContent = t("cleanup.sweep");
+    updateApplyState();
+  }
+}
+
 // --- actions ------------------------------------------------------------------
 
 async function onAnalyzeClick() {
@@ -1943,12 +2146,15 @@ function bindEvents() {
     if (!button) return;
     const view = button.dataset.view;
     if (!VIEWS.includes(view)) return;
-    if (showingOptimize) {
-      // Leaving the optimize panel through a tab: the rail導線 is modal to
-      // the stage, so any tab returns to the live view (even re-clicking the
-      // already-active one, which the early return below would swallow).
+    if (showingOptimize || showingCleanup) {
+      // Leaving the optimize or cleanup panel through a tab: the rail導線 is
+      // modal to the stage, so any tab returns to the live view (even
+      // re-clicking the already-active one, which the early return below
+      // would swallow).
       showingOptimize = false;
+      showingCleanup = false;
       dom.optimizePanel.hidden = true;
+      dom.cleanupPanel.hidden = true;
       dom.viewStage.hidden = false;
     } else if (view === activeView) {
       return;
@@ -1969,11 +2175,18 @@ function bindEvents() {
         renderOptimizePanel();
         if (lastApplyOutcome) renderOptimizeResult(lastApplyOutcome);
       }
+      if (showingCleanup) {
+        renderCleanupPanel();
+      }
       loadCurrentView();
     });
   }
   dom.analyzeButton.addEventListener("click", onAnalyzeClick);
   dom.optimizeOpenButton.addEventListener("click", showOptimize);
+  dom.cleanupOpenButton.addEventListener("click", showCleanup);
+  dom.cleanupBackButton.addEventListener("click", returnToViews);
+  dom.cleanupRefreshButton.addEventListener("click", loadCleanup);
+  dom.cleanupSweepButton.addEventListener("click", onCleanupSweepClick);
   dom.optimizeBackButton.addEventListener("click", returnToViews);
   dom.optimizePlanButton.addEventListener("click", onOptimizePlanClick);
   dom.optimizeApplyButton.addEventListener("click", onOptimizeApplyClick);
@@ -2047,6 +2260,16 @@ async function boot() {
   dom.optimizeDialogGeneration = byId("optimize-dialog-generation");
   dom.optimizeDialogCancel = byId("optimize-dialog-cancel");
   dom.optimizeDialogConfirm = byId("optimize-dialog-confirm");
+  dom.cleanupOpenButton = byId("cleanup-open-button");
+  dom.cleanupPanel = byId("cleanup-panel");
+  dom.cleanupBackButton = byId("cleanup-back-button");
+  dom.cleanupKeep = byId("cleanup-keep");
+  dom.cleanupRefreshButton = byId("cleanup-refresh-button");
+  dom.cleanupSweepButton = byId("cleanup-sweep-button");
+  dom.cleanupNotice = byId("cleanup-notice");
+  dom.cleanupPlans = byId("cleanup-plans");
+  dom.cleanupBackups = byId("cleanup-backups");
+  dom.cleanupResult = byId("cleanup-result");
   dom.errorPanel = byId("error-panel");
   dom.errorMessage = byId("error-message");
   dom.emptyPanel = byId("empty-panel");
