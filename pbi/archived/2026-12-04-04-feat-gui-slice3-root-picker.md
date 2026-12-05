@@ -89,10 +89,11 @@ Scenario: 不適なパスは丁寧に拒否される
   コミットに記録。キャンセル不変は dialog null 経路）
 - [x] en/ja 辞書のキー対称 + CP932 ファミリ下限の更新
   （証拠: web-check の gui-parity＋cp932-gui 緑、下限144）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` 全て緑。実ダイアログの起動確認を 1 回行い、報告に
   1 行で記す（スクリーンショット等は残さない）
-  （ゲート類は c2115c5 時点で全緑。実起動 1 回だけユーザー確認待ち）
+  （証拠: c2115c5 時点で全緑。実起動は 0.6.10-39-gdb3b58f で
+  Choose folder→キャンセル→Default 不変をユーザー確認済み）
 - [x] spec gui.md（Roadmap と Backend Contract の当該節）と README
   両言語を現実へ同期（証拠: c2115c5）
 
@@ -181,10 +182,10 @@ grep -rn "dialog" gui/src-tauri/           # 0 件であること（Slice 1 決�
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠（実起動 1 回の記録を
+- [x] 全 BDD シナリオが自動テストまたは実行証拠（実起動 1 回の記録を
       含む）として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
       `cargo deny check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+- [x] グリーン後のリファクタリング完了
+- [x] README（両言語）と spec gui.md の同期済み
