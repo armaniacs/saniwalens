@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main window. Slice 1 ships core only: no dialog or fs plugin is wired yet (docs/specs/gui.md).",
+  "description": "Default capability for the main window. Slice 1 ships core only (no dialog or fs plugin is wired yet, docs/specs/gui.md). Slice 3a adds the dialog open command only — the folder picker for the transcript-root override; save/message stay unwired.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open"]
 }
