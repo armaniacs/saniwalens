@@ -10,6 +10,13 @@
 
 ## [Unreleased]
 
+### Deprecated
+
+- Web UI（`saniwalens web`）の廃止予定を宣言する。新機能の追加は行わず、
+  致命的な不具合の修正のみとする。以降の開発は CLI とネイティブ GUI
+  （`saniwalens-gui`）に集約する。詳細は
+  `docs/specs/2026-12-05-web-removal-design.md` を参照。
+
 ### Added
 
 - Tauri ネイティブ GUI（`saniwalens-gui`）: `saniwalens web` と同じストア・
