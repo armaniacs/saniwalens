@@ -39,6 +39,10 @@ pub(crate) use deliver::{private_temp_path, write_private_file};
 pub use handoff::{
     GuiHeadlessPlanInputs, GuiHeadlessPlanOutput, backups_dir, plans_dir, run_gui_headless_plan,
 };
+// The GUI cleanup IPCs (Slice 3b, Task A S3b): the Tauri backend lists and
+// sweeps through these, so a GUI sweep and a CLI `cleanup` sweep are the
+// same operation on the same entities. Additive re-export only.
+pub use cleanup::{Entry, SweepReport, collect_entries, select_victims, sweep_area};
 pub(crate) use report::*;
 pub(crate) use views::trend::*;
 pub(crate) use views::{

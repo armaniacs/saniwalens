@@ -1581,7 +1581,181 @@ async fn apply_optimize(
     .map_err(|err| format_gui_error("apply optimize", err))?
 }
 
-/// Build the Tauri app and run its event loop: the seven IPC commands and
+/// One listed cleanup entry: a plan file or one backup generation dir, with
+/// the recursive size the CLI listing reports.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupEntryPayload {
+    pub path: String,
+    pub bytes: u64,
+    pub modified: String,
+}
+
+/// The `get_cleanup` result: the CLI `--apply` handoff's saved plans and
+/// backup generations, newest first — the same entries the CLI `cleanup`
+/// listing prints. `skipped` counts entries that could not be read (the
+/// listing never fails over one bad entry).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupPayload {
+    pub plans: Vec<CleanupEntryPayload>,
+    pub backups: Vec<CleanupEntryPayload>,
+    pub skipped: usize,
+}
+
+/// Pure mapping of one area's collected entries into the payload: newest
+/// first (the same order the sweep keeps in), times as RFC 3339.
+fn cleanup_entries_payload(entries: Vec<saniwalens::cli::Entry>) -> Vec<CleanupEntryPayload> {
+    let mut entries = entries;
+    entries.sort_by(|left, right| {
+        right
+            .modified
+            .cmp(&left.modified)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    entries
+        .into_iter()
+        .map(|entry| CleanupEntryPayload {
+            path: entry.path.display().to_string(),
+            bytes: entry.bytes,
+            modified: saniwalens::time::format_system_time_utc_rfc3339(entry.modified),
+        })
+        .collect()
+}
+
+/// List the saved plans and backup generations with their sizes. Read-only:
+/// no guard, no progress — the same instant read as `get_view`.
+#[tauri::command]
+async fn get_cleanup() -> Result<CleanupPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let home = env.home.map(Path::new);
+        let plans_dir = saniwalens::cli::plans_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("list cleanup", err))?;
+        let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("list cleanup", err))?;
+        let plans = saniwalens::cli::collect_entries(&plans_dir);
+        let backups = saniwalens::cli::collect_entries(&backups_dir);
+        Ok(CleanupPayload {
+            plans: cleanup_entries_payload(plans.entries),
+            backups: cleanup_entries_payload(backups.entries),
+            skipped: plans.skipped + backups.skipped,
+        })
+    })
+    .await
+    .map_err(|err| format_gui_error("list cleanup", err))?
+}
+
+/// The `run_cleanup_keep` result: per-area kept counts plus what the sweep
+/// actually removed. Victims that vanished since the listing are ignored,
+/// never reported removed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupSweepOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub keep: usize,
+    pub kept_plans: usize,
+    pub kept_backups: usize,
+    pub removed: Vec<String>,
+    pub removed_bytes: u64,
+    pub skipped: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn sweep_outcome_busy(keep: usize) -> CleanupSweepOutcome {
+    CleanupSweepOutcome {
+        ok: false,
+        already_running: true,
+        keep,
+        kept_plans: 0,
+        kept_backups: 0,
+        removed: Vec::new(),
+        removed_bytes: 0,
+        skipped: Vec::new(),
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// Sweep both areas down to the newest `keep` entries each: snapshot, then
+/// delete — the same intent shape the CLI sweep owns. Takes the optimize
+/// slot: the sweep deletes under the same `plans/` and `backups/` an apply
+/// writes to.
+#[tauri::command]
+async fn run_cleanup_keep(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    keep: usize,
+) -> Result<CleanupSweepOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let home = env.home.map(Path::new);
+        let plans_dir = saniwalens::cli::plans_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("sweep cleanup", err))?;
+        let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("sweep cleanup", err))?;
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(sweep_outcome_busy(keep));
+        };
+        let outcome = (|| -> Result<CleanupSweepOutcome, String> {
+            let plans = saniwalens::cli::collect_entries(&plans_dir);
+            let backups = saniwalens::cli::collect_entries(&backups_dir);
+            let plans_report = saniwalens::cli::sweep_area(&plans_dir, plans.entries, keep)
+                .map_err(|err| format_gui_error("sweep cleanup", err))?;
+            let backups_report = saniwalens::cli::sweep_area(&backups_dir, backups.entries, keep)
+                .map_err(|err| format_gui_error("sweep cleanup", err))?;
+            let removed: Vec<(String, u64)> = plans_report
+                .removed
+                .iter()
+                .chain(backups_report.removed.iter())
+                .map(|entry| (entry.path.display().to_string(), entry.bytes))
+                .collect();
+            Ok(CleanupSweepOutcome {
+                ok: true,
+                already_running: false,
+                keep,
+                kept_plans: plans_report.kept,
+                kept_backups: backups_report.kept,
+                removed_bytes: removed.iter().map(|(_, bytes)| bytes).sum(),
+                removed: removed.into_iter().map(|(path, _)| path).collect(),
+                skipped: plans_report
+                    .skipped
+                    .iter()
+                    .chain(backups_report.skipped.iter())
+                    .map(|path| path.display().to_string())
+                    .collect(),
+                error: None,
+            })
+        })();
+        drop(slot);
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => CleanupSweepOutcome {
+                ok: false,
+                already_running: false,
+                keep,
+                kept_plans: 0,
+                kept_backups: 0,
+                removed: Vec::new(),
+                removed_bytes: 0,
+                skipped: Vec::new(),
+                error: Some(error),
+            },
+        };
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("sweep cleanup", err))?
+}
+
+/// Build the Tauri app and run its event loop: the nine IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -1596,6 +1770,8 @@ pub fn run() {
             reveal_store,
             run_optimize_plan,
             apply_optimize,
+            get_cleanup,
+            run_cleanup_keep,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -2517,5 +2693,124 @@ mod tests {
         let json = serde_json::to_value(&event).expect("event serializes");
         assert_eq!(json["stage"], OPTIMIZE_APPLY_STAGE);
         assert_eq!(json["message"], serde_json::Value::Null);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S3b): cleanup ----
+
+    #[test]
+    fn cleanup_entries_payload_sorts_newest_first_with_rfc3339_times() {
+        // The display order matches the sweep's keep order: newest first,
+        // ties broken by path — the sweep keeps what the listing shows.
+        use std::time::{Duration, SystemTime};
+        let older = saniwalens::cli::Entry {
+            path: PathBuf::from("/tmp/saniwalens-gui-test/plan-old.md"),
+            bytes: 3,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+        };
+        let newer = saniwalens::cli::Entry {
+            path: PathBuf::from("/tmp/saniwalens-gui-test/plan-new.md"),
+            bytes: 30,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(300),
+        };
+        let payload = cleanup_entries_payload(vec![older.clone(), newer.clone()]);
+        assert_eq!(payload.len(), 2);
+        assert_eq!(payload[0].path, newer.path.display().to_string());
+        assert_eq!(payload[0].bytes, 30);
+        assert!(
+            payload[0].modified.starts_with("1970-01-01T"),
+            "was: {}",
+            payload[0].modified
+        );
+        assert_eq!(payload[1].path, older.path.display().to_string());
+    }
+
+    #[test]
+    fn sweep_victim_choice_keeps_the_newest_generations() {
+        // The deletion-target choice the sweep IPC runs on, pinned from the
+        // GUI side: newest `keep` stay, the rest go.
+        use std::time::{Duration, SystemTime};
+        let entry = |name: &str, secs: u64| saniwalens::cli::Entry {
+            path: PathBuf::from(name),
+            bytes: name.len() as u64,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+        };
+        let (kept, victims) = saniwalens::cli::select_victims(
+            vec![entry("oldest", 1), entry("mid", 2), entry("newest", 3)],
+            2,
+        );
+        assert_eq!(kept.len(), 2);
+        assert_eq!(victims.len(), 1);
+        assert_eq!(victims[0].path, PathBuf::from("oldest"));
+    }
+
+    #[test]
+    fn plans_and_backups_share_one_state_home_between_gui_and_cli() {
+        // The safety absolute: the GUI resolves the same `plans/` and
+        // `backups/` the CLI `--apply` handoff owns. A CLI-side write lands
+        // where the GUI-side listing reads it back.
+        let state = temp_root("cleanup-share-state");
+        let home = temp_root("cleanup-share-home");
+        let plans = saniwalens::cli::plans_dir(Some(&state), Some(&home))
+            .expect("plans resolve under the synthetic home");
+        let backups = saniwalens::cli::backups_dir(Some(&state), Some(&home))
+            .expect("backups resolve under the synthetic home");
+        assert_eq!(plans.parent(), backups.parent());
+        assert_eq!(
+            plans.parent().expect("plans has a parent"),
+            state.join("saniwalens").as_path()
+        );
+
+        std::fs::create_dir_all(&plans).expect("the CLI-side write lands");
+        std::fs::write(plans.join("plan-x.md"), "plan text").expect("plan writes");
+        let listed = saniwalens::cli::collect_entries(&plans);
+        assert_eq!(listed.skipped, 0);
+        assert!(
+            listed
+                .entries
+                .iter()
+                .any(|entry| entry.path.ends_with("plan-x.md")),
+            "the GUI-side listing sees the CLI-side plan"
+        );
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sweep_round_trip_removes_only_past_keep_under_a_synthetic_home() {
+        // End to end on synthetic ground: real files list with sizes, and
+        // the sweep removes exactly past `keep` (mtime ties break by path,
+        // so the count holds either way). Real config is never touched.
+        let state = temp_root("cleanup-sweep-state");
+        let home = temp_root("cleanup-sweep-home");
+        let plans = saniwalens::cli::plans_dir(Some(&state), Some(&home)).expect("plans resolve");
+        std::fs::create_dir_all(&plans).expect("the area exists");
+        std::fs::write(plans.join("plan-a.md"), "old").expect("first writes");
+        std::fs::write(plans.join("plan-b.md"), "new!!").expect("second writes");
+
+        let report = saniwalens::cli::sweep_area(
+            &plans,
+            saniwalens::cli::collect_entries(&plans).entries,
+            1,
+        )
+        .expect("the sweep runs");
+        assert_eq!(report.kept, 1);
+        assert_eq!(report.removed.len(), 1);
+        assert!(report.skipped.is_empty());
+        let survivors: Vec<PathBuf> = std::fs::read_dir(&plans)
+            .expect("plans list")
+            .map(|entry| entry.expect("entry reads").path())
+            .collect();
+        assert_eq!(survivors.len(), 1, "exactly the oldest is gone");
+
+        // Room to spare deletes nothing.
+        let report = saniwalens::cli::sweep_area(
+            &plans,
+            saniwalens::cli::collect_entries(&plans).entries,
+            5,
+        )
+        .expect("the second sweep runs");
+        assert!(report.removed.is_empty());
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
