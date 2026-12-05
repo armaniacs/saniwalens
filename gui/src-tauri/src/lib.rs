@@ -102,11 +102,55 @@ impl Drop for AnalyzeSlot<'_> {
     }
 }
 
+/// One optimize run at a time: the same shape as the analyze guard, on its
+/// own slot. Plan creation and apply serialize on this one slot (Slice 3b):
+/// an apply racing a plan run would read a half-saved plan, and two applies
+/// would interleave their backup generations. A plain [`AtomicBool`] like
+/// the analyze side: `try_begin` wins for exactly one caller until `end`,
+/// with [`OptimizeSlot`] owning the release on drop.
+#[derive(Debug, Default)]
+pub struct OptimizeGuard(AtomicBool);
+
+impl OptimizeGuard {
+    /// Claim the single optimize slot; `true` means this caller owns it.
+    fn try_begin(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+
+    /// Release the slot.
+    fn end(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    /// Claim the slot as an RAII owner, released on drop; `None` when
+    /// another optimize run still holds it. The drop is the point: a
+    /// panicking blocking task unrolls through it and the slot never leaks.
+    fn try_slot(&self) -> Option<OptimizeSlot<'_>> {
+        self.try_begin().then_some(OptimizeSlot { flag: self })
+    }
+}
+
+/// RAII owner of the optimize slot: whatever happens between
+/// [`OptimizeGuard::try_slot`] and the end of its scope — a result or a
+/// panic unwinding through the blocking task — the `Drop` calls
+/// [`OptimizeGuard::end`], so a stranded flag can never answer every later
+/// plan or apply with a stale busy.
+struct OptimizeSlot<'a> {
+    flag: &'a OptimizeGuard,
+}
+
+impl Drop for OptimizeSlot<'_> {
+    fn drop(&mut self) {
+        self.flag.end();
+    }
+}
+
 /// State shared with the commands. Managed behind an `Arc` so the blocking
-/// task reaches the guard while the command's `State` borrow ends.
+/// task reaches the guards while the command's `State` borrow ends.
 #[derive(Debug, Default)]
 pub struct GuiState {
     analyze_running: AnalyzeGuard,
+    optimize_running: OptimizeGuard,
 }
 
 /// One frame of analyze progress on `saniwalens://progress`. `stage` is a
@@ -1131,6 +1175,51 @@ mod tests {
         assert!(outcome.already_running);
         assert!(outcome.store_path.is_empty());
         assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn optimize_guard_admits_one_and_blocks_until_released() {
+        let guard = OptimizeGuard::default();
+        assert!(guard.try_begin(), "the first caller wins the slot");
+        assert!(!guard.try_begin(), "a second caller is refused");
+        guard.end();
+        assert!(guard.try_begin(), "release hands the slot back");
+    }
+
+    #[test]
+    fn optimize_slot_releases_on_unwind_so_a_panic_cannot_strand_it() {
+        let guard = OptimizeGuard::default();
+        let panicked = std::panic::catch_unwind(|| {
+            let _slot = guard.try_slot().expect("the first caller owns the slot");
+            assert!(
+                guard.try_slot().is_none(),
+                "a second caller is refused while the slot is held"
+            );
+            // The blocking task dies mid-plan: the unwind drops `_slot`.
+            panic!("optimize exploded");
+        });
+
+        assert!(panicked.is_err(), "the panic escapes to the JoinError");
+        assert!(
+            guard.try_slot().is_some(),
+            "the unwind released the slot for the next plan or apply"
+        );
+    }
+
+    #[test]
+    fn plan_and_apply_share_the_one_optimize_slot() {
+        // plan と apply は同一スロットで直列化する: the two entries below
+        // both claim `optimize_running`, so holding the slot here refuses
+        // both — pinned at the guard level, before any IPC exists.
+        let state = GuiState::default();
+        let _slot = state
+            .optimize_running
+            .try_slot()
+            .expect("the first caller owns the optimize slot");
+        assert!(
+            state.optimize_running.try_slot().is_none(),
+            "a plan run and an apply cannot overlap"
+        );
     }
 
     #[test]
