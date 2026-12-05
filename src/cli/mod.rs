@@ -31,8 +31,12 @@ pub mod views;
 pub mod window;
 
 pub use deliver::{AdvisorLaunch, DeliveryMode, DeliveryPlan, deliver};
+// The GUI plan seam (Slice 3b, Task A S2b): the Tauri backend runs the plan
+// through `run_gui_headless_plan` and resolves `plans_dir` to feed it, so a
+// GUI plan and a CLI `--apply` plan are the same entity under `plans/`.
 use deliver::{ProcessAdvisor, delivery_mode};
 pub(crate) use deliver::{private_temp_path, write_private_file};
+pub use handoff::{GuiHeadlessPlanInputs, GuiHeadlessPlanOutput, plans_dir, run_gui_headless_plan};
 pub(crate) use report::*;
 pub(crate) use views::trend::*;
 pub(crate) use views::{

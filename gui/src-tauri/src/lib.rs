@@ -1082,9 +1082,130 @@ fn require_headless_gui(harness: &Harness) -> Result<(), String> {
     }
 }
 
-/// Build the Tauri app and run its event loop: the five IPC commands and
-/// the shared state holding the analyze guard — the window logic lives in
-/// the frontend.
+/// The `run_optimize_plan` result: the IPC surface always answers, so a
+/// failure is a `false` outcome carrying the [`format_gui_error`] wording,
+/// not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizePlanOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub plan: Option<OptimizePlanPayload>,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn plan_outcome_busy(harness: Harness) -> OptimizePlanOutcome {
+    OptimizePlanOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        plan: None,
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// Run one optimize plan for the requested (or resolved default) harness on
+/// the blocking pool: refresh the store, then run the headless pipeline
+/// through the CLI's GUI seam. Interactive harnesses are refused before
+/// anything runs. Progress reuses the shared `saniwalens://progress` event
+/// (stage vocabulary and counts-only framing land in S2c; this step emits
+/// the terminal frame every run ends with).
+#[tauri::command]
+async fn run_optimize_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+    scope: Option<String>,
+    directives: Option<Vec<String>>,
+) -> Result<OptimizePlanOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        require_headless_gui(&target)?;
+        let filter = scope_from_parts(scope.as_deref())?;
+        let directives = validate_directives_gui(directives.as_deref().unwrap_or(&[]))?;
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(plan_outcome_busy(target));
+        };
+        let emitter = EmitProgress {
+            app: emitter.clone(),
+        };
+        // The refresh runs through the same guard-then-analyze entry the
+        // `run_analyze` command uses; the seam below only ever reads.
+        let projects = projects_dir_best_effort(&db_path);
+        let outcome = match run_analyze_with_progress(&target, projects, &db_path, &emitter) {
+            Err(err) => OptimizePlanOutcome {
+                ok: false,
+                already_running: false,
+                harness: target.label(),
+                plan: None,
+                error: Some(format_gui_error("run optimize plan", err)),
+            },
+            Ok(_) => {
+                let plans =
+                    match saniwalens::cli::plans_dir(env.state_home, env.home.map(Path::new)) {
+                        Ok(plans) => plans,
+                        Err(err) => {
+                            return Ok(OptimizePlanOutcome {
+                                ok: false,
+                                already_running: false,
+                                harness: target.label(),
+                                plan: None,
+                                error: Some(format_gui_error("resolve plans dir", err)),
+                            });
+                        }
+                    };
+                let inputs = saniwalens::cli::GuiHeadlessPlanInputs {
+                    harness: target,
+                    scope: filter,
+                    language: resolved.language,
+                    directives,
+                    db_path: db_path.clone(),
+                    plans_dir: plans,
+                };
+                match saniwalens::cli::run_gui_headless_plan(&inputs, &emitter) {
+                    Ok(output) => OptimizePlanOutcome {
+                        ok: true,
+                        already_running: false,
+                        harness: target.label(),
+                        plan: Some(optimize_plan_payload(&output.plan_path, &output.parsed)),
+                        error: None,
+                    },
+                    Err(err) => OptimizePlanOutcome {
+                        ok: false,
+                        already_running: false,
+                        harness: target.label(),
+                        plan: None,
+                        error: Some(format_gui_error("run optimize plan", err)),
+                    },
+                }
+            }
+        };
+        drop(slot);
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter
+            .app
+            .emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("run optimize plan", err))?
+}
+
+/// Build the Tauri app and run its event loop: the six IPC commands and
+/// the shared state holding the analyze and optimize guards — the window
+/// logic lives in the frontend.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1095,6 +1216,7 @@ pub fn run() {
             run_analyze,
             get_view,
             reveal_store,
+            run_optimize_plan,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1751,5 +1873,43 @@ mod tests {
         assert!(proposal.path.is_none());
         assert!(!proposal.reason.is_empty());
         assert!(proposal.line > 0);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2b): the plan IPC ----
+
+    #[test]
+    fn plan_outcome_busy_marks_already_running() {
+        let outcome = plan_outcome_busy(Harness::Opencode);
+        assert!(!outcome.ok);
+        assert!(outcome.already_running);
+        assert!(outcome.plan.is_none());
+        assert_eq!(outcome.harness, "opencode");
+        assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn gui_headless_plan_fails_before_any_spawn_without_a_store() {
+        // The seam opens the store before spawning anything: a missing store
+        // fails here, so this test never needs an advisor binary.
+        use saniwalens::core::progress::NoProgress;
+        let missing = std::env::temp_dir().join("saniwalens-gui-test-no-such-store.db");
+        let _ = std::fs::remove_file(&missing);
+        let inputs = saniwalens::cli::GuiHeadlessPlanInputs {
+            harness: Harness::Opencode,
+            scope: saniwalens::core::scope::ScopeFilter::All,
+            language: saniwalens::core::optimize::AdvisorLanguage::En,
+            directives: Vec::new(),
+            db_path: missing.clone(),
+            plans_dir: std::env::temp_dir().join("saniwalens-gui-test-no-such-plans"),
+        };
+        let Err(err) = saniwalens::cli::run_gui_headless_plan(&inputs, &NoProgress) else {
+            panic!("a missing store fails before any spawn");
+        };
+        let rendered = format!("{err:#}");
+        assert!(rendered.contains("open store"), "was: {rendered}");
+        assert!(
+            rendered.contains(&missing.display().to_string()),
+            "was: {rendered}"
+        );
     }
 }
