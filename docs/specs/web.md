@@ -1,5 +1,9 @@
 # Web GUI Specification (`saniwalens web`)
 
+> **End-of-life.** This surface is frozen: no new features, critical fixes
+> only. New work goes to the CLI and the native GUI (`saniwalens-gui`).
+> See `docs/specs/2026-12-05-web-removal-design.md` for the removal plan.
+
 `saniwalens web` adds an interactive, visual, browser-based explanation and
 operation surface on top of the existing SQLite store (`architecture.md`).
 Where the CLI/TUI excels at fast terminal triage and scripting, the Web GUI
