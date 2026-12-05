@@ -1727,6 +1727,27 @@ fn sweep_outcome_busy(keep: usize) -> CleanupSweepOutcome {
     }
 }
 
+/// `frozen_mode` refusal as an outcome, mirroring the web's
+/// `POST /api/cleanup` 409 (`handle_cleanup_post`): while frozen, not even
+/// the plans/backups sweep runs. The window shows it where the sweep button
+/// already went inert.
+fn sweep_outcome_frozen(keep: usize) -> CleanupSweepOutcome {
+    CleanupSweepOutcome {
+        ok: false,
+        already_running: false,
+        keep,
+        kept_plans: 0,
+        kept_backups: 0,
+        removed: Vec::new(),
+        removed_bytes: 0,
+        skipped: Vec::new(),
+        error: Some(format_gui_error(
+            "sweep cleanup",
+            "mutations are disabled (frozen mode): refusing to sweep",
+        )),
+    }
+}
+
 /// Sweep both areas down to the newest `keep` entries each: snapshot, then
 /// delete — the same intent shape the CLI sweep owns. Takes the optimize
 /// slot: the sweep deletes under the same `plans/` and `backups/` an apply
@@ -1747,6 +1768,11 @@ async fn run_cleanup_keep(
             .map_err(|err| format_gui_error("sweep cleanup", err))?;
         let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
             .map_err(|err| format_gui_error("sweep cleanup", err))?;
+        // Frozen refuses before the slot: nothing runs, nothing is deleted.
+        // Mirrors the web's `POST /api/cleanup` 409 (`handle_cleanup_post`).
+        if gui.frozen.load(Ordering::Relaxed) {
+            return Ok(sweep_outcome_frozen(keep));
+        }
         let Some(slot) = gui.optimize_running.try_slot() else {
             return Ok(sweep_outcome_busy(keep));
         };
@@ -2904,5 +2930,17 @@ mod tests {
         let error = outcome.error.expect("a frozen refusal names itself");
         assert!(error.contains("frozen"), "was: {error}");
         assert!(error.contains("refusing to apply"), "was: {error}");
+    }
+
+    #[test]
+    fn sweep_outcome_frozen_refuses_deletes() {
+        let outcome = sweep_outcome_frozen(3);
+        assert!(!outcome.ok);
+        assert!(!outcome.already_running);
+        assert!(outcome.removed.is_empty());
+        assert_eq!(outcome.removed_bytes, 0);
+        let error = outcome.error.expect("a frozen refusal names itself");
+        assert!(error.contains("frozen"), "was: {error}");
+        assert!(error.contains("refusing to sweep"), "was: {error}");
     }
 }
