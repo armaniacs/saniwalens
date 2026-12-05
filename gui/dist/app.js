@@ -184,6 +184,23 @@ const DICTIONARIES = {
     "optimize.notice.headless": "The {harness} session is interactive and cannot run headless plans here. Use opencode, or run the CLI instead.",
     "optimize.stagePlan": "Running optimize plan...",
     "optimize.stageApply": "Applying optimize plan...",
+    "optimize.apply": "Apply selected",
+    "optimize.applying": "Applying...",
+    "optimize.selected": "{count} selected",
+    "optimize.result": "Result",
+    "optimize.applied": "Applied",
+    "optimize.generation": "Generation",
+    "optimize.generationPending": "Determined when applied",
+    "optimize.dialog.title": "Confirm apply",
+    "optimize.dialog.lead": "Apply {count} file(s)? Backups are kept per generation.",
+    "optimize.dialog.wouldApply": "Files to apply",
+    "optimize.dialog.backups": "Backups stay next to the saved plans, one directory per generation, never overwritten.",
+    "optimize.dialog.confirm": "Apply",
+    "optimize.dialog.cancel": "Cancel (keep plan)",
+    "optimize.dialog.kept": "Cancelled. The plan is kept and nothing was changed.",
+    "optimize.notice.frozen": "Frozen mode: applying is disabled.",
+    "optimize.notice.copied": "CLI command copied.",
+    "optimize.copyCli": "Copy CLI command",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -347,6 +364,23 @@ const DICTIONARIES = {
     "optimize.notice.headless": "このハーネス（{harness}）は対話式のため、ここでプランを実行できません。opencode を使うか、CLI で実行してください。",
     "optimize.stagePlan": "最適化プラン実行中...",
     "optimize.stageApply": "最適化プラン適用中...",
+    "optimize.apply": "選択を適用する",
+    "optimize.applying": "適用中...",
+    "optimize.selected": "{count} 件を選択中",
+    "optimize.result": "結果",
+    "optimize.applied": "適用済み",
+    "optimize.generation": "世代",
+    "optimize.generationPending": "適用時に確定します",
+    "optimize.dialog.title": "適用の確認",
+    "optimize.dialog.lead": "{count} 件のファイルを適用しますか。バックアップは世代ごとに残ります。",
+    "optimize.dialog.wouldApply": "適用するファイル",
+    "optimize.dialog.backups": "バックアップはプランの隣に世代ごとの場所に残り、上書きされません。",
+    "optimize.dialog.confirm": "適用する",
+    "optimize.dialog.cancel": "取り止める（プランは保持）",
+    "optimize.dialog.kept": "取り止めました。プランは保持され、何も変更されませんでした。",
+    "optimize.notice.frozen": "Frozen モードのため適用は無効です。",
+    "optimize.notice.copied": "CLI コマンドをコピーしました。",
+    "optimize.copyCli": "CLI コマンドをコピー",
   },
 };
 
@@ -557,6 +591,9 @@ let optimizeRunning = false;
 // first successful plan run. The checked applicable paths (apply side).
 let currentPlan = null;
 let selectedPaths = new Set();
+// The last successful apply outcome, kept to re-render the result on a
+// language switch (the payload itself is language-independent).
+let lastApplyOutcome = null;
 
 // --- panels ----------------------------------------------------------------
 
@@ -1511,6 +1548,7 @@ function renderOptimizePreview(plan) {
         } else {
           selectedPaths.delete(change.path);
         }
+        updateApplyState();
       });
       pick.appendChild(box);
       tr.appendChild(pick);
@@ -1577,11 +1615,16 @@ async function onOptimizePlanClick() {
     } else if (outcome.ok && outcome.plan) {
       currentPlan = outcome.plan;
       selectedPaths = new Set(outcome.plan.applicable.map((change) => change.path));
+      lastApplyOutcome = null;
+      dom.optimizeResult.replaceChildren();
+      dom.optimizeResult.hidden = true;
       renderOptimizePanel();
+      updateApplyState();
     } else {
       const message = outcome.error || t("error.unknown");
       if (isHeadlessRefusal(message)) {
         setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
+        showCliCopy(scope);
       } else {
         setOptimizeNotice(message);
       }
@@ -1593,6 +1636,216 @@ async function onOptimizePlanClick() {
     optimizeRunning = false;
     dom.optimizePlanButton.disabled = false;
     dom.optimizePlanButton.textContent = t("optimize.plan");
+    updateApplyState();
+  }
+}
+
+// --- optimize apply side (Slice 3b Task B, commit 2) ------------------------------
+//
+// Preview-to-IPC 写像は純関数 (smoke が Node で実行して pin): checked 集合に
+// ある applicable だけが item になり、proposal-only は checkbox を持たない
+// ためここに来ない。空 after_text は削除 (null body) の意味。
+function buildApplyItems(plan, selectedPaths) {
+  const wanted = new Set(selectedPaths);
+  return plan.applicable
+    .filter((change) => wanted.has(change.path))
+    .map((change) => ({
+      path: change.path,
+      expectedSha256: change.expected_sha256,
+      newBody: change.after_text === "" ? null : change.after_text,
+    }));
+}
+
+// headless 拒否時の代替 CLI 行。harness 旗は付けない (CLI が既定解決する):
+// 対話ハーネスで開いている窓への代替は opencode 既定での --apply 一手。
+function optimizeCliCommand(scope) {
+  const base = "saniwalens optimize --apply";
+  const trimmed = String(scope === null || scope === undefined ? "" : scope).trim();
+  return trimmed === "" ? base : base + " --scope " + trimmed;
+}
+
+// The apply button is inert while frozen (MetaPayload.frozen, read at
+// refreshMeta): the backend refuses at its own entry too, so the bit is
+// doubled. Frozen never touches the plan side — reading stays allowed.
+function updateApplyState() {
+  const frozen = lastMeta !== null && lastMeta.frozen === true;
+  const ready = currentPlan !== null && selectedPaths.size > 0 && !optimizeRunning;
+  dom.optimizeApplyButton.disabled = frozen || !ready;
+  if (frozen && showingOptimize) {
+    setOptimizeNotice(t("optimize.notice.frozen"));
+  } else if (dom.optimizeNotice.textContent === t("optimize.notice.frozen")) {
+    setOptimizeNotice(null);
+  }
+}
+
+let lastCliCommand = "";
+
+function showCliCopy(scope) {
+  lastCliCommand = optimizeCliCommand(scope);
+  dom.optimizeCliCommand.textContent = lastCliCommand;
+  dom.optimizeCliCommand.hidden = false;
+  dom.optimizeCopyCliButton.hidden = false;
+}
+
+async function onOptimizeCopyCliClick() {
+  try {
+    await navigator.clipboard.writeText(lastCliCommand);
+    setOptimizeNotice(t("optimize.notice.copied"));
+  } catch {
+    // Clipboard can refuse without a gesture history: the command text sits
+    // right above the button, so the wording itself is the fallback.
+    setOptimizeNotice(lastCliCommand);
+  }
+}
+
+let dialogOpen = false;
+
+function openOptimizeDialog(wouldApply) {
+  dom.optimizeDialogPaths.replaceChildren();
+  for (const path of wouldApply) {
+    dom.optimizeDialogPaths.appendChild(el("li", null, path));
+  }
+  dom.optimizeDialogLead.textContent = t("optimize.dialog.lead", { count: wouldApply.length });
+  dom.optimizeDialogGeneration.textContent =
+    t("optimize.generation") + ": " + t("optimize.generationPending");
+  dialogOpen = true;
+  dom.optimizeDialogOverlay.hidden = false;
+  // Initial focus lands on cancel: the destructive choice is never the
+  // default tab stop on open.
+  dom.optimizeDialogCancel.focus();
+}
+
+function closeOptimizeDialog() {
+  dialogOpen = false;
+  dom.optimizeDialogOverlay.hidden = true;
+}
+
+function onOptimizeDialogCancel() {
+  // Cancel keeps the plan and changes nothing (the backend's Aborted folds
+  // before any slot, write, or generation): the wording and the code agree.
+  closeOptimizeDialog();
+  setOptimizeNotice(t("optimize.dialog.kept"));
+}
+
+function renderOptimizeResult(outcome) {
+  dom.optimizeResult.replaceChildren();
+  const box = section("optimize.result", [
+    cardRow([[t("optimize.applied"), outcome.applied.length]]),
+  ]);
+  if (outcome.applied.length > 0) {
+    box.appendChild(dataTable(
+      [{ label: t("head.path"), wrap: true }],
+      outcome.applied.map((path) => [path]),
+    ));
+  }
+  const generation = el("p", "table-note mono", t("optimize.generation") + ": " + outcome.generation);
+  generation.id = "optimize-generation";
+  box.appendChild(generation);
+  dom.optimizeResult.appendChild(box);
+  dom.optimizeResult.hidden = false;
+}
+
+// Apply runs the validated ladder: dry-run first (confirmed, no writes) to
+// surface the would-apply list into the inline dialog, then the real apply
+// on confirm only. Cancel never reaches the IPC.
+async function onOptimizeApplyClick() {
+  if (optimizeRunning || !currentPlan) return;
+  const items = buildApplyItems(currentPlan, Array.from(selectedPaths));
+  if (items.length === 0) {
+    setOptimizeNotice(t("optimize.selected", { count: 0 }));
+    return;
+  }
+  optimizeRunning = true;
+  dom.optimizeApplyButton.disabled = true;
+  dom.optimizeApplyButton.textContent = t("optimize.applying");
+  setOptimizeNotice(null);
+  updateApplyState();
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const scope = dom.scopeInput.value.trim();
+    const preview = await invoke("apply_optimize", {
+      harness: harness || undefined,
+      items,
+      confirmed: true,
+      dryRun: true,
+    });
+    if (preview.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (!preview.ok) {
+      const message = preview.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: preview.harness || harness }));
+        showCliCopy(scope);
+      } else {
+        setOptimizeNotice(message);
+      }
+    } else {
+      openOptimizeDialog(preview.applied);
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizeApplyButton.textContent = t("optimize.apply");
+    updateApplyState();
+  }
+}
+
+async function onOptimizeDialogConfirm() {
+  if (optimizeRunning || !currentPlan) {
+    closeOptimizeDialog();
+    return;
+  }
+  const items = buildApplyItems(currentPlan, Array.from(selectedPaths));
+  optimizeRunning = true;
+  dom.optimizeApplyButton.disabled = true;
+  dom.optimizeApplyButton.textContent = t("optimize.applying");
+  closeOptimizeDialog();
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const outcome = await invoke("apply_optimize", {
+      harness: harness || undefined,
+      items,
+      confirmed: true,
+      dryRun: false,
+    });
+    if (outcome.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (outcome.ok) {
+      lastApplyOutcome = outcome;
+      renderOptimizeResult(outcome);
+      setOptimizeNotice(null);
+    } else {
+      const message = outcome.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
+        showCliCopy(dom.scopeInput.value.trim());
+      } else {
+        setOptimizeNotice(message);
+      }
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizeApplyButton.textContent = t("optimize.apply");
+    updateApplyState();
   }
 }
 
@@ -1667,6 +1920,7 @@ async function refreshMeta() {
   try {
     lastMeta = await invoke("get_meta");
     renderStoreStatus();
+    updateApplyState();
   } catch {
     // The view already refreshed its own counts; meta is supplementary here.
   }
@@ -1711,7 +1965,10 @@ function bindEvents() {
     button.addEventListener("click", () => {
       if (button.dataset.lang === lang) return;
       setLang(button.dataset.lang);
-      if (showingOptimize) renderOptimizePanel();
+      if (showingOptimize) {
+        renderOptimizePanel();
+        if (lastApplyOutcome) renderOptimizeResult(lastApplyOutcome);
+      }
       loadCurrentView();
     });
   }
@@ -1719,6 +1976,18 @@ function bindEvents() {
   dom.optimizeOpenButton.addEventListener("click", showOptimize);
   dom.optimizeBackButton.addEventListener("click", returnToViews);
   dom.optimizePlanButton.addEventListener("click", onOptimizePlanClick);
+  dom.optimizeApplyButton.addEventListener("click", onOptimizeApplyClick);
+  dom.optimizeCopyCliButton.addEventListener("click", onOptimizeCopyCliClick);
+  dom.optimizeDialogCancel.addEventListener("click", onOptimizeDialogCancel);
+  dom.optimizeDialogConfirm.addEventListener("click", onOptimizeDialogConfirm);
+  dom.optimizeDialogOverlay.addEventListener("keydown", (event) => {
+    // The inline dialog cancels on Escape like a native one; focus is
+    // already on cancel, so Enter there takes the same path.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onOptimizeDialogCancel();
+    }
+  });
   dom.rootPickButton.addEventListener("click", onPickRootClick);
   dom.rootResetButton.addEventListener("click", onResetRootClick);
   dom.revealButton.addEventListener("click", onRevealClick);
@@ -1768,6 +2037,16 @@ async function boot() {
   dom.optimizeNotice = byId("optimize-notice");
   dom.optimizeBriefing = byId("optimize-briefing");
   dom.optimizePreview = byId("optimize-preview");
+  dom.optimizeApplyButton = byId("optimize-apply-button");
+  dom.optimizeCopyCliButton = byId("optimize-copy-cli-button");
+  dom.optimizeCliCommand = byId("optimize-cli-command");
+  dom.optimizeResult = byId("optimize-result");
+  dom.optimizeDialogOverlay = byId("optimize-dialog-overlay");
+  dom.optimizeDialogLead = byId("optimize-dialog-lead");
+  dom.optimizeDialogPaths = byId("optimize-dialog-paths");
+  dom.optimizeDialogGeneration = byId("optimize-dialog-generation");
+  dom.optimizeDialogCancel = byId("optimize-dialog-cancel");
+  dom.optimizeDialogConfirm = byId("optimize-dialog-confirm");
   dom.errorPanel = byId("error-panel");
   dom.errorMessage = byId("error-message");
   dom.emptyPanel = byId("empty-panel");
