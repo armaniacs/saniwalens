@@ -11,6 +11,7 @@
 //! [`format_gui_error`] helper; OS-specific behavior sits behind
 //! `#[cfg(target_os = ...)]`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1106,12 +1107,66 @@ fn plan_outcome_busy(harness: Harness) -> OptimizePlanOutcome {
     }
 }
 
+// ---- Slice 3b Task A, Subtask S2c: the optimize progress vocabulary ----
+//
+// The optimize runs report on the shared `saniwalens://progress` event — no
+// new event type, no new `Stage` variant: one stage name per mutation kind
+// (`optimize-plan` for a plan run, `optimize-apply` for an apply), with the
+// counts riding the existing `done` / `total` / `message` contract. The
+// window tells a plan run from an analyze (or an apply) by the stage string
+// alone, exactly as it already does for `prepare` / `read` / `done`.
+
+/// The plan run's stage on the shared progress event.
+pub const OPTIMIZE_PLAN_STAGE: &str = "optimize-plan";
+
+/// The apply run's stage on the shared progress event (wired in S3).
+pub const OPTIMIZE_APPLY_STAGE: &str = "optimize-apply";
+
+/// Drop any message from a progress report before it reaches the window: the
+/// optimize path's contract is counts-only. Structural — there is no channel
+/// for a body, so file contents and tokens cannot ride the event even if a
+/// pipeline report ever attached one.
+fn strip_progress_detail(update: ProgressUpdate) -> ProgressUpdate {
+    ProgressUpdate {
+        detail: None,
+        ..update
+    }
+}
+
+/// The counts-only sink for the optimize runs: every report becomes the
+/// run's own stage frame with a running count, through
+/// [`strip_progress_detail`]. `Cell` because [`ProgressSink::report`] takes
+/// `&self` and the blocking task owns the sink alone.
+struct CountsOnlyProgress {
+    app: tauri::AppHandle,
+    stage: &'static str,
+    seen: Cell<usize>,
+}
+
+impl ProgressSink for CountsOnlyProgress {
+    fn report(&self, update: ProgressUpdate) {
+        let base = strip_progress_detail(update);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let _ = self.app.emit(
+            PROGRESS_EVENT,
+            ProgressEvent {
+                stage: self.stage,
+                done: Some(seen),
+                total: base.total,
+                message: None,
+            },
+        );
+    }
+}
+
 /// Run one optimize plan for the requested (or resolved default) harness on
 /// the blocking pool: refresh the store, then run the headless pipeline
 /// through the CLI's GUI seam. Interactive harnesses are refused before
-/// anything runs. Progress reuses the shared `saniwalens://progress` event
-/// (stage vocabulary and counts-only framing land in S2c; this step emits
-/// the terminal frame every run ends with).
+/// anything runs. Progress reuses the shared `saniwalens://progress` event:
+/// `optimize-plan` stage frames with running counts (never bodies) while the
+/// seam reports, plus the terminal `done` / `failed` frame every run ends
+/// with.
 #[tauri::command]
 async fn run_optimize_plan(
     app: tauri::AppHandle,
@@ -1174,7 +1229,14 @@ async fn run_optimize_plan(
                     db_path: db_path.clone(),
                     plans_dir: plans,
                 };
-                match saniwalens::cli::run_gui_headless_plan(&inputs, &emitter) {
+                // Counts-only: the window sees `optimize-plan` frames with
+                // running counts, never the pipeline's messages.
+                let progress = CountsOnlyProgress {
+                    app: emitter.app.clone(),
+                    stage: OPTIMIZE_PLAN_STAGE,
+                    seen: Cell::new(0),
+                };
+                match saniwalens::cli::run_gui_headless_plan(&inputs, &progress) {
                     Ok(output) => OptimizePlanOutcome {
                         ok: true,
                         already_running: false,
@@ -1886,7 +1948,6 @@ mod tests {
         assert_eq!(outcome.harness, "opencode");
         assert!(outcome.error.is_some());
     }
-
     #[test]
     fn gui_headless_plan_fails_before_any_spawn_without_a_store() {
         // The seam opens the store before spawning anything: a missing store
@@ -1911,5 +1972,50 @@ mod tests {
             rendered.contains(&missing.display().to_string()),
             "was: {rendered}"
         );
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2c): progress ----
+
+    #[test]
+    fn strip_progress_detail_drops_bodies_and_keeps_counts() {
+        // The counts-only contract, pinned at the pure core: a report
+        // carrying a body leaves the strip without one, counts intact.
+        let secret = "SECRET_BODY_9f31-never-on-the-wire";
+        let stripped = strip_progress_detail(
+            ProgressUpdate::counted(Stage::Advisor, 3, 9).with_detail(secret),
+        );
+        assert_eq!(stripped.done, Some(3));
+        assert_eq!(stripped.total, Some(9));
+        assert!(stripped.detail.is_none(), "the body is gone");
+    }
+
+    #[test]
+    fn optimize_stage_vocabulary_is_distinct_from_analyze_stages() {
+        // The window tells runs apart by stage string alone, so the optimize
+        // names must collide with neither each other nor any analyze stage.
+        assert_ne!(OPTIMIZE_PLAN_STAGE, OPTIMIZE_APPLY_STAGE);
+        for stage in Stage::ALL {
+            assert_ne!(OPTIMIZE_PLAN_STAGE, stage.wire_name());
+            assert_ne!(OPTIMIZE_APPLY_STAGE, stage.wire_name());
+        }
+    }
+
+    #[test]
+    fn progress_event_reuse_carries_counts_without_new_types() {
+        // No new event type: the existing envelope carries the optimize
+        // frame — stage, counts, and a null message — with no other field
+        // a body could hide in.
+        let event = ProgressEvent {
+            stage: OPTIMIZE_PLAN_STAGE,
+            done: Some(2),
+            total: None,
+            message: None,
+        };
+        let json = serde_json::to_value(&event).expect("event serializes");
+        let frame = json.as_object().expect("the frame is an object");
+        assert_eq!(frame.len(), 4, "the envelope gains no field: {frame:?}");
+        assert_eq!(frame["stage"], OPTIMIZE_PLAN_STAGE);
+        assert_eq!(frame["done"], 2);
+        assert_eq!(frame["message"], serde_json::Value::Null);
     }
 }
