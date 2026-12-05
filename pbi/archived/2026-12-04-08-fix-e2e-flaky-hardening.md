@@ -71,19 +71,22 @@ Scenario: flaky 判断が再現する
 
 ## 受け入れ基準
 
-- [ ] `e2e/helpers/server.ts` の起動待機が見直される（timeout 延長、
+- [x] `e2e/helpers/server.ts` の起動待機が見直される（timeout 延長、
   リトライ付き待機、またはその両方）。値は定数として明記し、
-  場当たりの `sleep` を足さない（証拠: diff）
-- [ ] 失敗時の証跡が強化される（stderr 全体または有意な範囲の保全、
-  もしくは既存 artifact で十分との判断記録）（証拠: diff または報告）
-- [ ] `e2e-summary` の junit 集計で flaky（リトライ通過）件数が
+  場当たりの `sleep` を足さない（証拠: d8f462a。LAUNCH 30s＋READY 20s
+  定数化、上限 50s 明示。helper 内リトライなし）
+- [x] 失敗時の証跡が強化される（stderr 全体または有意な範囲の保全、
+  もしくは既存 artifact で十分との判断記録）（証拠: d8f462a。
+  500→4000 文字の stderrTail() 統一）
+- [x] `e2e-summary` の junit 集計で flaky（リトライ通過）件数が
   読み取れる。集計を変えない場合は現行の読み方を報告に記す
-  （証拠: diff または報告）
-- [ ] 修正後に e2e を 3 回走らせ、結果（緑率と失敗時の artifact）を
+  （証拠: 報告。includeRetries:true のため変更なし＋合成 fixture 実読確認）
+- [x] 修正後に e2e を 3 回走らせ、結果（緑率と失敗時の artifact）を
   報告に記録する。3/3 緑でなくても、切り分け可能な証跡があれば完了と
-  する（証拠: 報告の該当行）
-- [ ] web 資産の変更なし（GUI 由来の差分のみ）を確認する
-  （証拠: `git diff --stat` の要約）
+  する（証拠: PR #52 の CI。run 47528296296 の e2e 3 走行 3/3 緑
+  = 8m19s / 11m39s / 9m12s）
+- [x] web 資産の変更なし（GUI 由来の差分のみ）を確認する
+  （証拠: server.ts のみ+25/-5、package-lock 不変）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -156,8 +159,8 @@ gh run view 47324033269 --repo armaniacs/saniwalens --log-failed | tail -20  # �
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが実行証拠（3 回走行の記録を含む）として担保されている
-- [ ] e2e 3 回走行の緑率と artifact が報告に記録されている
-- [ ] コードレビュー完了（タスクレビュー 1 回で可）
-- [ ] CP932 スキャン clean
-- [ ] backlog 00 の順位表に本 PBI の行を追加し、状態を完了へ更新済み
+- [x] 全 BDD シナリオが実行証拠（3 回走行の記録を含む）として担保されている
+- [x] e2e 3 回走行の緑率と artifact が報告に記録されている
+- [x] コードレビュー完了（タスクレビュー 1 回で可）
+- [x] CP932 スキャン clean
+- [x] backlog 00 の順位表に本 PBI の行を追加し、状態を完了へ更新済み
