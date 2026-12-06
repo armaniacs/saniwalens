@@ -22,17 +22,11 @@ All commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## Allowed types
 
-| type       | When to use                                              |
-| ---------- | -------------------------------------------------------- |
-| `feat`     | New user- or developer-facing capability                 |
-| `fix`      | Bug fix                                                   |
-| `refactor` | Internal change that does not alter behavior             |
-| `perf`     | Performance improvement                                  |
-| `test`     | Test-only changes                                        |
-| `docs`     | Docs-only changes (`SPEC.md`, `AGENTS.md`, comments)     |
-| `build`    | Build system or dependency changes (`Cargo.toml`)        |
-| `ci`       | CI configuration changes                                 |
-| `chore`    | Anything else (config, ignore files, housekeeping)       |
+Single source of truth is `ALLOWED_TYPES` in
+`.github/scripts/commit_title_lint.py` (mirrored by the `PR title
+convention` CI check) — `feat`, `fix`, `refactor`, `perf`, `test`,
+`docs`, `build`, `ci`, `chore`. Do not restate the list here; update the
+script and this pointer stays correct.
 
 ## Scope convention
 
