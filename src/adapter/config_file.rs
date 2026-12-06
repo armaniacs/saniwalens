@@ -7,11 +7,14 @@
 //! Resolution is pure over the loaded file so it is unit-testable; reading
 //! the file from disk is a thin shell around it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+
+use crate::adapter::harness::Harness;
+use crate::core::optimize::AdvisorLanguage;
 
 /// The whole file. Every field is optional.
 #[derive(Debug, Default, Deserialize)]
@@ -146,6 +149,148 @@ pub fn profile_name_is_valid(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// One validated config change: the fields `POST /api/config` and
+/// `saniwalens config --set` both accept. Every field is optional; `None`
+/// leaves the file's value alone. `profiles` upserts each entry, so an
+/// empty map still counts as touched (the web endpoint's rule), while a
+/// `None` map leaves profiles alone.
+#[derive(Debug, Default)]
+pub(crate) struct ConfigUpdate {
+    pub default_harness: Option<String>,
+    pub language: Option<String>,
+    pub profiles: Option<BTreeMap<String, String>>,
+}
+
+/// Why a config change was refused: the single wording source both the web
+/// endpoint's error codes and the CLI's stderr render from, so the two
+/// surfaces can never drift apart. The messages stay byte-identical to what
+/// `POST /api/config` has always returned (the web tests pin them).
+#[derive(Debug, PartialEq)]
+pub(crate) enum ConfigUpdateError {
+    UnknownHarness {
+        harness: String,
+        profile: Option<String>,
+    },
+    UnknownLanguage {
+        language: String,
+    },
+    InvalidProfileName {
+        name: String,
+    },
+}
+
+impl ConfigUpdateError {
+    /// The web endpoint's error code for this refusal; the CLI renders the
+    /// message and fails the invocation instead.
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownHarness { .. } => "invalid_harness",
+            Self::UnknownLanguage { .. } => "invalid_language",
+            Self::InvalidProfileName { .. } => "invalid_profile",
+        }
+    }
+}
+
+impl std::fmt::Display for ConfigUpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownHarness {
+                harness,
+                profile: None,
+            } => write!(f, "unknown harness '{harness}' ({})", Harness::label_list()),
+            Self::UnknownHarness {
+                harness,
+                profile: Some(name),
+            } => write!(
+                f,
+                "unknown harness '{harness}' for profile '{name}' ({})",
+                Harness::label_list()
+            ),
+            Self::UnknownLanguage { language } => write!(
+                f,
+                "unknown language '{language}' ({})",
+                AdvisorLanguage::label_list()
+            ),
+            Self::InvalidProfileName { name } => write!(
+                f,
+                "invalid profile name '{name}': use ASCII alphanumerics, '-' or '_' only"
+            ),
+        }
+    }
+}
+
+/// Check every supplied value against the vocabulary the file parses: the
+/// single validation both save paths run before touching the disk.
+pub(crate) fn validate_config_update(update: &ConfigUpdate) -> Result<(), ConfigUpdateError> {
+    if let Some(harness) = &update.default_harness
+        && Harness::parse(harness).is_none()
+    {
+        return Err(ConfigUpdateError::UnknownHarness {
+            harness: harness.clone(),
+            profile: None,
+        });
+    }
+    if let Some(language) = &update.language
+        && AdvisorLanguage::parse(language).is_none()
+    {
+        return Err(ConfigUpdateError::UnknownLanguage {
+            language: language.clone(),
+        });
+    }
+    if let Some(profiles) = &update.profiles {
+        for (name, harness) in profiles {
+            if !profile_name_is_valid(name) {
+                return Err(ConfigUpdateError::InvalidProfileName { name: name.clone() });
+            }
+            if Harness::parse(harness).is_none() {
+                return Err(ConfigUpdateError::UnknownHarness {
+                    harness: harness.clone(),
+                    profile: Some(name.clone()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate `update`, upsert each supplied field onto the bytes on disk, and
+/// atomically persist — the one save path the web endpoint and the CLI
+/// share, so neither duplicates the validation wording nor the
+/// line-preserving upsert. Returns the re-loaded file. An untouched update
+/// writes nothing (the web endpoint's touched rule); comments, unknown keys,
+/// line endings, and file permissions keep the `write_config_file_atomically`
+/// contract.
+pub(crate) fn apply_config_update(
+    path: &Path,
+    update: &ConfigUpdate,
+) -> Result<Option<FileConfig>> {
+    validate_config_update(update).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let existing = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let touched =
+        update.default_harness.is_some() || update.language.is_some() || update.profiles.is_some();
+    if touched {
+        let mut rendered = existing.clone();
+        if let Some(harness) = &update.default_harness {
+            rendered = Some(render_default_harness(rendered.as_deref(), harness));
+        }
+        if let Some(language) = &update.language {
+            rendered = Some(render_language(rendered.as_deref(), language));
+        }
+        if let Some(profiles) = &update.profiles {
+            for (name, harness) in profiles {
+                rendered = Some(render_profile(rendered.as_deref(), name, harness));
+            }
+        }
+        let text = rendered.unwrap_or_default();
+        write_config_file_atomically(path, &text)?;
+    }
+    load(path)
 }
 
 /// The comment line a freshly created config starts with. Both save paths
@@ -973,5 +1118,141 @@ db = "work.db"
             (0..4).any(|i| final_text == format!("language = \"v{i}\"\n")),
             "the final file is exactly one saved text: {final_text:?}"
         );
+    }
+
+    fn update_with(
+        default_harness: Option<&str>,
+        language: Option<&str>,
+        profiles: Option<BTreeMap<String, String>>,
+    ) -> ConfigUpdate {
+        ConfigUpdate {
+            default_harness: default_harness.map(str::to_string),
+            language: language.map(str::to_string),
+            profiles,
+        }
+    }
+
+    #[test]
+    fn shared_validation_rejects_every_field_with_the_web_wording() {
+        // BDD: the web `POST /api/config` and `saniwalens config --set`
+        // refuse the same inputs with the same words — one `Display` both
+        // surfaces render. The web tests pin the codes; these pin the text.
+        for (update, code, message) in [
+            (
+                update_with(Some("borg"), None, None),
+                "invalid_harness",
+                "unknown harness 'borg' (claude | opencode | kilocode)",
+            ),
+            (
+                update_with(Some(""), None, None),
+                "invalid_harness",
+                "unknown harness '' (claude | opencode | kilocode)",
+            ),
+            (
+                update_with(None, Some("fr"), None),
+                "invalid_language",
+                "unknown language 'fr' (en | ja)",
+            ),
+            (
+                update_with(None, Some("EN"), None),
+                "invalid_language",
+                "unknown language 'EN' (en | ja)",
+            ),
+            (
+                update_with(
+                    None,
+                    None,
+                    Some(BTreeMap::from([(
+                        "bad name".to_string(),
+                        "claude".to_string(),
+                    )])),
+                ),
+                "invalid_profile",
+                "invalid profile name 'bad name': use ASCII alphanumerics, '-' or '_' only",
+            ),
+            (
+                update_with(
+                    None,
+                    None,
+                    Some(BTreeMap::from([("work".to_string(), "borg".to_string())])),
+                ),
+                "invalid_harness",
+                "unknown harness 'borg' for profile 'work' (claude | opencode | kilocode)",
+            ),
+        ] {
+            let error = validate_config_update(&update).unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn shared_apply_validates_before_touching_the_disk() {
+        // BDD: a refused write leaves no config file behind — the same
+        // guarantee the web test asserts for `POST /api/config`.
+        let fix = SaveFixture::new("apply-refused");
+        let error =
+            apply_config_update(&fix.path, &update_with(Some("borg"), None, None)).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown harness 'borg'"),
+            "unexpected: {error}"
+        );
+        assert!(!fix.path.exists());
+    }
+
+    #[test]
+    fn shared_apply_upserts_without_touching_comments_or_unknown_keys() {
+        // BDD: a save rewrites values but never the user's prose — comments,
+        // unknown keys, and sibling sections survive byte-identical.
+        let fix = SaveFixture::new("apply-upsert");
+        std::fs::create_dir_all(fix.parent()).unwrap();
+        std::fs::write(
+            &fix.path,
+            "# my config\nunknown_key = true\ndefault_harness = \"claude\"\n\n[profiles.work]\nharness = \"claude\"\n",
+        )
+        .unwrap();
+        let reloaded = apply_config_update(
+            &fix.path,
+            &update_with(
+                Some("kilocode"),
+                Some("ja"),
+                Some(BTreeMap::from([(
+                    "play".to_string(),
+                    "opencode".to_string(),
+                )])),
+            ),
+        )
+        .unwrap()
+        .expect("an existing file reloads");
+        let text = std::fs::read_to_string(&fix.path).unwrap();
+        assert!(text.contains("# my config"), "comments survive: {text:?}");
+        assert!(
+            text.contains("unknown_key = true"),
+            "unknown keys survive: {text:?}"
+        );
+        assert!(
+            text.contains("default_harness = \"kilocode\""),
+            "value upserted: {text:?}"
+        );
+        assert!(
+            text.contains("language = \"ja\""),
+            "value inserted: {text:?}"
+        );
+        assert!(
+            text.contains("[profiles.play]"),
+            "new profile appended: {text:?}"
+        );
+        assert_eq!(reloaded.default_harness.as_deref(), Some("kilocode"));
+        assert_eq!(reloaded.language.as_deref(), Some("ja"));
+    }
+
+    #[test]
+    fn shared_apply_leaves_an_untouched_update_unwritten() {
+        // BDD: a read-only pass writes nothing — the web endpoint's touched
+        // rule, so `GET`-equivalent traffic never churns the file.
+        let fix = SaveFixture::new("apply-untouched");
+        let reloaded = apply_config_update(&fix.path, &update_with(None, None, None)).unwrap();
+        assert!(reloaded.is_none());
+        assert!(!fix.path.exists());
     }
 }

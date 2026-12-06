@@ -22,6 +22,7 @@ use crate::session_env::{
 use crate::store::{OpenMode, Store};
 
 pub(crate) mod cleanup;
+pub(crate) mod config;
 pub(crate) mod deliver;
 pub(crate) mod handoff;
 pub(crate) mod headless;
@@ -311,6 +312,20 @@ enum Command {
         #[command(flatten)]
         format: FormatArgs,
     },
+    /// Read or rewrite the tool's own config file (`config.toml`): with no
+    /// `--set` it prints the file, with `--set` it validates and persists
+    /// through the same path the web `POST /api/config` uses.
+    /// See `docs/specs/cli.md`.
+    Config {
+        /// Write KEY=VALUE pairs: `default_harness`, `language`, or
+        /// `profile.<name>` (each a harness). Repeatable; with no `--set`
+        /// the command only reads.
+        #[arg(long = "set")]
+        set: Vec<String>,
+        /// Output format: table | markdown | json.
+        #[command(flatten)]
+        format: FormatArgs,
+    },
     /// Interactive local Web dashboard (visual health check, overhead, and
     /// catalog x usage explorer). Binds strictly to 127.0.0.1.
     /// In development: screens and options may change between releases.
@@ -574,6 +589,10 @@ pub fn run() -> Result<()> {
         Command::Cleanup { list, keep, format } => {
             let fmt = parse_format(format.as_deref())?;
             cleanup::run_cleanup(&env, list, keep, fmt)
+        }
+        Command::Config { set, format } => {
+            let fmt = parse_format(format.as_deref())?;
+            config::run_config(&env, set, fmt)
         }
         Command::Tui => {
             if !views::guide::terminal_available() {

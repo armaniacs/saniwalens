@@ -761,3 +761,29 @@ the shared `table | markdown | json`; the JSON machine contract is
 The default of 10 generations per area is a starting proposal: a handoff run is
 manual and infrequent, so 10 covers weeks of iterations while bounding the
 secret-bearing files. Tightening it is a review call.
+
+## `config` ― read and rewrite the tool's own config file
+
+`saniwalens config` reads `config.toml` (no flags) or rewrites it (`--set`),
+for scripts and for surfaces the browser-based web editor cannot serve
+(`cli/config.rs`). It needs no store and opens none. `--format` is the shared
+`table | markdown | json`; the JSON machine contract is the web
+`GET /api/config` response struct serialized, so the CLI and the endpoint
+carry the same keys (`exists`, `path`, `default_harness`, `language`,
+`profiles`, `resolved_default_harness`, `resolved_language`,
+`language_source`).
+
+- **Read** (no `--set`): prints the file's own values plus what the file alone
+  resolves to. Absent file values read `(unset)`; a missing file still prints
+  its would-be path with `exists` false.
+- **Write** (`--set KEY=VALUE`, repeatable): keys are `default_harness`,
+  `language`, or `profile.<name>` (each a harness). Every value is validated
+  before anything is written, through the one path
+  (`config_file::apply_config_update`) the web `POST /api/config` uses — the
+  refusal wording is shared, never paraphrased — and the write is the same
+  byte-preserving line upsert, so comments, unknown keys, line endings, and
+  file permissions keep their contract. After a write the command prints the
+  resulting config, like the endpoint returns it.
+- **Order.** Values validate before the file is located (a typo fails on its
+  own, identical to the endpoint's invalid-before-unavailable order); an
+  untouched `--set`-less run writes nothing.
