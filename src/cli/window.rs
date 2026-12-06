@@ -827,6 +827,7 @@ mod tests {
             | Command::Optimize { .. }
             | Command::Cleanup { .. }
             | Command::Config { .. }
+            | Command::Export { .. }
             | Command::Tui
             | Command::Web(..) => {
                 unreachable!("the whole-history commands take no period flags")

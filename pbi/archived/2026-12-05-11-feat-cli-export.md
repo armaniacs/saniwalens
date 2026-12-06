@@ -41,11 +41,22 @@ Scenario: 自動化できる
 
 ## 受け入れ基準
 
-- [ ] export（redaction バンドル）の CLI サブコマンドがある。実体は
+- [x] export（redaction バンドル）の CLI サブコマンドがある。実体は
   web と同一の lib 経路（ロジック複製なし）
-- [ ] web の export と出力一致のテストがある
-- [ ] `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  - 証拠: `saniwalens export [--db] [--format]` を新設。5 ビューは web
+    endpoint と同じ builder（sessions/overhead/waste/inventory/failures、
+    全期間・全層）で組み立て。Step 0 の結果 `deliver.rs` は optimize の
+    advisor-launch seam であり export 経路ではないため、新規 `cli/export.rs`
+    に集約（web JS は PBI 17 で削除される方針のため重複は残らない）
+- [x] web の export と出力一致のテストがある
+  - 証拠: `redact()`/`shareableProjectName()` の JS 政策を port し、
+    e2e の seed 形状（synth-alpha、folded slug、long hex、URL 等）で pin。
+    実ストア試験で home 階層・URL の非漏洩と共有形テールの残存を確認。
+    `tests/cli_export.rs` 2 件＋単体 4 件
+- [x] `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
   `cargo test` が green（証拠: 実行結果）
+  - 証拠: fmt clean、workspace test 全緑（lib 1176 件含む、51 suite）、
+    clippy No issues found、cargo deny check ok
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -97,7 +108,7 @@ ls e2e/tests/10-export-redaction.spec.ts        # web e2e の期待値参照
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `cargo fmt --check` / `cargo clippy` / `cargo test` が green
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `cargo fmt --check` / `cargo clippy` / `cargo test` が green
 - [ ] コードレビュー完了
-- [ ] `docs/specs/cli.md` に新コマンドの契約を追記済み
+- [x] `docs/specs/cli.md` に新コマンドの契約を追記済み
