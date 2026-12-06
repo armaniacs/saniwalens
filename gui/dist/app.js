@@ -167,6 +167,57 @@ const DICTIONARIES = {
     "head.candidate": "Candidate",
     "head.example": "Example",
     "head.from": "From",
+    "optimize.open": "Optimize...",
+    "optimize.title": "Optimize",
+    "optimize.directives": "Directives (one per line)",
+    "optimize.directivesPlaceholder": "e.g. keep skills enabled",
+    "optimize.plan": "Run plan",
+    "optimize.planning": "Planning...",
+    "optimize.back": "Back to views",
+    "optimize.briefing": "Briefing",
+    "optimize.previewApplicable": "Applicable changes",
+    "optimize.previewProposal": "Proposal only (not applied)",
+    "optimize.emptyPlan": "Run a plan to preview applicable changes and proposals here.",
+    "optimize.planPath": "Plan",
+    "optimize.none": "None",
+    "optimize.notice.busy": "An optimize run is already running.",
+    "optimize.notice.headless": "The {harness} session is interactive and cannot run headless plans here. Use opencode, or run the CLI instead.",
+    "optimize.stagePlan": "Running optimize plan...",
+    "optimize.stageApply": "Applying optimize plan...",
+    "optimize.apply": "Apply selected",
+    "optimize.applying": "Applying...",
+    "optimize.selected": "{count} selected",
+    "optimize.result": "Result",
+    "optimize.applied": "Applied",
+    "optimize.generation": "Generation",
+    "optimize.generationPending": "Determined when applied",
+    "optimize.dialog.title": "Confirm apply",
+    "optimize.dialog.lead": "Apply {count} file(s)? Backups are kept per generation.",
+    "optimize.dialog.wouldApply": "Files to apply",
+    "optimize.dialog.backups": "Backups stay next to the saved plans, one directory per generation, never overwritten.",
+    "optimize.dialog.confirm": "Apply",
+    "optimize.dialog.cancel": "Cancel (keep plan)",
+    "optimize.dialog.kept": "Cancelled. The plan is kept and nothing was changed.",
+    "optimize.notice.frozen": "Frozen mode: applying is disabled.",
+    "optimize.notice.copied": "CLI command copied.",
+    "optimize.copyCli": "Copy CLI command",
+    "cleanup.open": "Cleanup...",
+    "cleanup.title": "Cleanup",
+    "cleanup.plans": "Plans",
+    "cleanup.backups": "Backups",
+    "cleanup.empty": "Nothing saved yet.",
+    "cleanup.keep": "Keep newest per area",
+    "cleanup.refresh": "Refresh list",
+    "cleanup.sweep": "Delete older",
+    "cleanup.sweeping": "Deleting...",
+    "cleanup.notice.busy": "A cleanup or optimize run is already running.",
+    "cleanup.notice.keep": "Keep must be a non-negative integer.",
+    "cleanup.result": "Result",
+    "cleanup.removed": "Removed",
+    "cleanup.kept": "Kept",
+    "cleanup.skipped": "Skipped",
+    "head.size": "Size",
+    "head.modified": "Modified",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -313,6 +364,57 @@ const DICTIONARIES = {
     "head.candidate": "候補",
     "head.example": "例",
     "head.from": "出典",
+    "optimize.open": "最適化する",
+    "optimize.title": "最適化",
+    "optimize.directives": "追加指示（1行1件）",
+    "optimize.directivesPlaceholder": "例: スキルは有効のままにする",
+    "optimize.plan": "プランを作る",
+    "optimize.planning": "プラン作成中...",
+    "optimize.back": "ビューに戻る",
+    "optimize.briefing": "概要",
+    "optimize.previewApplicable": "適用可能な変更",
+    "optimize.previewProposal": "提案のみ（適用しない）",
+    "optimize.emptyPlan": "プランを実行すると、適用可能な変更と提案がここに表示されます。",
+    "optimize.planPath": "プラン",
+    "optimize.none": "なし",
+    "optimize.notice.busy": "最適化の実行がすでに進行中です。",
+    "optimize.notice.headless": "このハーネス（{harness}）は対話式のため、ここでプランを実行できません。opencode を使うか、CLI で実行してください。",
+    "optimize.stagePlan": "最適化プラン実行中...",
+    "optimize.stageApply": "最適化プラン適用中...",
+    "optimize.apply": "選択を適用する",
+    "optimize.applying": "適用中...",
+    "optimize.selected": "{count} 件を選択中",
+    "optimize.result": "結果",
+    "optimize.applied": "適用済み",
+    "optimize.generation": "世代",
+    "optimize.generationPending": "適用時に確定します",
+    "optimize.dialog.title": "適用の確認",
+    "optimize.dialog.lead": "{count} 件のファイルを適用しますか。バックアップは世代ごとに残ります。",
+    "optimize.dialog.wouldApply": "適用するファイル",
+    "optimize.dialog.backups": "バックアップはプランの隣に世代ごとの場所に残り、上書きされません。",
+    "optimize.dialog.confirm": "適用する",
+    "optimize.dialog.cancel": "取り止める（プランは保持）",
+    "optimize.dialog.kept": "取り止めました。プランは保持され、何も変更されませんでした。",
+    "optimize.notice.frozen": "Frozen モードのため適用は無効です。",
+    "optimize.notice.copied": "CLI コマンドをコピーしました。",
+    "optimize.copyCli": "CLI コマンドをコピー",
+    "cleanup.open": "整理する",
+    "cleanup.title": "整理",
+    "cleanup.plans": "プラン",
+    "cleanup.backups": "バックアップ",
+    "cleanup.empty": "保存された項目はありません。",
+    "cleanup.keep": "世代ごとに残す件数",
+    "cleanup.refresh": "一覧を更新する",
+    "cleanup.sweep": "古い項目を消す",
+    "cleanup.sweeping": "削除中...",
+    "cleanup.notice.busy": "整理または最適化の実行がすでに進行中です。",
+    "cleanup.notice.keep": "残す件数は0以上の整数で指定してください。",
+    "cleanup.result": "結果",
+    "cleanup.removed": "削除済み",
+    "cleanup.kept": "保持",
+    "cleanup.skipped": "スキップ",
+    "head.size": "サイズ",
+    "head.modified": "更新日時",
   },
 };
 
@@ -516,6 +618,24 @@ let pickedRoot = null;
 // The last root an Analyze accepted: a refused override reverts to this,
 // never silently to the default.
 let committedRoot = null;
+// --- optimize panel state (Slice 3b Task B) ----------------------------------
+let showingOptimize = false;
+let optimizeRunning = false;
+// The last good plan payload (OptimizePlanPayload camelCase); null until the
+// first successful plan run. The checked applicable paths (apply side).
+let currentPlan = null;
+let selectedPaths = new Set();
+// The last successful apply outcome, kept to re-render the result on a
+// language switch (the payload itself is language-independent).
+let lastApplyOutcome = null;
+// --- cleanup screen state (Slice 3b Task C) -----------------------------------
+// The rail導線 and [hidden] panel mirror the optimize screen. The last good
+// listing (CleanupPayload camelCase) re-renders on a language switch; the
+// sweep never stores a victim list — it only passes `keep`, and the backend
+// keeps the newest per area (the Task A pin).
+let showingCleanup = false;
+let cleanupRunning = false;
+let lastCleanup = null;
 
 // --- panels ----------------------------------------------------------------
 
@@ -1247,6 +1367,10 @@ const VIEW_RENDERERS = {
 function stageLabel(stage) {
   if (stage === "done") return t("progress.done");
   if (stage === "failed") return t("progress.failed");
+  // Slice 3b optimize runs reuse the shared progress event: the stage string
+  // alone tells a plan run from an apply (counts-only, never bodies).
+  if (stage === "optimize-plan") return t("optimize.stagePlan");
+  if (stage === "optimize-apply") return t("optimize.stageApply");
   const key = "stage." + stage;
   const label = t(key);
   // An unknown future stage name shows raw instead of the missing-key
@@ -1370,6 +1494,564 @@ async function subscribeRootDrop() {
   }
 }
 
+// --- optimize (Slice 3b Task B, plan side) --------------------------------------
+//
+// Rail導線 into the plan → review flow. Harness and scope ride the existing
+// rail controls (the plan invoke reads them, so no second copy drifts); only
+// the directives textarea lives in the panel. The preview maps the IPC
+// payload through pure helpers the smoke pins under Node; the apply side
+// (confirm dialog, dry-run, frozen gate) lands in the follow-up commit.
+
+function parseDirectives(text) {
+  return String(text === null || text === undefined ? "" : text)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+// The backend refuses interactive harnesses with a headless-harness wording
+// (require_headless_gui in lib.rs): route that refusal to the CLI-copy notice
+// instead of the generic error panel. Pure so the smoke pins the routing.
+function isHeadlessRefusal(message) {
+  return String(message === null || message === undefined ? "" : message).includes("headless harness");
+}
+
+function setOptimizeNotice(text) {
+  dom.optimizeNotice.textContent = text === null || text === undefined ? "" : String(text);
+  dom.optimizeNotice.hidden = text === null || text === undefined || text === "";
+}
+
+function showOptimize() {
+  showingOptimize = true;
+  showingCleanup = false;
+  hideErrorPanel();
+  dom.emptyPanel.hidden = true;
+  dom.viewStage.hidden = true;
+  dom.cleanupPanel.hidden = true;
+  dom.optimizePanel.hidden = false;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    tab.classList.remove("is-active");
+    tab.setAttribute("aria-selected", "false");
+  }
+  renderOptimizePanel();
+}
+
+function returnToViews() {
+  showingOptimize = false;
+  showingCleanup = false;
+  dom.optimizePanel.hidden = true;
+  dom.cleanupPanel.hidden = true;
+  dom.viewStage.hidden = false;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    const selected = tab.dataset.view === activeView;
+    tab.classList.toggle("is-active", selected);
+    tab.setAttribute("aria-selected", selected ? "true" : "false");
+  }
+  loadCurrentView();
+}
+
+// Briefing is display-only (no editing in the window): the saved plan path
+// plus the applicable / proposal-only counts the IPC payload carries.
+function renderOptimizeBriefing(plan) {
+  return section("optimize.briefing", [
+    tableNote(t("optimize.planPath") + ": " + plan.plan_path),
+    cardRow([
+      [t("optimize.previewApplicable"), plan.applicable.length],
+      [t("optimize.previewProposal"), plan.proposal_only.length],
+    ]),
+  ]);
+}
+
+// The preview split the PBI pins: applicable rows carry a checkbox (the
+// apply side reads the checked set), proposal-only rows reuse dataTable and
+// never offer one. Every backend string reaches the DOM via textContent.
+function renderOptimizePreview(plan) {
+  const frag = document.createDocumentFragment();
+  const applicableBox = section("optimize.previewApplicable", []);
+  if (plan.applicable.length === 0) {
+    applicableBox.appendChild(tableNote(t("optimize.none")));
+  } else {
+    const wrap = el("div", "table-wrap");
+    const table = el("table");
+    const head = el("thead");
+    const headRow = el("tr");
+    headRow.appendChild(el("th"));
+    headRow.appendChild(el("th", null, t("head.path")));
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = el("tbody");
+    for (const change of plan.applicable) {
+      const tr = el("tr");
+      const pick = el("td");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = selectedPaths.has(change.path);
+      box.dataset.planPath = change.path;
+      box.setAttribute("aria-label", change.path);
+      box.addEventListener("change", () => {
+        if (box.checked) {
+          selectedPaths.add(change.path);
+        } else {
+          selectedPaths.delete(change.path);
+        }
+        updateApplyState();
+      });
+      pick.appendChild(box);
+      tr.appendChild(pick);
+      const pathCell = el("td", "wrap", change.path);
+      tr.appendChild(pathCell);
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    wrap.appendChild(table);
+    applicableBox.appendChild(wrap);
+  }
+  frag.appendChild(applicableBox);
+  const proposalBox = section("optimize.previewProposal", []);
+  if (plan.proposal_only.length === 0) {
+    proposalBox.appendChild(tableNote(t("optimize.none")));
+  } else {
+    proposalBox.appendChild(dataTable(
+      [
+        { label: t("head.path"), wrap: true },
+        { label: t("head.reason"), wrap: true },
+        { label: t("head.line"), numeric: true },
+      ],
+      plan.proposal_only.map((item) => [item.path, item.reason, item.line]),
+    ));
+  }
+  frag.appendChild(proposalBox);
+  return frag;
+}
+
+function renderOptimizePanel() {
+  dom.optimizeBriefing.replaceChildren();
+  dom.optimizePreview.replaceChildren();
+  if (!currentPlan) {
+    dom.optimizePreview.appendChild(tableNote(t("optimize.emptyPlan")));
+    return;
+  }
+  dom.optimizeBriefing.appendChild(renderOptimizeBriefing(currentPlan));
+  dom.optimizePreview.appendChild(renderOptimizePreview(currentPlan));
+}
+
+async function onOptimizePlanClick() {
+  if (optimizeRunning) return;
+  optimizeRunning = true;
+  dom.optimizePlanButton.disabled = true;
+  dom.optimizePlanButton.textContent = t("optimize.planning");
+  setOptimizeNotice(null);
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const scope = dom.scopeInput.value.trim();
+    const outcome = await invoke("run_optimize_plan", {
+      harness: harness || undefined,
+      scope: scope || undefined,
+      directives: parseDirectives(dom.optimizeDirectives.value),
+    });
+    if (outcome.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (outcome.ok && outcome.plan) {
+      currentPlan = outcome.plan;
+      selectedPaths = new Set(outcome.plan.applicable.map((change) => change.path));
+      lastApplyOutcome = null;
+      dom.optimizeResult.replaceChildren();
+      dom.optimizeResult.hidden = true;
+      renderOptimizePanel();
+      updateApplyState();
+    } else {
+      const message = outcome.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
+        showCliCopy(scope);
+      } else {
+        setOptimizeNotice(message);
+      }
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizePlanButton.disabled = false;
+    dom.optimizePlanButton.textContent = t("optimize.plan");
+    updateApplyState();
+  }
+}
+
+// --- optimize apply side (Slice 3b Task B, commit 2) ------------------------------
+//
+// Preview-to-IPC 写像は純関数 (smoke が Node で実行して pin): checked 集合に
+// ある applicable だけが item になり、proposal-only は checkbox を持たない
+// ためここに来ない。空 after_text は削除 (null body) の意味。
+function buildApplyItems(plan, selectedPaths) {
+  const wanted = new Set(selectedPaths);
+  return plan.applicable
+    .filter((change) => wanted.has(change.path))
+    .map((change) => ({
+      path: change.path,
+      expectedSha256: change.expected_sha256,
+      newBody: change.after_text === "" ? null : change.after_text,
+    }));
+}
+
+// headless 拒否時の代替 CLI 行。harness 旗は付けない (CLI が既定解決する):
+// 対話ハーネスで開いている窓への代替は opencode 既定での --apply 一手。
+function optimizeCliCommand(scope) {
+  const base = "saniwalens optimize --apply";
+  const trimmed = String(scope === null || scope === undefined ? "" : scope).trim();
+  return trimmed === "" ? base : base + " --scope " + trimmed;
+}
+
+// The apply button is inert while frozen (MetaPayload.frozen, read at
+// refreshMeta): the backend refuses at its own entry too, so the bit is
+// doubled. The cleanup sweep takes the same optimize slot the backend
+// guards, so it goes inert on frozen as well — frozen never blocks the
+// read-only listing, only the deletions. Frozen never touches the plan
+// side — reading stays allowed.
+function updateApplyState() {
+  const frozen = lastMeta !== null && lastMeta.frozen === true;
+  const ready = currentPlan !== null && selectedPaths.size > 0 && !optimizeRunning;
+  dom.optimizeApplyButton.disabled = frozen || !ready;
+  if (dom.cleanupSweepButton) {
+    dom.cleanupSweepButton.disabled = frozen || cleanupRunning || optimizeRunning;
+  }
+  if (frozen && showingOptimize) {
+    setOptimizeNotice(t("optimize.notice.frozen"));
+  } else if (dom.optimizeNotice.textContent === t("optimize.notice.frozen")) {
+    setOptimizeNotice(null);
+  }
+}
+
+let lastCliCommand = "";
+
+function showCliCopy(scope) {
+  lastCliCommand = optimizeCliCommand(scope);
+  dom.optimizeCliCommand.textContent = lastCliCommand;
+  dom.optimizeCliCommand.hidden = false;
+  dom.optimizeCopyCliButton.hidden = false;
+}
+
+async function onOptimizeCopyCliClick() {
+  try {
+    await navigator.clipboard.writeText(lastCliCommand);
+    setOptimizeNotice(t("optimize.notice.copied"));
+  } catch {
+    // Clipboard can refuse without a gesture history: the command text sits
+    // right above the button, so the wording itself is the fallback.
+    setOptimizeNotice(lastCliCommand);
+  }
+}
+
+let dialogOpen = false;
+
+function openOptimizeDialog(wouldApply) {
+  dom.optimizeDialogPaths.replaceChildren();
+  for (const path of wouldApply) {
+    dom.optimizeDialogPaths.appendChild(el("li", null, path));
+  }
+  dom.optimizeDialogLead.textContent = t("optimize.dialog.lead", { count: wouldApply.length });
+  dom.optimizeDialogGeneration.textContent =
+    t("optimize.generation") + ": " + t("optimize.generationPending");
+  dialogOpen = true;
+  dom.optimizeDialogOverlay.hidden = false;
+  // Initial focus lands on cancel: the destructive choice is never the
+  // default tab stop on open.
+  dom.optimizeDialogCancel.focus();
+}
+
+function closeOptimizeDialog() {
+  dialogOpen = false;
+  dom.optimizeDialogOverlay.hidden = true;
+}
+
+function onOptimizeDialogCancel() {
+  // Cancel keeps the plan and changes nothing (the backend's Aborted folds
+  // before any slot, write, or generation): the wording and the code agree.
+  closeOptimizeDialog();
+  setOptimizeNotice(t("optimize.dialog.kept"));
+}
+
+function renderOptimizeResult(outcome) {
+  dom.optimizeResult.replaceChildren();
+  const box = section("optimize.result", [
+    cardRow([[t("optimize.applied"), outcome.applied.length]]),
+  ]);
+  if (outcome.applied.length > 0) {
+    box.appendChild(dataTable(
+      [{ label: t("head.path"), wrap: true }],
+      outcome.applied.map((path) => [path]),
+    ));
+  }
+  const generation = el("p", "table-note mono", t("optimize.generation") + ": " + outcome.generation);
+  generation.id = "optimize-generation";
+  box.appendChild(generation);
+  dom.optimizeResult.appendChild(box);
+  dom.optimizeResult.hidden = false;
+}
+
+// Apply runs the validated ladder: dry-run first (confirmed, no writes) to
+// surface the would-apply list into the inline dialog, then the real apply
+// on confirm only. Cancel never reaches the IPC.
+async function onOptimizeApplyClick() {
+  if (optimizeRunning || !currentPlan) return;
+  const items = buildApplyItems(currentPlan, Array.from(selectedPaths));
+  if (items.length === 0) {
+    setOptimizeNotice(t("optimize.selected", { count: 0 }));
+    return;
+  }
+  optimizeRunning = true;
+  dom.optimizeApplyButton.disabled = true;
+  dom.optimizeApplyButton.textContent = t("optimize.applying");
+  setOptimizeNotice(null);
+  updateApplyState();
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const scope = dom.scopeInput.value.trim();
+    const preview = await invoke("apply_optimize", {
+      harness: harness || undefined,
+      items,
+      confirmed: true,
+      dryRun: true,
+    });
+    if (preview.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (!preview.ok) {
+      const message = preview.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: preview.harness || harness }));
+        showCliCopy(scope);
+      } else {
+        setOptimizeNotice(message);
+      }
+    } else {
+      openOptimizeDialog(preview.applied);
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizeApplyButton.textContent = t("optimize.apply");
+    updateApplyState();
+  }
+}
+
+async function onOptimizeDialogConfirm() {
+  if (optimizeRunning || !currentPlan) {
+    closeOptimizeDialog();
+    return;
+  }
+  const items = buildApplyItems(currentPlan, Array.from(selectedPaths));
+  optimizeRunning = true;
+  dom.optimizeApplyButton.disabled = true;
+  dom.optimizeApplyButton.textContent = t("optimize.applying");
+  closeOptimizeDialog();
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const outcome = await invoke("apply_optimize", {
+      harness: harness || undefined,
+      items,
+      confirmed: true,
+      dryRun: false,
+    });
+    if (outcome.alreadyRunning) {
+      setOptimizeNotice(t("optimize.notice.busy"));
+    } else if (outcome.ok) {
+      lastApplyOutcome = outcome;
+      renderOptimizeResult(outcome);
+      setOptimizeNotice(null);
+    } else {
+      const message = outcome.error || t("error.unknown");
+      if (isHeadlessRefusal(message)) {
+        setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
+        showCliCopy(dom.scopeInput.value.trim());
+      } else {
+        setOptimizeNotice(message);
+      }
+    }
+  } catch (err) {
+    setOptimizeNotice(errorText(err));
+  } finally {
+    unlisten();
+    optimizeRunning = false;
+    dom.optimizeApplyButton.textContent = t("optimize.apply");
+    updateApplyState();
+  }
+}
+
+// --- cleanup screen (Slice 3b Task C) --------------------------------------
+//
+// Saved plans/backups list + explicit-only sweep. The rail導線 and [hidden]
+// panel mirror the optimize screen; the listing shows newest first with
+// sizes (the same order the sweep keeps in, the Task A pin), and deletion
+// runs only from the sweep button — loading the list never deletes.
+// Every backend string reaches the DOM through textContent.
+
+// Empty input means the default (3); a bare non-negative integer passes
+// through; anything else refuses (null) so the sweep never runs on a
+// misread count. Pure and self-contained (no module constants, no t() /
+// DOM / bridge) so the smoke pins it under Node. The default 3 matches the
+// keep input's initial value in index.html.
+function parseKeepInput(text) {
+  if (text === null || text === undefined) return 3;
+  const trimmed = String(text).trim();
+  if (trimmed === "") return 3;
+  if (!/^[0-9]+$/.test(trimmed)) return null;
+  return Number(trimmed);
+}
+
+function setCleanupNotice(text) {
+  dom.cleanupNotice.textContent = text === null || text === undefined ? "" : String(text);
+  dom.cleanupNotice.hidden = text === null || text === undefined || text === "";
+}
+
+function showCleanup() {
+  showingCleanup = true;
+  showingOptimize = false;
+  hideErrorPanel();
+  dom.emptyPanel.hidden = true;
+  dom.viewStage.hidden = true;
+  dom.optimizePanel.hidden = true;
+  dom.cleanupPanel.hidden = false;
+  dom.cleanupResult.replaceChildren();
+  dom.cleanupResult.hidden = true;
+  for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
+    tab.classList.remove("is-active");
+    tab.setAttribute("aria-selected", "false");
+  }
+  loadCleanup();
+}
+
+function renderCleanupArea(titleKey, entries) {
+  const box = section(titleKey, []);
+  if (entries.length === 0) {
+    box.appendChild(tableNote(t("cleanup.empty")));
+  } else {
+    box.appendChild(dataTable(
+      [
+        { label: t("head.path"), wrap: true },
+        { label: t("head.size"), numeric: true },
+        { label: t("head.modified") },
+      ],
+      entries.map((entry) => [entry.path, entry.bytes, entry.modified]),
+    ));
+  }
+  return box;
+}
+
+function renderCleanupPanel() {
+  dom.cleanupPlans.replaceChildren();
+  dom.cleanupBackups.replaceChildren();
+  if (!lastCleanup) return;
+  dom.cleanupPlans.appendChild(renderCleanupArea("cleanup.plans", lastCleanup.plans));
+  dom.cleanupBackups.appendChild(renderCleanupArea("cleanup.backups", lastCleanup.backups));
+  if (lastCleanup.skipped > 0) {
+    dom.cleanupBackups.appendChild(tableNote(t("cleanup.skipped") + ": " + lastCleanup.skipped));
+  }
+}
+
+// Read-only: lists the saved plans and backup generations with their sizes.
+// No guard, no progress — the same instant read as get_view — and never a
+// deletion: the sweep lives only in onCleanupSweepClick below.
+async function loadCleanup() {
+  setCleanupNotice(null);
+  try {
+    const payload = await invoke("get_cleanup");
+    lastCleanup = payload;
+    dom.cleanupResult.replaceChildren();
+    dom.cleanupResult.hidden = true;
+    renderCleanupPanel();
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  }
+}
+
+function renderCleanupResult(outcome) {
+  dom.cleanupResult.replaceChildren();
+  const box = section("cleanup.result", [
+    cardRow([
+      [t("cleanup.removed"), outcome.removed.length],
+      [t("cleanup.kept"), outcome.keptPlans + outcome.keptBackups],
+      [t("cleanup.skipped"), outcome.skipped.length],
+    ]),
+  ]);
+  if (outcome.removed.length > 0) {
+    box.appendChild(dataTable(
+      [{ label: t("head.path"), wrap: true }],
+      outcome.removed.map((path) => [path]),
+    ));
+    box.appendChild(tableNote(t("head.size") + ": " + fmtInt(outcome.removedBytes)));
+  }
+  dom.cleanupResult.appendChild(box);
+  dom.cleanupResult.hidden = false;
+}
+
+// The one explicit deletion path: the button click snapshots the keep count
+// and sweeps both areas down to the newest `keep` each. Cancel/close cannot
+// reach this IPC — there is no dialog, only the button.
+async function onCleanupSweepClick() {
+  if (cleanupRunning || optimizeRunning) {
+    setCleanupNotice(t("cleanup.notice.busy"));
+    return;
+  }
+  const keep = parseKeepInput(dom.cleanupKeep.value);
+  if (keep === null) {
+    setCleanupNotice(t("cleanup.notice.keep"));
+    return;
+  }
+  cleanupRunning = true;
+  dom.cleanupSweepButton.disabled = true;
+  dom.cleanupSweepButton.textContent = t("cleanup.sweeping");
+  setCleanupNotice(null);
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const outcome = await invoke("run_cleanup_keep", { keep });
+    if (outcome.alreadyRunning) {
+      setCleanupNotice(t("cleanup.notice.busy"));
+    } else if (outcome.ok) {
+      renderCleanupResult(outcome);
+      await loadCleanup();
+    } else {
+      setCleanupNotice(outcome.error || t("error.unknown"));
+    }
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  } finally {
+    unlisten();
+    cleanupRunning = false;
+    dom.cleanupSweepButton.textContent = t("cleanup.sweep");
+    updateApplyState();
+  }
+}
+
 // --- actions ------------------------------------------------------------------
 
 async function onAnalyzeClick() {
@@ -1441,6 +2123,7 @@ async function refreshMeta() {
   try {
     lastMeta = await invoke("get_meta");
     renderStoreStatus();
+    updateApplyState();
   } catch {
     // The view already refreshed its own counts; meta is supplementary here.
   }
@@ -1462,7 +2145,20 @@ function bindEvents() {
     const button = event.target.closest("[data-view]");
     if (!button) return;
     const view = button.dataset.view;
-    if (!VIEWS.includes(view) || view === activeView) return;
+    if (!VIEWS.includes(view)) return;
+    if (showingOptimize || showingCleanup) {
+      // Leaving the optimize or cleanup panel through a tab: the rail導線 is
+      // modal to the stage, so any tab returns to the live view (even
+      // re-clicking the already-active one, which the early return below
+      // would swallow).
+      showingOptimize = false;
+      showingCleanup = false;
+      dom.optimizePanel.hidden = true;
+      dom.cleanupPanel.hidden = true;
+      dom.viewStage.hidden = false;
+    } else if (view === activeView) {
+      return;
+    }
     activeView = view;
     for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
       const selected = tab.dataset.view === activeView;
@@ -1475,10 +2171,36 @@ function bindEvents() {
     button.addEventListener("click", () => {
       if (button.dataset.lang === lang) return;
       setLang(button.dataset.lang);
+      if (showingOptimize) {
+        renderOptimizePanel();
+        if (lastApplyOutcome) renderOptimizeResult(lastApplyOutcome);
+      }
+      if (showingCleanup) {
+        renderCleanupPanel();
+      }
       loadCurrentView();
     });
   }
   dom.analyzeButton.addEventListener("click", onAnalyzeClick);
+  dom.optimizeOpenButton.addEventListener("click", showOptimize);
+  dom.cleanupOpenButton.addEventListener("click", showCleanup);
+  dom.cleanupBackButton.addEventListener("click", returnToViews);
+  dom.cleanupRefreshButton.addEventListener("click", loadCleanup);
+  dom.cleanupSweepButton.addEventListener("click", onCleanupSweepClick);
+  dom.optimizeBackButton.addEventListener("click", returnToViews);
+  dom.optimizePlanButton.addEventListener("click", onOptimizePlanClick);
+  dom.optimizeApplyButton.addEventListener("click", onOptimizeApplyClick);
+  dom.optimizeCopyCliButton.addEventListener("click", onOptimizeCopyCliClick);
+  dom.optimizeDialogCancel.addEventListener("click", onOptimizeDialogCancel);
+  dom.optimizeDialogConfirm.addEventListener("click", onOptimizeDialogConfirm);
+  dom.optimizeDialogOverlay.addEventListener("keydown", (event) => {
+    // The inline dialog cancels on Escape like a native one; focus is
+    // already on cancel, so Enter there takes the same path.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onOptimizeDialogCancel();
+    }
+  });
   dom.rootPickButton.addEventListener("click", onPickRootClick);
   dom.rootResetButton.addEventListener("click", onResetRootClick);
   dom.revealButton.addEventListener("click", onRevealClick);
@@ -1520,6 +2242,34 @@ async function boot() {
   dom.storeSessions = byId("store-sessions");
   dom.storeProjects = byId("store-projects");
   dom.tabs = byId("tabs");
+  dom.optimizePanel = byId("optimize-panel");
+  dom.optimizeOpenButton = byId("optimize-open-button");
+  dom.optimizeDirectives = byId("optimize-directives");
+  dom.optimizePlanButton = byId("optimize-plan-button");
+  dom.optimizeBackButton = byId("optimize-back-button");
+  dom.optimizeNotice = byId("optimize-notice");
+  dom.optimizeBriefing = byId("optimize-briefing");
+  dom.optimizePreview = byId("optimize-preview");
+  dom.optimizeApplyButton = byId("optimize-apply-button");
+  dom.optimizeCopyCliButton = byId("optimize-copy-cli-button");
+  dom.optimizeCliCommand = byId("optimize-cli-command");
+  dom.optimizeResult = byId("optimize-result");
+  dom.optimizeDialogOverlay = byId("optimize-dialog-overlay");
+  dom.optimizeDialogLead = byId("optimize-dialog-lead");
+  dom.optimizeDialogPaths = byId("optimize-dialog-paths");
+  dom.optimizeDialogGeneration = byId("optimize-dialog-generation");
+  dom.optimizeDialogCancel = byId("optimize-dialog-cancel");
+  dom.optimizeDialogConfirm = byId("optimize-dialog-confirm");
+  dom.cleanupOpenButton = byId("cleanup-open-button");
+  dom.cleanupPanel = byId("cleanup-panel");
+  dom.cleanupBackButton = byId("cleanup-back-button");
+  dom.cleanupKeep = byId("cleanup-keep");
+  dom.cleanupRefreshButton = byId("cleanup-refresh-button");
+  dom.cleanupSweepButton = byId("cleanup-sweep-button");
+  dom.cleanupNotice = byId("cleanup-notice");
+  dom.cleanupPlans = byId("cleanup-plans");
+  dom.cleanupBackups = byId("cleanup-backups");
+  dom.cleanupResult = byId("cleanup-result");
   dom.errorPanel = byId("error-panel");
   dom.errorMessage = byId("error-message");
   dom.emptyPanel = byId("empty-panel");

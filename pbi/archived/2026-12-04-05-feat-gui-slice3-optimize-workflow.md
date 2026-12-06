@@ -80,30 +80,31 @@ Scenario: 保存済みプランとバックアップは GUI からも整理で�
 
 ## 受け入れ基準
 
-- [ ] **第 1 タスク（判定スパイク）**: web Optimize フローのネイティブ
+- [x] **第 1 タスク（判定スパイク）**: web Optimize フローのネイティブ
   再現案（プラン取得 → プレビュー → applicable / proposal-only の
   区別 → 確認 → 適用 → 進捗 → バックアップ表示）を 1 枚に書き、
   「翻訳に耐える / 耐えない」を裁定して報告に記録する。
   **耐えないと裁定した場合、本 PBI は BLOCKED として記録し、
   GUI から web Optimize への導線（説明 + 開くボタン等）を
-  代替案として小さく実装して完了とする**（証拠: スパイク報告）
-- [ ] 変更系 IPC（プラン作成 / 適用 / cleanup）は blocking 分離 +
+  代替案として小さく実装して完了とする**（証拠: スパイク報告。裁定 GO、再見積 8→5。代替不要）
+- [x] 変更系 IPC（プラン作成 / 適用 / cleanup）は blocking 分離 +
   進捗イベント + 多重実行ガード（RAII）で実装する
-  （証拠: テスト名）
-- [ ] プラン保存とバックアップは CLI `--apply` と同じ実体を共有し、
+  （証拠: Task A/B の pin テスト。報告参照）
+- [x] プラン保存とバックアップは CLI `--apply` と同じ実体を共有し、
   GUI と CLI が同じ plans / backups を読めることを pin するテストが
-  ある（証拠: テスト名）
-- [ ] 適用の確認ダイアログは対象ファイルとバックアップ先を明示し、
-  キャンセルで何も変わらない（証拠: テスト / 報告）
-- [ ] 実設定を書き換える自動テストは存在しない。適用のテストは合成
+  ある（証拠: Task A/B の pin テスト。報告参照）
+- [x] 適用の確認ダイアログは対象ファイルとバックアップ先を明示し、
+  キャンセルで何も変わらない（証拠: インライン role=dialog＋Aborted 経路 pin＋合成環境の手動確認）
+- [x] 実設定を書き換える自動テストは存在しない。適用のテストは合成
   `CLAUDE_CONFIG_DIR` / 合成 fixture のみを対象にする
-  （証拠: テストの環境構築部分）
-- [ ] en/ja 辞書のキー対称 + CP932 ファミリ下限の更新
-  （証拠: web-check 計数）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+  （証拠: 合成 fixture のみ。実設定書換えテストなし）
+- [x] en/ja 辞書のキー対称 + CP932 ファミリ下限の更新
+  （証拠: web-check 計数。下限 144→178→195）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` / `cargo deny check` 全て緑
-- [ ] spec gui.md（Slice 3 の記述と本ワークフロー契約）を現実へ同期。
-  web.md 側に影響が出ないことを確認（証拠: コミット）
+  （証拠: 1554 passed・e2e-gui 8/8・web-check 緑・deny 変更なし緑）
+- [x] spec gui.md（Slice 3 の記述と本ワークフロー契約）を現実へ同期。
+  web.md 側に影響が出ないことを確認（証拠: 266bea6。web.md 不変）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -195,12 +196,12 @@ grep -rn "backups" src/ | head              # バックアップ実体
 
 ## Definition of Done
 
-- [ ] スパイクの裁定が記録され、本実装または BLOCKED + 代替の
+- [x] スパイクの裁定が記録され、本実装または BLOCKED + 代替の
       どちらかで完了している
-- [ ] 全 BDD シナリオが自動テスト（合成環境）または実行証拠として
+- [x] 全 BDD シナリオが自動テスト（合成環境）または実行証拠として
       担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` /
       `cargo deny check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+- [x] グリーン後のリファクタリング完了
+- [x] README（両言語）と spec gui.md の同期済み

@@ -11,6 +11,7 @@
 //! [`format_gui_error`] helper; OS-specific behavior sits behind
 //! `#[cfg(target_os = ...)]`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +33,10 @@ use saniwalens::cli::views::usage::{UsagePayload, UsageTokensPayload, build_usag
 use saniwalens::cli::views::waste::{UnknownLoadModesPayload, WastePayload, build_waste_payload};
 use saniwalens::cli::window::window_meta;
 use saniwalens::core::optimize::AdvisorLanguage;
+use saniwalens::core::optimize::{
+    DIRECTIVE_MAX_CHARS, DIRECTIVES_MAX_COUNT, RunMode, collapse_directive,
+};
+use saniwalens::core::optimize_apply::{AllowRoots, DiffKind, ParsedPlan};
 use saniwalens::core::period::{TimeRange, WindowPair};
 use saniwalens::core::progress::{ProgressSink, ProgressUpdate};
 use saniwalens::core::scope::ScopeFilter;
@@ -43,6 +48,7 @@ use saniwalens::session_env::{
 use saniwalens::store::{OpenMode, Store};
 use saniwalens::time::now_epoch_secs;
 use saniwalens::web::config_db_for_harness;
+use saniwalens::web::optimize_transact::PendingWrite;
 use saniwalens::web::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
 use serde::Serialize;
 use tauri::Emitter;
@@ -102,11 +108,60 @@ impl Drop for AnalyzeSlot<'_> {
     }
 }
 
+/// One optimize run at a time: the same shape as the analyze guard, on its
+/// own slot. Plan creation and apply serialize on this one slot (Slice 3b):
+/// an apply racing a plan run would read a half-saved plan, and two applies
+/// would interleave their backup generations. A plain [`AtomicBool`] like
+/// the analyze side: `try_begin` wins for exactly one caller until `end`,
+/// with [`OptimizeSlot`] owning the release on drop.
+#[derive(Debug, Default)]
+pub struct OptimizeGuard(AtomicBool);
+
+impl OptimizeGuard {
+    /// Claim the single optimize slot; `true` means this caller owns it.
+    fn try_begin(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+
+    /// Release the slot.
+    fn end(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    /// Claim the slot as an RAII owner, released on drop; `None` when
+    /// another optimize run still holds it. The drop is the point: a
+    /// panicking blocking task unrolls through it and the slot never leaks.
+    fn try_slot(&self) -> Option<OptimizeSlot<'_>> {
+        self.try_begin().then_some(OptimizeSlot { flag: self })
+    }
+}
+
+/// RAII owner of the optimize slot: whatever happens between
+/// [`OptimizeGuard::try_slot`] and the end of its scope — a result or a
+/// panic unwinding through the blocking task — the `Drop` calls
+/// [`OptimizeGuard::end`], so a stranded flag can never answer every later
+/// plan or apply with a stale busy.
+struct OptimizeSlot<'a> {
+    flag: &'a OptimizeGuard,
+}
+
+impl Drop for OptimizeSlot<'_> {
+    fn drop(&mut self) {
+        self.flag.end();
+    }
+}
+
 /// State shared with the commands. Managed behind an `Arc` so the blocking
-/// task reaches the guard while the command's `State` borrow ends.
+/// task reaches the guards while the command's `State` borrow ends.
 #[derive(Debug, Default)]
 pub struct GuiState {
     analyze_running: AnalyzeGuard,
+    optimize_running: OptimizeGuard,
+    /// The GUI's frozen mode: while set, mutations are disabled (the apply
+    /// IPC refuses) and plan runs skip the store refresh, mirroring the web
+    /// server's `--frozen` and the CLI's `--frozen` refresh skip. Default
+    /// false; the toggle IPC is Task B scope — Task A only reads it.
+    frozen: AtomicBool,
 }
 
 /// One frame of analyze progress on `saniwalens://progress`. `stage` is a
@@ -376,6 +431,11 @@ pub struct MetaPayload {
     pub session_count: i64,
     pub project_count: i64,
     pub language: &'static str,
+    /// Whether this GUI runs frozen: the apply IPC refuses while set. The
+    /// only field Slice 3b brings in from the web's session state (no
+    /// briefing editing, no session tokens) — Task B reads it to disable the
+    /// apply button before the backend ever refuses.
+    pub frozen: bool,
 }
 
 /// The hermetic [`SessionEnv`] for the live roots — the same build site the
@@ -405,8 +465,14 @@ fn open_store_readonly(harness: &Harness, db_path: &Path) -> Result<Option<Store
 }
 
 /// Assemble [`MetaPayload`] from the same parts as `GET /api/meta`, at the
-/// caller's environment and locale vote (tests pass synthetic ones).
-fn meta_payload(env: &SessionEnv, locale: Option<AdvisorLanguage>) -> Result<MetaPayload, String> {
+/// caller's environment and locale vote (tests pass synthetic ones). `frozen`
+/// rides along untouched — the caller reads `GuiState.frozen`, so tests pin
+/// the field hermetically without touching shared state.
+fn meta_payload(
+    env: &SessionEnv,
+    locale: Option<AdvisorLanguage>,
+    frozen: bool,
+) -> Result<MetaPayload, String> {
     let resolved = resolve_cli_with_language(None, None, None, locale, env)
         .map_err(|err| format_gui_error("resolve config", err))?;
     let harness = resolved.harness;
@@ -437,6 +503,7 @@ fn meta_payload(env: &SessionEnv, locale: Option<AdvisorLanguage>) -> Result<Met
         session_count,
         project_count,
         language: resolved.language.label(),
+        frozen,
     })
 }
 
@@ -725,13 +792,15 @@ fn get_app_version() -> String {
 }
 
 /// The meta payload, assembled on the blocking pool: the config file and
-/// the store reads are I/O, so they never touch the UI thread.
+/// the store reads are I/O, so they never touch the UI thread. The frozen
+/// bit rides from shared state (default false; the toggle is Task B scope).
 #[tauri::command]
-async fn get_meta() -> Result<MetaPayload, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn get_meta(state: tauri::State<'_, Arc<GuiState>>) -> Result<MetaPayload, String> {
+    let frozen = state.frozen.load(Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
         let roots = env_roots();
         let env = session_env_of(&roots);
-        meta_payload(&env, process_locale_language())
+        meta_payload(&env, process_locale_language(), frozen)
     })
     .await
     .map_err(|err| format_gui_error("load meta", err))?
@@ -883,9 +952,886 @@ fn reveal_store(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Build the Tauri app and run its event loop: the five IPC commands and
-/// the shared state holding the analyze guard — the window logic lives in
-/// the frontend.
+// ---- Slice 3b Task A, Subtask S2a: the plan-side pure layer ----
+//
+// DTOs and pure translations for the plan preview. No IPC yet (S2b), no
+// progress (S2c): everything here is a pure function over owned values, so
+// the pin tests run without a store, a window, or an advisor.
+
+/// One line of a plan change's diff, in the web's `ChangeView` vocabulary.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeDiffPayload {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// One auto-applicable plan change, exactly the web's `ChangeView` shape.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeChangePayload {
+    pub path: String,
+    pub expected_sha256: String,
+    pub before_text: String,
+    pub after_text: String,
+    pub diff: Vec<OptimizeDiffPayload>,
+}
+
+/// One quarantined plan item, exactly the web's `ProposalView` shape.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeProposalPayload {
+    pub path: Option<String>,
+    pub reason: String,
+    pub line: usize,
+}
+
+/// The plan preview: the saved plan's path plus the strict parse split into
+/// applicable changes and proposal-only items.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizePlanPayload {
+    pub plan_path: String,
+    pub applicable: Vec<OptimizeChangePayload>,
+    pub proposal_only: Vec<OptimizeProposalPayload>,
+}
+
+/// Pure mapping of the strict parse into the preview payload — the same
+/// field vocabulary `GET /api/optimize/plans/:job_id` serves, so the window
+/// and the browser agree on every field.
+fn optimize_plan_payload(plan_path: &Path, parsed: &ParsedPlan) -> OptimizePlanPayload {
+    OptimizePlanPayload {
+        plan_path: plan_path.display().to_string(),
+        applicable: parsed
+            .applicable
+            .iter()
+            .map(|change| OptimizeChangePayload {
+                path: change.path.display().to_string(),
+                expected_sha256: change.expected_sha256.clone(),
+                before_text: change.before_text.clone(),
+                after_text: change.after_text.clone(),
+                diff: saniwalens::core::optimize_apply::diff_lines(
+                    &change.before_text,
+                    &change.after_text,
+                )
+                .into_iter()
+                .map(|line| OptimizeDiffPayload {
+                    kind: match line.kind {
+                        DiffKind::Same => "same",
+                        DiffKind::Add => "add",
+                        DiffKind::Del => "del",
+                    },
+                    text: line.text,
+                })
+                .collect(),
+            })
+            .collect(),
+        proposal_only: parsed
+            .proposal_only
+            .iter()
+            .map(|item| OptimizeProposalPayload {
+                path: item.path.as_ref().map(|path| path.display().to_string()),
+                reason: item.reason.clone(),
+                line: item.line,
+            })
+            .collect(),
+    }
+}
+
+// Mirror of src/web/optimize.rs:resolve_scope_request (web frozen; canonical until Phase 17 moves it to lib).
+/// Validate GUI-supplied directives with the web's own limits: at most
+/// [`DIRECTIVES_MAX_COUNT`] notes, each at most [`DIRECTIVE_MAX_CHARS`]
+/// characters. Blanks vanish (the web flow's rule); over-count and over-long
+/// notes fail loudly with the true limit named.
+fn validate_directives_gui(raw: &[String]) -> Result<Vec<String>, String> {
+    if raw.len() > DIRECTIVES_MAX_COUNT {
+        return Err(format_gui_error(
+            "optimize plan",
+            format!(
+                "at most {DIRECTIVES_MAX_COUNT} directives are accepted (got {})",
+                raw.len()
+            ),
+        ));
+    }
+    let mut directives = Vec::new();
+    for item in raw {
+        let Some(clean) = collapse_directive(item) else {
+            continue;
+        };
+        if clean.chars().count() > DIRECTIVE_MAX_CHARS {
+            return Err(format_gui_error(
+                "optimize plan",
+                format!(
+                    "each directive must be at most {DIRECTIVE_MAX_CHARS} characters (got {})",
+                    clean.chars().count()
+                ),
+            ));
+        }
+        directives.push(clean);
+    }
+    Ok(directives)
+}
+
+// Mirror of src/cli/handoff.rs:require_headless (canonical until Phase 17 moves it to lib).
+/// Refuse interactive harnesses at the optimize IPC entries — a plan run
+/// hands a headless run's text to an apply, and an already-interactive
+/// session has no headless output to hand off. An exhaustive match with no
+/// wildcard: a future third run mode fails to compile here instead of
+/// slipping through at runtime.
+fn headless_harness_labels_gui() -> String {
+    Harness::ALL
+        .iter()
+        .filter(|harness| harness.launch_command().2 == RunMode::Headless)
+        .map(|harness| harness.label())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// Mirror of src/cli/handoff.rs:require_headless (canonical until Phase 17 moves it to lib).
+fn require_headless_gui(harness: &Harness) -> Result<(), String> {
+    match harness.launch_command().2 {
+        RunMode::Headless => Ok(()),
+        RunMode::Interactive => Err(format_gui_error(
+            "optimize",
+            format!(
+                "`optimize` needs a headless harness ({}): the {} session is already \
+                 interactive and applies its own plan",
+                headless_harness_labels_gui(),
+                harness.display_name(),
+            ),
+        )),
+    }
+}
+
+/// The `run_optimize_plan` result: the IPC surface always answers, so a
+/// failure is a `false` outcome carrying the [`format_gui_error`] wording,
+/// not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizePlanOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub plan: Option<OptimizePlanPayload>,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn plan_outcome_busy(harness: Harness) -> OptimizePlanOutcome {
+    OptimizePlanOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        plan: None,
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+// ---- Slice 3b Task A, Subtask S2c: the optimize progress vocabulary ----
+//
+// The optimize runs report on the shared `saniwalens://progress` event — no
+// new event type, no new `Stage` variant: one stage name per mutation kind
+// (`optimize-plan` for a plan run, `optimize-apply` for an apply), with the
+// counts riding the existing `done` / `total` / `message` contract. The
+// window tells a plan run from an analyze (or an apply) by the stage string
+// alone, exactly as it already does for `prepare` / `read` / `done`.
+
+/// The plan run's stage on the shared progress event.
+pub const OPTIMIZE_PLAN_STAGE: &str = "optimize-plan";
+
+/// The apply run's stage on the shared progress event (wired in S3).
+pub const OPTIMIZE_APPLY_STAGE: &str = "optimize-apply";
+
+/// Drop any message from a progress report before it reaches the window: the
+/// optimize path's contract is counts-only. Structural — there is no channel
+/// for a body, so file contents and tokens cannot ride the event even if a
+/// pipeline report ever attached one.
+fn strip_progress_detail(update: ProgressUpdate) -> ProgressUpdate {
+    ProgressUpdate {
+        detail: None,
+        ..update
+    }
+}
+
+/// The counts-only sink for the optimize runs: every report becomes the
+/// run's own stage frame with a running count, through
+/// [`strip_progress_detail`]. `Cell` because [`ProgressSink::report`] takes
+/// `&self` and the blocking task owns the sink alone.
+struct CountsOnlyProgress {
+    app: tauri::AppHandle,
+    stage: &'static str,
+    seen: Cell<usize>,
+}
+
+impl ProgressSink for CountsOnlyProgress {
+    fn report(&self, update: ProgressUpdate) {
+        let base = strip_progress_detail(update);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let _ = self.app.emit(
+            PROGRESS_EVENT,
+            ProgressEvent {
+                stage: self.stage,
+                done: Some(seen),
+                total: base.total,
+                message: None,
+            },
+        );
+    }
+}
+
+/// Run one optimize plan for the requested (or resolved default) harness on
+/// the blocking pool: refresh the store, then run the headless pipeline
+/// through the CLI's GUI seam. Interactive harnesses are refused before
+/// anything runs. Progress reuses the shared `saniwalens://progress` event:
+/// `optimize-plan` stage frames with running counts (never bodies) while the
+/// seam reports, plus the terminal `done` / `failed` frame every run ends
+/// with.
+#[tauri::command]
+async fn run_optimize_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+    scope: Option<String>,
+    directives: Option<Vec<String>>,
+) -> Result<OptimizePlanOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        require_headless_gui(&target)?;
+        let filter = scope_from_parts(scope.as_deref())?;
+        let directives = validate_directives_gui(directives.as_deref().unwrap_or(&[]))?;
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(plan_outcome_busy(target));
+        };
+        let emitter = EmitProgress {
+            app: emitter.clone(),
+        };
+        // Frozen skips the refresh and reads the store as-is (the CLI
+        // `--frozen` rule); otherwise the plan builds on a just-refreshed
+        // store, through the same guard-then-analyze entry the `run_analyze`
+        // command uses. The seam below only ever reads.
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        let outcome = match if frozen {
+            Ok(())
+        } else {
+            let projects = projects_dir_best_effort(&db_path);
+            run_analyze_with_progress(&target, projects, &db_path, &emitter).map(|_| ())
+        } {
+            Err(err) => OptimizePlanOutcome {
+                ok: false,
+                already_running: false,
+                harness: target.label(),
+                plan: None,
+                error: Some(format_gui_error("run optimize plan", err)),
+            },
+            Ok(_) => {
+                let plans =
+                    match saniwalens::cli::plans_dir(env.state_home, env.home.map(Path::new)) {
+                        Ok(plans) => plans,
+                        Err(err) => {
+                            return Ok(OptimizePlanOutcome {
+                                ok: false,
+                                already_running: false,
+                                harness: target.label(),
+                                plan: None,
+                                error: Some(format_gui_error("resolve plans dir", err)),
+                            });
+                        }
+                    };
+                let inputs = saniwalens::cli::GuiHeadlessPlanInputs {
+                    harness: target,
+                    scope: filter,
+                    language: resolved.language,
+                    directives,
+                    db_path: db_path.clone(),
+                    plans_dir: plans,
+                };
+                // Counts-only: the window sees `optimize-plan` frames with
+                // running counts, never the pipeline's messages.
+                let progress = CountsOnlyProgress {
+                    app: emitter.app.clone(),
+                    stage: OPTIMIZE_PLAN_STAGE,
+                    seen: Cell::new(0),
+                };
+                match saniwalens::cli::run_gui_headless_plan(&inputs, &progress) {
+                    Ok(output) => OptimizePlanOutcome {
+                        ok: true,
+                        already_running: false,
+                        harness: target.label(),
+                        plan: Some(optimize_plan_payload(&output.plan_path, &output.parsed)),
+                        error: None,
+                    },
+                    Err(err) => OptimizePlanOutcome {
+                        ok: false,
+                        already_running: false,
+                        harness: target.label(),
+                        plan: None,
+                        error: Some(format_gui_error("run optimize plan", err)),
+                    },
+                }
+            }
+        };
+        drop(slot);
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter
+            .app
+            .emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("run optimize plan", err))?
+}
+
+// ---- Slice 3b Task A, Subtask S3a: the apply side ----
+//
+// Pure translations plus the `apply_optimize` IPC. The transaction itself
+// runs library-side (`optimize_transact::{dry_run_apply, apply_selected}`,
+// already public); the GUI only translates inputs, folds the dialog verdict,
+// and assembles the write boundary from already-owned values.
+
+// Mirror of src/web/optimize.rs:adopt_project_roots (web frozen; canonical until Phase 17 moves it to lib).
+/// Adopt store project roots that exist as absolute directories today.
+/// Store roots are transcript-sourced strings; the boundary's authority is
+/// the live environment, never the database's text.
+fn adopt_project_roots_gui(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    roots
+        .into_iter()
+        .filter(|root| root.is_absolute() && root.is_dir())
+        .collect()
+}
+
+/// Pure assembly of the apply's write boundary from already-owned values —
+/// the same rule as the web's `allow_roots_for`: the harness's global root
+/// plus the adopted project roots, failing when nothing resolves (editing
+/// against an empty boundary would deny every path one by one instead of
+/// saying the roots are missing).
+fn allow_roots_gui(
+    harness: Harness,
+    claude_config_dir: Option<PathBuf>,
+    config_home: Option<&Path>,
+    home: Option<&Path>,
+    project_roots: Vec<PathBuf>,
+) -> Result<AllowRoots, String> {
+    let global =
+        saniwalens::web::optimize::global_root_for(harness, claude_config_dir, config_home, home);
+    let mut projects = adopt_project_roots_gui(project_roots);
+    projects.sort();
+    projects.dedup();
+    if global.is_none() && projects.is_empty() {
+        return Err(format_gui_error(
+            "resolve config roots",
+            format!("no config roots resolve for harness '{}'", harness.label()),
+        ));
+    }
+    Ok(AllowRoots {
+        global: global.into_iter().collect(),
+        projects,
+    })
+}
+
+/// The production boundary gather: the explicit Claude dir from the process
+/// (mirroring the web handler — never read in unit tests, which call
+/// [`allow_roots_gui`] directly) plus the analyzed store's project roots.
+fn allow_roots_live(
+    harness: Harness,
+    store: &Store,
+    env: &SessionEnv,
+) -> Result<AllowRoots, String> {
+    let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let projects: Vec<PathBuf> = store
+        .session_roots()
+        .map_err(|err| format_gui_error("read store roots", err))?
+        .into_iter()
+        .map(|(root, _project)| PathBuf::from(root))
+        .collect();
+    allow_roots_gui(
+        harness,
+        claude_dir,
+        env.config_home,
+        env.home.map(Path::new),
+        projects,
+    )
+}
+
+/// One IPC apply item: the preview-time hash plus the new bytes as text, or
+/// `None` to delete the file (the web's `ApplyItemRequest` shape).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeApplyItem {
+    pub path: String,
+    pub expected_sha256: String,
+    #[serde(default)]
+    pub new_body: Option<String>,
+}
+
+/// Pure translation of the IPC items into the transaction's writes: every
+/// path must be absolute (the web handler's rule), and at least one item is
+/// required. `None` bodies stay `None` — a deletion, never an empty write.
+fn build_pending_writes(items: &[OptimizeApplyItem]) -> Result<Vec<PendingWrite>, String> {
+    if items.is_empty() {
+        return Err(format_gui_error(
+            "apply optimize",
+            "expected at least one item to apply",
+        ));
+    }
+    items
+        .iter()
+        .map(|item| {
+            let path = PathBuf::from(&item.path);
+            if !path.is_absolute() {
+                return Err(format_gui_error(
+                    "apply optimize",
+                    format!("every item path must be absolute: '{}'", item.path),
+                ));
+            }
+            Ok(PendingWrite {
+                path,
+                expected_sha256: item.expected_sha256.clone(),
+                new_body: item.new_body.as_ref().map(|text| text.as_bytes().to_vec()),
+            })
+        })
+        .collect()
+}
+
+/// The frontend dialog's verdict, folded without touching the filesystem:
+/// `Proceed` carries the validated writes, `Aborted` keeps the plan file and
+/// changes nothing. Pure over the dialog result — Task B's dialog only
+/// supplies the `confirmed` bit.
+#[derive(Debug)]
+pub enum ApplyDecision {
+    Proceed { items: Vec<PendingWrite> },
+    Aborted,
+}
+
+fn decide_apply_confirmation(confirmed: bool, items: Vec<PendingWrite>) -> ApplyDecision {
+    if confirmed {
+        ApplyDecision::Proceed { items }
+    } else {
+        ApplyDecision::Aborted
+    }
+}
+
+/// The `apply_optimize` result: the same always-answer shape — a refusal or
+/// a failed write is a `false` outcome, not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeApplyOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub dry_run: bool,
+    pub applied: Vec<String>,
+    pub generation: String,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn apply_outcome_busy(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// The frozen refusal: mutations are disabled, so nothing runs. The web's
+/// `frozen_mode` refusal as an outcome, so the window shows it where the
+/// apply button already went inert (Task B reads `MetaPayload.frozen`).
+fn apply_outcome_frozen(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some(format_gui_error(
+            "apply optimize",
+            "mutations are disabled (frozen mode): refusing to apply",
+        )),
+    }
+}
+
+/// The cancelled outcome: the dialog said no, so nothing ran and nothing
+/// changed — the created plan stays where it is (only an explicit cleanup
+/// sweep removes plans).
+fn apply_outcome_aborted(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
+    OptimizeApplyOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        applied: Vec::new(),
+        generation: String::new(),
+        error: Some("apply cancelled: the plan is kept and nothing was changed".to_string()),
+    }
+}
+
+/// Map an apply refusal to the user-facing wording. The typed errors carry
+/// paths and hashes only — never file bodies — so the message is safe to
+/// show (pinned by `apply_errors_carry_paths_never_bodies`).
+fn map_apply_error_gui(err: saniwalens::web::optimize_transact::ApplyError) -> String {
+    format_gui_error("apply optimize", err)
+}
+
+/// The one `optimize-apply` frame a finished apply emits on the shared
+/// event: the applied count on the existing envelope, never bodies. Pure so
+/// the shape is pinned without a window.
+fn apply_progress_event(applied: usize) -> ProgressEvent {
+    ProgressEvent {
+        stage: OPTIMIZE_APPLY_STAGE,
+        done: Some(applied),
+        total: None,
+        message: None,
+    }
+}
+
+/// Apply (or validate only, with `dry_run`) the selected plan items on the
+/// blocking pool, through the web's own transaction. `confirmed` is the
+/// frontend dialog's verdict (Task B): `false` changes nothing and keeps the
+/// plan. Frozen wiring lands in S4; this step never consults it.
+#[tauri::command]
+async fn apply_optimize(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+    items: Vec<OptimizeApplyItem>,
+    confirmed: bool,
+    dry_run: bool,
+) -> Result<OptimizeApplyOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        require_headless_gui(&target)?;
+        let pending = build_pending_writes(&items)?;
+        // The dialog said no: nothing runs, nothing changes. This folds
+        // before the slot — a cancel needs no serialization.
+        let ApplyDecision::Proceed { items: pending } =
+            decide_apply_confirmation(confirmed, pending)
+        else {
+            return Ok(apply_outcome_aborted(target, dry_run));
+        };
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        // Frozen refuses before the slot: nothing runs, nothing changes.
+        // The same bit rides into the transaction below (the web's own
+        // `frozen` argument) as defense in depth.
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        if frozen {
+            return Ok(apply_outcome_frozen(target, dry_run));
+        }
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(apply_outcome_busy(target, dry_run));
+        };
+        let outcome = (|| -> Result<OptimizeApplyOutcome, String> {
+            let store = open_store_readonly(&target, &db_path)?;
+            let Some(store) = store else {
+                return Ok(OptimizeApplyOutcome {
+                    ok: false,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: Vec::new(),
+                    generation: String::new(),
+                    error: Some(format_gui_error(
+                        "apply optimize",
+                        format!("no analyzed store found for harness '{}'", target.label()),
+                    )),
+                });
+            };
+            let allow_roots = allow_roots_live(target, &store, &env)?;
+            let backups = saniwalens::cli::backups_dir(env.state_home, env.home.map(Path::new))
+                .map_err(|err| format_gui_error("resolve backups dir", err))?;
+            if dry_run {
+                // Validate-only: the real apply's own refusal ladder, without
+                // a generation or a target write.
+                saniwalens::web::optimize_transact::dry_run_apply(&allow_roots, &pending, frozen)
+                    .map_err(map_apply_error_gui)?;
+                Ok(OptimizeApplyOutcome {
+                    ok: true,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: pending
+                        .iter()
+                        .map(|item| item.path.display().to_string())
+                        .collect(),
+                    generation: String::new(),
+                    error: None,
+                })
+            } else {
+                let applied = saniwalens::web::optimize_transact::apply_selected(
+                    &backups,
+                    &allow_roots,
+                    &pending,
+                    frozen,
+                )
+                .map_err(map_apply_error_gui)?;
+                Ok(OptimizeApplyOutcome {
+                    ok: true,
+                    already_running: false,
+                    harness: target.label(),
+                    dry_run,
+                    applied: applied
+                        .applied
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect(),
+                    generation: applied.generation.display().to_string(),
+                    error: None,
+                })
+            }
+        })();
+        drop(slot);
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => OptimizeApplyOutcome {
+                ok: false,
+                already_running: false,
+                harness: target.label(),
+                dry_run,
+                applied: Vec::new(),
+                generation: String::new(),
+                error: Some(error),
+            },
+        };
+        if outcome.ok {
+            let _ = emitter.emit(PROGRESS_EVENT, apply_progress_event(outcome.applied.len()));
+        }
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("apply optimize", err))?
+}
+
+/// One listed cleanup entry: a plan file or one backup generation dir, with
+/// the recursive size the CLI listing reports.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupEntryPayload {
+    pub path: String,
+    pub bytes: u64,
+    pub modified: String,
+}
+
+/// The `get_cleanup` result: the CLI `--apply` handoff's saved plans and
+/// backup generations, newest first — the same entries the CLI `cleanup`
+/// listing prints. `skipped` counts entries that could not be read (the
+/// listing never fails over one bad entry).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupPayload {
+    pub plans: Vec<CleanupEntryPayload>,
+    pub backups: Vec<CleanupEntryPayload>,
+    pub skipped: usize,
+}
+
+/// Pure mapping of one area's collected entries into the payload: newest
+/// first (the same order the sweep keeps in), times as RFC 3339.
+fn cleanup_entries_payload(entries: Vec<saniwalens::cli::Entry>) -> Vec<CleanupEntryPayload> {
+    let mut entries = entries;
+    entries.sort_by(|left, right| {
+        right
+            .modified
+            .cmp(&left.modified)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    entries
+        .into_iter()
+        .map(|entry| CleanupEntryPayload {
+            path: entry.path.display().to_string(),
+            bytes: entry.bytes,
+            modified: saniwalens::time::format_system_time_utc_rfc3339(entry.modified),
+        })
+        .collect()
+}
+
+/// List the saved plans and backup generations with their sizes. Read-only:
+/// no guard, no progress — the same instant read as `get_view`.
+#[tauri::command]
+async fn get_cleanup() -> Result<CleanupPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let home = env.home.map(Path::new);
+        let plans_dir = saniwalens::cli::plans_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("list cleanup", err))?;
+        let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("list cleanup", err))?;
+        let plans = saniwalens::cli::collect_entries(&plans_dir);
+        let backups = saniwalens::cli::collect_entries(&backups_dir);
+        Ok(CleanupPayload {
+            plans: cleanup_entries_payload(plans.entries),
+            backups: cleanup_entries_payload(backups.entries),
+            skipped: plans.skipped + backups.skipped,
+        })
+    })
+    .await
+    .map_err(|err| format_gui_error("list cleanup", err))?
+}
+
+/// The `run_cleanup_keep` result: per-area kept counts plus what the sweep
+/// actually removed. Victims that vanished since the listing are ignored,
+/// never reported removed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupSweepOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub keep: usize,
+    pub kept_plans: usize,
+    pub kept_backups: usize,
+    pub removed: Vec<String>,
+    pub removed_bytes: u64,
+    pub skipped: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn sweep_outcome_busy(keep: usize) -> CleanupSweepOutcome {
+    CleanupSweepOutcome {
+        ok: false,
+        already_running: true,
+        keep,
+        kept_plans: 0,
+        kept_backups: 0,
+        removed: Vec::new(),
+        removed_bytes: 0,
+        skipped: Vec::new(),
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// `frozen_mode` refusal as an outcome, mirroring the web's
+/// `POST /api/cleanup` 409 (`handle_cleanup_post`): while frozen, not even
+/// the plans/backups sweep runs. The window shows it where the sweep button
+/// already went inert.
+fn sweep_outcome_frozen(keep: usize) -> CleanupSweepOutcome {
+    CleanupSweepOutcome {
+        ok: false,
+        already_running: false,
+        keep,
+        kept_plans: 0,
+        kept_backups: 0,
+        removed: Vec::new(),
+        removed_bytes: 0,
+        skipped: Vec::new(),
+        error: Some(format_gui_error(
+            "sweep cleanup",
+            "mutations are disabled (frozen mode): refusing to sweep",
+        )),
+    }
+}
+
+/// Sweep both areas down to the newest `keep` entries each: snapshot, then
+/// delete — the same intent shape the CLI sweep owns. Takes the optimize
+/// slot: the sweep deletes under the same `plans/` and `backups/` an apply
+/// writes to.
+#[tauri::command]
+async fn run_cleanup_keep(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    keep: usize,
+) -> Result<CleanupSweepOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let home = env.home.map(Path::new);
+        let plans_dir = saniwalens::cli::plans_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("sweep cleanup", err))?;
+        let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
+            .map_err(|err| format_gui_error("sweep cleanup", err))?;
+        // Frozen refuses before the slot: nothing runs, nothing is deleted.
+        // Mirrors the web's `POST /api/cleanup` 409 (`handle_cleanup_post`).
+        if gui.frozen.load(Ordering::Relaxed) {
+            return Ok(sweep_outcome_frozen(keep));
+        }
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(sweep_outcome_busy(keep));
+        };
+        let outcome = (|| -> Result<CleanupSweepOutcome, String> {
+            let plans = saniwalens::cli::collect_entries(&plans_dir);
+            let backups = saniwalens::cli::collect_entries(&backups_dir);
+            let plans_report = saniwalens::cli::sweep_area(&plans_dir, plans.entries, keep)
+                .map_err(|err| format_gui_error("sweep cleanup", err))?;
+            let backups_report = saniwalens::cli::sweep_area(&backups_dir, backups.entries, keep)
+                .map_err(|err| format_gui_error("sweep cleanup", err))?;
+            let removed: Vec<(String, u64)> = plans_report
+                .removed
+                .iter()
+                .chain(backups_report.removed.iter())
+                .map(|entry| (entry.path.display().to_string(), entry.bytes))
+                .collect();
+            Ok(CleanupSweepOutcome {
+                ok: true,
+                already_running: false,
+                keep,
+                kept_plans: plans_report.kept,
+                kept_backups: backups_report.kept,
+                removed_bytes: removed.iter().map(|(_, bytes)| bytes).sum(),
+                removed: removed.into_iter().map(|(path, _)| path).collect(),
+                skipped: plans_report
+                    .skipped
+                    .iter()
+                    .chain(backups_report.skipped.iter())
+                    .map(|path| path.display().to_string())
+                    .collect(),
+                error: None,
+            })
+        })();
+        drop(slot);
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => CleanupSweepOutcome {
+                ok: false,
+                already_running: false,
+                keep,
+                kept_plans: 0,
+                kept_backups: 0,
+                removed: Vec::new(),
+                removed_bytes: 0,
+                skipped: Vec::new(),
+                error: Some(error),
+            },
+        };
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("sweep cleanup", err))?
+}
+
+/// Build the Tauri app and run its event loop: the nine IPC commands and
+/// the shared state holding the analyze and optimize guards — the window
+/// logic lives in the frontend.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -896,6 +1842,10 @@ pub fn run() {
             run_analyze,
             get_view,
             reveal_store,
+            run_optimize_plan,
+            apply_optimize,
+            get_cleanup,
+            run_cleanup_keep,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1134,6 +2084,51 @@ mod tests {
     }
 
     #[test]
+    fn optimize_guard_admits_one_and_blocks_until_released() {
+        let guard = OptimizeGuard::default();
+        assert!(guard.try_begin(), "the first caller wins the slot");
+        assert!(!guard.try_begin(), "a second caller is refused");
+        guard.end();
+        assert!(guard.try_begin(), "release hands the slot back");
+    }
+
+    #[test]
+    fn optimize_slot_releases_on_unwind_so_a_panic_cannot_strand_it() {
+        let guard = OptimizeGuard::default();
+        let panicked = std::panic::catch_unwind(|| {
+            let _slot = guard.try_slot().expect("the first caller owns the slot");
+            assert!(
+                guard.try_slot().is_none(),
+                "a second caller is refused while the slot is held"
+            );
+            // The blocking task dies mid-plan: the unwind drops `_slot`.
+            panic!("optimize exploded");
+        });
+
+        assert!(panicked.is_err(), "the panic escapes to the JoinError");
+        assert!(
+            guard.try_slot().is_some(),
+            "the unwind released the slot for the next plan or apply"
+        );
+    }
+
+    #[test]
+    fn plan_and_apply_share_the_one_optimize_slot() {
+        // plan と apply は同一スロットで直列化する: the two entries below
+        // both claim `optimize_running`, so holding the slot here refuses
+        // both — pinned at the guard level, before any IPC exists.
+        let state = GuiState::default();
+        let _slot = state
+            .optimize_running
+            .try_slot()
+            .expect("the first caller owns the optimize slot");
+        assert!(
+            state.optimize_running.try_slot().is_none(),
+            "a plan run and an apply cannot overlap"
+        );
+    }
+
+    #[test]
     fn progress_event_carries_the_stage_wire_name_and_counts() {
         let event = ProgressEvent::from_update(&ProgressUpdate::stage(Stage::Prepare));
         assert_eq!(event.stage, "prepare");
@@ -1186,7 +2181,7 @@ mod tests {
             home: None,
             config_home: Some(&config),
         };
-        let meta = meta_payload(&env, None).expect("meta assembles without any store");
+        let meta = meta_payload(&env, None, false).expect("meta assembles without any store");
         assert_eq!(meta.harness, "claude");
         assert_eq!(meta.language, "en");
         assert_eq!(meta.available_harnesses.len(), 3);
@@ -1223,7 +2218,7 @@ mod tests {
             home: None,
             config_home: Some(&config),
         };
-        let meta = meta_payload(&env, None).expect("meta assembles with a config file");
+        let meta = meta_payload(&env, None, false).expect("meta assembles with a config file");
         assert_eq!(meta.harness, "opencode");
         assert_eq!(meta.language, "ja");
         let _ = std::fs::remove_dir_all(&state);
@@ -1422,5 +2417,530 @@ mod tests {
             .expect_err("a whitespace root fails");
         assert!(err.contains("path is empty"), "was: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2a): plan pure layer ----
+
+    #[test]
+    fn require_headless_gui_accepts_only_the_headless_run() {
+        // The gate's contract, pinned directly: opencode passes, the
+        // interactive harnesses fail. A future third run mode must extend
+        // the table — and the exhaustive match forces that at compile time.
+        assert!(require_headless_gui(&Harness::Opencode).is_ok());
+        for harness in [Harness::Claude, Harness::Kilocode] {
+            let err = require_headless_gui(&harness).expect_err("interactive refuses");
+            assert!(err.contains("headless"), "was: {err}");
+            assert!(
+                err.contains("opencode"),
+                "the refusal names the allowed headless harness: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_directives_gui_collapses_blanks_and_pins_the_limits() {
+        assert!(
+            validate_directives_gui(&[])
+                .expect("no directives pass")
+                .is_empty()
+        );
+        // Blanks vanish instead of shipping an empty section.
+        let cleaned = validate_directives_gui(&[
+            "  keep  skills  ".to_string(),
+            "   ".to_string(),
+            String::new(),
+        ])
+        .expect("blanks collapse away");
+        assert_eq!(cleaned, vec!["keep skills".to_string()]);
+
+        // Over-count fails with the true limit named.
+        let many: Vec<String> = (0..=DIRECTIVES_MAX_COUNT)
+            .map(|i| format!("note {i}"))
+            .collect();
+        let err = validate_directives_gui(&many).expect_err("over-count fails");
+        assert!(
+            err.contains(&DIRECTIVES_MAX_COUNT.to_string()),
+            "was: {err}"
+        );
+
+        // Over-long fails with the true limit named; exactly at it passes.
+        let err = validate_directives_gui(&["x".repeat(DIRECTIVE_MAX_CHARS + 1)])
+            .expect_err("over-long fails");
+        assert!(err.contains(&DIRECTIVE_MAX_CHARS.to_string()), "was: {err}");
+        let exact = "x".repeat(DIRECTIVE_MAX_CHARS);
+        assert_eq!(
+            validate_directives_gui(std::slice::from_ref(&exact)).expect("at-limit passes"),
+            vec![exact]
+        );
+    }
+
+    #[test]
+    fn optimize_plan_payload_maps_applicable_and_proposal_only() {
+        // The preview vocabulary matches the web's `PlanView` field for
+        // field: paths, hashes, before/after texts, line diffs, and the
+        // quarantined items with their reasons.
+        let text = "### change /tmp/plan-settings.json\nsha-before: 0000000000000000000000000000000000000000000000000000000000000000\n--- before\nold line\n--- after\nnew line\n--- end\n\n### Change /tmp/near-miss.md\n";
+        let parsed =
+            saniwalens::core::optimize_apply::parse_plan(text).expect("the fixture parses");
+        assert_eq!(parsed.applicable.len(), 1);
+        assert_eq!(parsed.proposal_only.len(), 1);
+
+        let payload = optimize_plan_payload(Path::new("/tmp/plan.md"), &parsed);
+        assert_eq!(payload.plan_path, "/tmp/plan.md");
+        let change = &payload.applicable[0];
+        assert_eq!(change.path, "/tmp/plan-settings.json");
+        assert_eq!(
+            change.expected_sha256,
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        );
+        let kinds: Vec<&str> = change.diff.iter().map(|line| line.kind).collect();
+        assert!(kinds.contains(&"del"), "the old line reads as a deletion");
+        assert!(kinds.contains(&"add"), "the new line reads as an addition");
+
+        // The near-miss header quarantines without a path — never silent.
+        let proposal = &payload.proposal_only[0];
+        assert!(proposal.path.is_none());
+        assert!(!proposal.reason.is_empty());
+        assert!(proposal.line > 0);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2b): the plan IPC ----
+
+    #[test]
+    fn plan_outcome_busy_marks_already_running() {
+        let outcome = plan_outcome_busy(Harness::Opencode);
+        assert!(!outcome.ok);
+        assert!(outcome.already_running);
+        assert!(outcome.plan.is_none());
+        assert_eq!(outcome.harness, "opencode");
+        assert!(outcome.error.is_some());
+    }
+    #[test]
+    fn gui_headless_plan_fails_before_any_spawn_without_a_store() {
+        // The seam opens the store before spawning anything: a missing store
+        // fails here, so this test never needs an advisor binary.
+        use saniwalens::core::progress::NoProgress;
+        let missing = std::env::temp_dir().join("saniwalens-gui-test-no-such-store.db");
+        let _ = std::fs::remove_file(&missing);
+        let inputs = saniwalens::cli::GuiHeadlessPlanInputs {
+            harness: Harness::Opencode,
+            scope: saniwalens::core::scope::ScopeFilter::All,
+            language: saniwalens::core::optimize::AdvisorLanguage::En,
+            directives: Vec::new(),
+            db_path: missing.clone(),
+            plans_dir: std::env::temp_dir().join("saniwalens-gui-test-no-such-plans"),
+        };
+        let Err(err) = saniwalens::cli::run_gui_headless_plan(&inputs, &NoProgress) else {
+            panic!("a missing store fails before any spawn");
+        };
+        let rendered = format!("{err:#}");
+        assert!(rendered.contains("open store"), "was: {rendered}");
+        assert!(
+            rendered.contains(&missing.display().to_string()),
+            "was: {rendered}"
+        );
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2c): progress ----
+
+    #[test]
+    fn strip_progress_detail_drops_bodies_and_keeps_counts() {
+        // The counts-only contract, pinned at the pure core: a report
+        // carrying a body leaves the strip without one, counts intact.
+        let secret = "SECRET_BODY_9f31-never-on-the-wire";
+        let stripped = strip_progress_detail(
+            ProgressUpdate::counted(Stage::Advisor, 3, 9).with_detail(secret),
+        );
+        assert_eq!(stripped.done, Some(3));
+        assert_eq!(stripped.total, Some(9));
+        assert!(stripped.detail.is_none(), "the body is gone");
+    }
+
+    #[test]
+    fn optimize_stage_vocabulary_is_distinct_from_analyze_stages() {
+        // The window tells runs apart by stage string alone, so the optimize
+        // names must collide with neither each other nor any analyze stage.
+        assert_ne!(OPTIMIZE_PLAN_STAGE, OPTIMIZE_APPLY_STAGE);
+        for stage in Stage::ALL {
+            assert_ne!(OPTIMIZE_PLAN_STAGE, stage.wire_name());
+            assert_ne!(OPTIMIZE_APPLY_STAGE, stage.wire_name());
+        }
+    }
+
+    #[test]
+    fn progress_event_reuse_carries_counts_without_new_types() {
+        // No new event type: the existing envelope carries the optimize
+        // frame — stage, counts, and a null message — with no other field
+        // a body could hide in.
+        let event = ProgressEvent {
+            stage: OPTIMIZE_PLAN_STAGE,
+            done: Some(2),
+            total: None,
+            message: None,
+        };
+        let json = serde_json::to_value(&event).expect("event serializes");
+        let frame = json.as_object().expect("the frame is an object");
+        assert_eq!(frame.len(), 4, "the envelope gains no field: {frame:?}");
+        assert_eq!(frame["stage"], OPTIMIZE_PLAN_STAGE);
+        assert_eq!(frame["done"], 2);
+        assert_eq!(frame["message"], serde_json::Value::Null);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S3a): apply ----
+
+    /// One IPC apply item over a synthetic target, for the translation tests.
+    fn apply_item(path: &Path, hash: &str, body: Option<&str>) -> OptimizeApplyItem {
+        OptimizeApplyItem {
+            path: path.display().to_string(),
+            expected_sha256: hash.to_string(),
+            new_body: body.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn build_pending_writes_rejects_empty_batches_and_relative_paths() {
+        let err = build_pending_writes(&[]).expect_err("an empty batch fails");
+        assert!(err.contains("at least one"), "was: {err}");
+
+        // The web handler's rule, pinned with `.expect`: every path absolute.
+        let err = build_pending_writes(&[apply_item(
+            Path::new("relative/settings.json"),
+            "abc",
+            Some("x"),
+        )])
+        .expect_err("a relative path fails");
+        assert!(err.contains("absolute"), "was: {err}");
+        assert!(err.contains("relative/settings.json"), "was: {err}");
+    }
+
+    #[test]
+    fn build_pending_writes_maps_a_delete_and_a_write() {
+        let dir = temp_root("pending-map");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let gone = dir.join("gone.md");
+        std::fs::write(&gone, "stale\n").expect("write the fixture");
+
+        let pending = build_pending_writes(&[
+            apply_item(&target, "hash-target", Some("after\n")),
+            apply_item(&gone, "hash-gone", None),
+        ])
+        .expect("absolute items translate");
+        assert_eq!(pending.len(), 2);
+        assert_eq!(
+            pending[0].new_body.as_deref(),
+            Some(b"after\n".as_slice()),
+            "a body travels as bytes"
+        );
+        assert!(
+            pending[1].new_body.is_none(),
+            "a missing body is a deletion, never an empty write"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decide_confirmation_approved_carries_the_writes() {
+        let dir = temp_root("confirm-approved");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let pending = build_pending_writes(&[apply_item(&target, "hash", Some("after\n"))])
+            .expect("items translate");
+
+        let ApplyDecision::Proceed { items } = decide_apply_confirmation(true, pending) else {
+            panic!("an approval must proceed");
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].path, target);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decide_confirmation_cancelled_keeps_the_plan_and_writes_nothing() {
+        // BDD "適用の取り止め": cancel changes nothing — the plan file stays
+        // and the target is byte-identical. The decision is pure over the
+        // dialog result, so the test asserts the filesystem, not a mock.
+        let dir = temp_root("confirm-cancelled");
+        let plan = dir.join("plan-1.md");
+        std::fs::write(&plan, "the saved plan").expect("write the plan");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+        let pending = build_pending_writes(&[apply_item(&target, "hash", Some("after\n"))])
+            .expect("items translate");
+
+        let decision = decide_apply_confirmation(false, pending);
+        assert!(
+            matches!(decision, ApplyDecision::Aborted),
+            "a cancel aborts"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&plan).expect("the plan is kept"),
+            "the saved plan"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("the target is untouched"),
+            "before\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adopt_project_roots_gui_keeps_only_live_absolute_dirs() {
+        // The mirror's rule, pinned directly: absolute + existing adopts,
+        // everything else drops. The web side is frozen, so this table is
+        // the contract's second copy, not a guess.
+        let live = temp_root("adopt-live");
+        let gone = live.join("no-such-dir");
+        let adopted =
+            adopt_project_roots_gui(vec![live.clone(), PathBuf::from("relative/dir"), gone]);
+        assert_eq!(adopted, vec![live.clone()]);
+        let _ = std::fs::remove_dir_all(&live);
+    }
+
+    #[test]
+    fn allow_roots_gui_assembles_global_and_projects_or_refuses_empty() {
+        // Empty everywhere refuses instead of denying every path one by one.
+        let err = allow_roots_gui(Harness::Opencode, None, None, None, Vec::new())
+            .expect_err("no roots fail");
+        assert!(err.contains("no config roots resolve"), "was: {err}");
+
+        // A synthetic config home resolves the global root; a live project
+        // dir adopts beside it.
+        let config = temp_root("allowroots-config");
+        let project = temp_root("allowroots-project");
+        let roots = allow_roots_gui(
+            Harness::Opencode,
+            None,
+            Some(&config),
+            None,
+            vec![project.clone(), PathBuf::from("relative/dir")],
+        )
+        .expect("a config home plus a live project resolve");
+        assert_eq!(roots.global.len(), 1);
+        assert!(
+            roots.global[0].starts_with(&config),
+            "the global root lives under the config home: {:?}",
+            roots.global[0]
+        );
+        assert_eq!(roots.projects, vec![project.clone()]);
+        let _ = std::fs::remove_dir_all(&config);
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn apply_outcomes_mark_busy_cancelled_and_failed_shapes() {
+        let busy = apply_outcome_busy(Harness::Claude, false);
+        assert!(!busy.ok && busy.already_running && busy.applied.is_empty());
+
+        let aborted = apply_outcome_aborted(Harness::Opencode, true);
+        assert!(!aborted.ok && !aborted.already_running && aborted.dry_run);
+        assert!(aborted.error.as_deref().is_some_and(|e| e.contains("kept")));
+    }
+
+    #[test]
+    fn apply_errors_carry_paths_never_bodies() {
+        // The refusal wording names the path, never the bytes: bodies must
+        // not leak into the IPC error strings the window shows.
+        use saniwalens::web::optimize_transact::ApplyError;
+        let body = "SECRET_BODY_9f31-never-in-an-error";
+        let path = PathBuf::from("/tmp/saniwalens-gui-test/settings.json");
+        for err in [
+            ApplyError::NotAllowed(vec![path.clone()]),
+            ApplyError::ChangedSincePreview(vec![path.clone()]),
+        ] {
+            let message = map_apply_error_gui(err);
+            assert!(
+                message.contains(&path.display().to_string()),
+                "was: {message}"
+            );
+            assert!(!message.contains(body), "was: {message}");
+        }
+    }
+
+    #[test]
+    fn apply_progress_event_carries_the_count_on_the_shared_envelope() {
+        let event = apply_progress_event(3);
+        assert_eq!(event.stage, OPTIMIZE_APPLY_STAGE);
+        assert_eq!(event.done, Some(3));
+        assert!(event.total.is_none());
+        assert!(event.message.is_none());
+        let json = serde_json::to_value(&event).expect("event serializes");
+        assert_eq!(json["stage"], OPTIMIZE_APPLY_STAGE);
+        assert_eq!(json["message"], serde_json::Value::Null);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S3b): cleanup ----
+    #[test]
+    fn cleanup_entries_payload_sorts_newest_first_with_rfc3339_times() {
+        // The display order matches the sweep's keep order: newest first,
+        // ties broken by path — the sweep keeps what the listing shows.
+        use std::time::{Duration, SystemTime};
+        let older = saniwalens::cli::Entry {
+            path: PathBuf::from("/tmp/saniwalens-gui-test/plan-old.md"),
+            bytes: 3,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+        };
+        let newer = saniwalens::cli::Entry {
+            path: PathBuf::from("/tmp/saniwalens-gui-test/plan-new.md"),
+            bytes: 30,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(300),
+        };
+        let payload = cleanup_entries_payload(vec![older.clone(), newer.clone()]);
+        assert_eq!(payload.len(), 2);
+        assert_eq!(payload[0].path, newer.path.display().to_string());
+        assert_eq!(payload[0].bytes, 30);
+        assert!(
+            payload[0].modified.starts_with("1970-01-01T"),
+            "was: {}",
+            payload[0].modified
+        );
+        assert_eq!(payload[1].path, older.path.display().to_string());
+    }
+
+    #[test]
+    fn sweep_victim_choice_keeps_the_newest_generations() {
+        // The deletion-target choice the sweep IPC runs on, pinned from the
+        // GUI side: newest `keep` stay, the rest go.
+        use std::time::{Duration, SystemTime};
+        let entry = |name: &str, secs: u64| saniwalens::cli::Entry {
+            path: PathBuf::from(name),
+            bytes: name.len() as u64,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+        };
+        let (kept, victims) = saniwalens::cli::select_victims(
+            vec![entry("oldest", 1), entry("mid", 2), entry("newest", 3)],
+            2,
+        );
+        assert_eq!(kept.len(), 2);
+        assert_eq!(victims.len(), 1);
+        assert_eq!(victims[0].path, PathBuf::from("oldest"));
+    }
+
+    #[test]
+    fn plans_and_backups_share_one_state_home_between_gui_and_cli() {
+        // The safety absolute: the GUI resolves the same `plans/` and
+        // `backups/` the CLI `--apply` handoff owns. A CLI-side write lands
+        // where the GUI-side listing reads it back.
+        let state = temp_root("cleanup-share-state");
+        let home = temp_root("cleanup-share-home");
+        let plans = saniwalens::cli::plans_dir(Some(&state), Some(&home))
+            .expect("plans resolve under the synthetic home");
+        let backups = saniwalens::cli::backups_dir(Some(&state), Some(&home))
+            .expect("backups resolve under the synthetic home");
+        assert_eq!(plans.parent(), backups.parent());
+        assert_eq!(
+            plans.parent().expect("plans has a parent"),
+            state.join("saniwalens").as_path()
+        );
+
+        std::fs::create_dir_all(&plans).expect("the CLI-side write lands");
+        std::fs::write(plans.join("plan-x.md"), "plan text").expect("plan writes");
+        let listed = saniwalens::cli::collect_entries(&plans);
+        assert_eq!(listed.skipped, 0);
+        assert!(
+            listed
+                .entries
+                .iter()
+                .any(|entry| entry.path.ends_with("plan-x.md")),
+            "the GUI-side listing sees the CLI-side plan"
+        );
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sweep_round_trip_removes_only_past_keep_under_a_synthetic_home() {
+        // End to end on synthetic ground: real files list with sizes, and
+        // the sweep removes exactly past `keep` (mtime ties break by path,
+        // so the count holds either way). Real config is never touched.
+        let state = temp_root("cleanup-sweep-state");
+        let home = temp_root("cleanup-sweep-home");
+        let plans = saniwalens::cli::plans_dir(Some(&state), Some(&home)).expect("plans resolve");
+        std::fs::create_dir_all(&plans).expect("the area exists");
+        std::fs::write(plans.join("plan-a.md"), "old").expect("first writes");
+        std::fs::write(plans.join("plan-b.md"), "new!!").expect("second writes");
+
+        let report = saniwalens::cli::sweep_area(
+            &plans,
+            saniwalens::cli::collect_entries(&plans).entries,
+            1,
+        )
+        .expect("the sweep runs");
+        assert_eq!(report.kept, 1);
+        assert_eq!(report.removed.len(), 1);
+        assert!(report.skipped.is_empty());
+        let survivors: Vec<PathBuf> = std::fs::read_dir(&plans)
+            .expect("plans list")
+            .map(|entry| entry.expect("entry reads").path())
+            .collect();
+        assert_eq!(survivors.len(), 1, "exactly the oldest is gone");
+
+        // Room to spare deletes nothing.
+        let report = saniwalens::cli::sweep_area(
+            &plans,
+            saniwalens::cli::collect_entries(&plans).entries,
+            5,
+        )
+        .expect("the second sweep runs");
+        assert!(report.removed.is_empty());
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S4): frozen ----
+
+    #[test]
+    fn gui_state_starts_unfrozen() {
+        // Default false: the toggle IPC (Task B scope) is the only writer.
+        assert!(!GuiState::default().frozen.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn meta_payload_carries_the_frozen_field_through() {
+        // The one Slice 3b field: the backend threads the bit untouched, so
+        // Task B can disable apply before ever calling it.
+        let state = temp_root("meta-frozen-state");
+        let config = temp_root("meta-frozen-config");
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: None,
+            config_home: Some(&config),
+        };
+        assert!(
+            meta_payload(&env, None, true)
+                .expect("meta assembles frozen")
+                .frozen
+        );
+        assert!(
+            !meta_payload(&env, None, false)
+                .expect("meta assembles open")
+                .frozen
+        );
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn apply_outcome_frozen_refuses_mutations() {
+        let outcome = apply_outcome_frozen(Harness::Opencode, false);
+        assert!(!outcome.ok);
+        assert!(!outcome.already_running);
+        assert!(outcome.applied.is_empty());
+        assert!(outcome.generation.is_empty());
+        let error = outcome.error.expect("a frozen refusal names itself");
+        assert!(error.contains("frozen"), "was: {error}");
+        assert!(error.contains("refusing to apply"), "was: {error}");
+    }
+
+    #[test]
+    fn sweep_outcome_frozen_refuses_deletes() {
+        let outcome = sweep_outcome_frozen(3);
+        assert!(!outcome.ok);
+        assert!(!outcome.already_running);
+        assert!(outcome.removed.is_empty());
+        assert_eq!(outcome.removed_bytes, 0);
+        let error = outcome.error.expect("a frozen refusal names itself");
+        assert!(error.contains("frozen"), "was: {error}");
+        assert!(error.contains("refusing to sweep"), "was: {error}");
     }
 }

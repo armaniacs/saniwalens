@@ -27,7 +27,7 @@ const fixtureUrl = new URL("./fixtures/cp932-violating-gui.app.js", import.meta.
 // JA_FAMILY_MINIMUMS). Adding ja copy only grows the family past the floor;
 // lower it only in the same change that deliberately removes copy below it.
 const GUI_FAMILY_MINIMUMS = {
-  gui: 144,
+  gui: 195,
 };
 
 function guiFamilyShortfalls(counts) {

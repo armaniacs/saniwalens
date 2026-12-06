@@ -150,6 +150,10 @@ event emission. Invariants:
 | `run_analyze` | `(harness, projects_root?) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. `projects_root` (Slice 3a) is the Analyze-time one-shot transcript-root override: `Some` replaces the store's recorded root for this run through the same `Harness::validate_projects_dir` gate the CLI `--projects` inputs run (empty / missing / not-a-directory fail with `parse projects root: …` wording the window maps to en/ja notices); `None` (the arg omitted) keeps the recorded-or-default resolution. The backend holds no root state — the window keeps the picked root until the user clears it. A downstream CLI refusal under an override (for example `no opencode database at …`) rides the normal `outcome.error` notice path with the picked root kept. |
 | `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
+| `run_optimize_plan` | `(harness, scope?, directives?) -> OptimizePlanOutcome` | Slice 3b: builds the plan through the CLI's optimize path (library call, never a re-implementation); emits `optimize-plan` progress stages; takes the optimize guard slot. |
+| `apply_optimize` | `(harness, items, confirmed, dry_run) -> OptimizeApplyOutcome` | Slice 3b: `dry_run` previews the would-apply list into the inline confirm dialog, the real apply runs only on confirm; refuses while `frozen` and while the optimize slot is held (RAII guard, analyze-style). |
+| `get_cleanup` | `() -> CleanupPayload` | Slice 3b: lists the CLI `--apply` handoff's saved plans and backup generations (newest first, with sizes) through the same `cli::cleanup` seam the CLI `cleanup` command lists. Read-only: no guard, no progress. |
+| `run_cleanup_keep` | `(keep) -> CleanupSweepOutcome` | Slice 3b: sweeps both areas down to the newest `keep` entries each through the CLI sweep. Takes the optimize slot (the sweep deletes under the same `plans/`/`backups/` an apply writes to); victims that vanished since the listing are ignored, never reported removed. |
 
 A missing store is a **clean empty state, not the web's `store_not_found`
 error**: the web answers 404 because its config-`db` rule guards against
@@ -202,6 +206,24 @@ roadmap); `tauri-plugin-dialog` was deliberately not a dependency yet, which
 kept the deny-checked graph smaller. Slice 3a adds exactly the one dialog
 command the root picker needs (`dialog:allow-open`, folder `open` only —
 save/message stay unwired) plus the window-level `tauri://drag-drop` path.
+- **Optimize workflow** (Slice 3b): a rail `Optimize...` button opens the
+  plan → review flow in a `[hidden]` panel — directives textarea, `Run plan`
+  through `run_optimize_plan` (harness/scope ride the shared rail controls),
+  an applicable / proposal-only preview split (applicable rows carry
+  checkboxes feeding `buildApplyItems`, proposal-only rows never do), an
+  inline confirm dialog (never an OS dialog; Escape cancels, focus lands on
+  cancel, cancel keeps the plan and changes nothing), and the result with the
+  per-generation backup display. A headless-harness refusal routes to a CLI
+  copy notice instead of the error panel. The apply button goes inert while
+  `frozen` (the backend refuses at its own entry too).
+- **Cleanup screen** (Slice 3b): a rail `Cleanup...` button opens a second
+  `[hidden]` panel listing the saved plans and backup generations newest
+  first with sizes (`get_cleanup`), plus a keep-count input (default 3,
+  non-negative integers only) and one explicit `Delete older` sweep button
+  (`run_cleanup_keep`). Loading the list never deletes; the sweep button is
+  the only deletion path and goes inert while `frozen` or while an
+  optimize/cleanup run holds the slot. The window never names victims — it
+  passes `keep` and the backend keeps the newest per area (the Task A pin).
 
 ## Icons & Bundling
 
@@ -263,10 +285,17 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
   root / clear / re-Analyze nudge); `run_analyze` takes the optional
   `projects_root` through the CLI `--projects` validation gate, with the
   picked root owned by the window and the backend stateless. The en/ja
-  dictionary holds 144 keys per language with key symmetry enforced by the
-  web-check gate (plus a boot-time console check); the CP932 gate's `gui`
-  family floor stands at 144.
-- **Slice 3 (remaining)**: the optimize workflow (plan preview → apply with
-  backup), if its UX survives translation from the browser.
+  dictionary holds 144 keys per language at landing with key symmetry
+  enforced by the web-check gate (plus a boot-time console check); the
+  CP932 gate's `gui` family floor has since moved with the copy (195 after
+  the Slice 3b optimize + cleanup screens).
+- **Slice 3b (landed)**: the optimize workflow (plan preview → inline
+  confirm → apply with per-generation backups, plus the cleanup screen for
+  saved plans and backups), wired through the four change IPC
+  (`run_optimize_plan` / `apply_optimize` / `get_cleanup` /
+  `run_cleanup_keep`) with the optimize guard slot shared by apply and
+  sweep. The browser translation held: no web-only state (session storage,
+  SSE jobs) crossed over — the window reuses the progress event, the rail
+  controls, and the `cli::cleanup` seam instead.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).

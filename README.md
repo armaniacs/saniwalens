@@ -71,8 +71,11 @@ the trend tab (no chart library, no CDN, no build step), an Analyze button
 with progress events, a transcript-root picker (native folder dialog or
 drop a folder onto the drop zone; kept until cleared, re-Analyze applies
 it), and en/ja switching ― in a double-clickable app that
-opens no network socket at all. **In development**; its screens and options
-may change between releases.
+opens no network socket at all. An optimize workflow rides the same rail:
+plan preview with an applicable / proposal-only split, inline confirm,
+apply with per-generation backups, and a cleanup screen for saved plans
+and backups (newest kept per area, explicit delete only). **In development**;
+its screens and options may change between releases.
 
 Download the archive for your OS from a
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip

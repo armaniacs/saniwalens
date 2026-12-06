@@ -19,9 +19,12 @@ use anyhow::{Context, Result};
 use crate::adapter::harness::{Harness, RunLine, RunLineRenderer, extract_plan_text};
 use crate::cli::report::Style;
 use crate::core::optimize as optimize_mod;
+use crate::core::optimize_apply as apply_core;
+use crate::core::period::TimeRange;
 use crate::core::scope::ScopeFilter;
 use crate::session::Session;
 use crate::session_env::{SessionEnv, state_base};
+use crate::store::{OpenMode, Store};
 
 use super::deliver::{
     BriefingFile, ProcessAdvisor, create_private_dir_all, unique_temp_stem, write_private_tempfile,
@@ -437,6 +440,159 @@ pub fn run_apply(
     println!("{}", saved_note(&plan_path));
     eprintln!("{}", Style::stderr().dim(&cleanup_note(&plans)));
     Ok(())
+}
+
+// ---- the GUI plan seam (Slice 3b, Task A S2b) ----
+//
+// `run_gui_headless_plan`: the one public seam the Tauri backend's plan IPC
+// runs through. A thin re-derivation of the headless plan pipeline — open
+// the store read-only, render the briefing, run the shared headless route
+// through `ProcessAdvisor`, extract the plan text from the kept run log,
+// validate it, and save it with the handoff's own private plan files —
+// composed from the same pieces the `--apply` handoff uses, with zero logic
+// of its own: the store guard, the briefing render, the prompt, the headless
+// spawn, the capped log read, the plan extraction, the parse, and the save
+// are all the existing calls. The refresh (analyze) stays the caller's job,
+// like the web worker's: this seam never writes the store. Progress reports
+// are counts-only (`Prepare`, then `Advisor`): file bodies and advisor text
+// never ride the sink.
+
+/// What the GUI's plan IPC resolves before entering the blocking task: the
+/// same inputs the `--apply` handoff carries, minus the dialog (no prompt to
+/// open, no launch to perform — the Tauri command owns the thread and the
+/// optimize slot instead).
+pub struct GuiHeadlessPlanInputs {
+    pub harness: Harness,
+    pub scope: ScopeFilter,
+    pub language: optimize_mod::AdvisorLanguage,
+    pub directives: Vec<String>,
+    pub db_path: PathBuf,
+    pub plans_dir: PathBuf,
+}
+
+/// What one synchronous GUI plan run leaves behind: the saved plan's path (a
+/// handoff-style unique private file under `plans/`), its validated text,
+/// and the strict parse the preview renders.
+pub struct GuiHeadlessPlanOutput {
+    pub plan_path: PathBuf,
+    pub plan_text: String,
+    pub parsed: apply_core::ParsedPlan,
+}
+
+/// Run one headless plan for the GUI: the briefing-to-validated-text
+/// pipeline through the shared headless route. Error wording mirrors the
+/// web worker's plan failures (`empty_plan`, `plan_format`,
+/// `plan_truncated_log`, `plan_over_budget`, `advisor_failed`), minus the
+/// run-event stats the GUI channel never carries.
+pub fn run_gui_headless_plan(
+    inputs: &GuiHeadlessPlanInputs,
+    sink: &dyn crate::core::progress::ProgressSink,
+) -> Result<GuiHeadlessPlanOutput> {
+    use crate::core::progress::{ProgressUpdate, Stage};
+    sink.report(ProgressUpdate::stage(Stage::Prepare));
+    let store = Store::open(&inputs.db_path, OpenMode::ReadOnly)
+        .with_context(|| format!("open store {}", inputs.db_path.display()))?;
+    crate::session::guard_harness(&store, &inputs.harness, &inputs.db_path)?;
+    let mut copy = inputs.harness.copy();
+    copy.language = inputs.language;
+    let findings = super::collect_findings(&store, TimeRange::ALL)?;
+    let briefing = optimize_mod::render_briefing_with_directives(
+        &findings,
+        &inputs.scope,
+        &copy,
+        &inputs.directives,
+    );
+    // Absolute store path, so the session's `saniwalens sql --db …` hits this store.
+    let db_display = std::fs::canonicalize(&inputs.db_path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| inputs.db_path.to_string_lossy().into_owned());
+
+    let briefing_path = write_private_tempfile(&briefing).context("write briefing temp file")?;
+    let briefing_file = BriefingFile::new(briefing_path);
+    let prompt = optimize_mod::launch_prompt(
+        &briefing_file.path().to_string_lossy(),
+        &db_display,
+        &inputs.scope,
+        &copy,
+        optimize_mod::RunMode::Headless,
+    );
+    let render = inputs.harness.run_line_renderer();
+    let (binary, leading, _) = inputs.harness.launch_command();
+    sink.report(ProgressUpdate::stage(Stage::Advisor));
+    let mut advisor = ProcessAdvisor;
+    let (status, log_path) = advisor
+        .headless(
+            binary,
+            leading,
+            &prompt,
+            render,
+            Some(super::headless::DEFAULT_BRIEFING_TIMEOUT),
+        )
+        .context("run the headless advisor")?;
+    if !status.success() {
+        let _ = fs::remove_file(&log_path);
+        anyhow::bail!("advisor_failed: the advisor exited with {status}");
+    }
+    // The log may echo secrets: whatever went wrong reading it, it goes now
+    // — a read failure never leaves it in temp.
+    let (log_text, log_truncated) = match read_capped(&log_path, PLAN_MAX_BYTES) {
+        Ok(ok) => ok,
+        Err(err) => {
+            let _ = fs::remove_file(&log_path);
+            return Err(err);
+        }
+    };
+    // The plan file carries the content from here on; the raw log may echo
+    // secrets, so it goes now.
+    let _ = fs::remove_file(&log_path);
+    let rendered: Vec<RunLine> = log_text
+        .lines()
+        .map(|line| render.map_or(RunLine::Silent, |render| render(line)))
+        .collect();
+    let plan = extract_plan_text(&rendered);
+    if plan.trim().is_empty() {
+        // The cut outranks "no readable text": readable text may live beyond
+        // it, so the failure says the cut instead.
+        if log_truncated {
+            anyhow::bail!(
+                "plan_truncated_log: the raw run log was cut at the plan read cap; no plan text arrived within it"
+            );
+        }
+        anyhow::bail!(
+            "empty_plan: the advisor produced no readable text, so no plan file was written"
+        );
+    }
+    if plan.len() > apply_core::PLAN_PARSE_MAX_BYTES {
+        anyhow::bail!(
+            "plan_over_budget: the plan text is {} bytes, over the {}-byte budget",
+            plan.len(),
+            apply_core::PLAN_PARSE_MAX_BYTES
+        );
+    }
+    let parsed = apply_core::parse_plan(&plan).map_err(|err| anyhow::anyhow!("{err}"))?;
+    if parsed.applicable.is_empty() && parsed.proposal_only.is_empty() {
+        // Readable text, but no block anywhere: a format problem, stated as
+        // one — and the cut still outranks it as the possible cause.
+        if log_truncated {
+            anyhow::bail!(
+                "plan_truncated_log: the raw run log was cut at the plan read cap; no plan text arrived within it"
+            );
+        }
+        anyhow::bail!("plan_format: the advisor's final message carries no change blocks");
+    }
+    // A log cut is always marked, so the saved plan never reads as complete
+    // when the raw log was not.
+    let plan = if log_truncated {
+        format!("{plan}{PLAN_TRUNCATION_MARKER}")
+    } else {
+        plan
+    };
+    let plan_path = save_plan(&inputs.plans_dir, &plan)?;
+    Ok(GuiHeadlessPlanOutput {
+        plan_path,
+        plan_text: plan,
+        parsed,
+    })
 }
 
 #[cfg(test)]

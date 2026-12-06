@@ -219,7 +219,92 @@ check(
   "no cancel guard after coerceDialogSelection",
 );
 
-// (8) Slice 3a pure helpers, executed: app.js binds window.__TAURI__ at
+// (9) Slice 3b Task B plan side: the rail導線 into the plan → review flow.
+// Harness and scope ride the existing rail controls; only the directives
+// textarea lives in the optimize panel.
+const OPTIMIZE_IDS = [
+  "optimize-open-button",
+  "optimize-panel",
+  "optimize-directives",
+  "optimize-plan-button",
+  "optimize-back-button",
+  "optimize-notice",
+  "optimize-briefing",
+  "optimize-preview",
+];
+for (const id of OPTIMIZE_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "optimize panel starts hidden ([hidden] contract)",
+  /id="optimize-panel"[^>]*hidden/.test(html),
+  "the optimize panel must hide until the rail導線 opens it",
+);
+const OPTIMIZE_DICT_KEYS = [
+  "optimize.open",
+  "optimize.title",
+  "optimize.directives",
+  "optimize.directivesPlaceholder",
+  "optimize.plan",
+  "optimize.planning",
+  "optimize.back",
+  "optimize.briefing",
+  "optimize.previewApplicable",
+  "optimize.previewProposal",
+  "optimize.emptyPlan",
+  "optimize.planPath",
+  "optimize.none",
+  "optimize.notice.busy",
+  "optimize.notice.headless",
+  "optimize.stagePlan",
+  "optimize.stageApply",
+];
+for (const key of OPTIMIZE_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "plan runs through run_optimize_plan",
+  js.includes('"run_optimize_plan"'),
+  "no run_optimize_plan invoke",
+);
+check(
+  "plan reads the rail harness and scope (no second copy)",
+  js.includes("dom.harnessSelect.value") && js.includes("dom.scopeInput.value"),
+  "the plan invoke must read the shared rail controls",
+);
+check(
+  "plan carries the panel directives",
+  js.includes("dom.optimizeDirectives.value") && js.includes("parseDirectives("),
+  "no directives textarea read through parseDirectives",
+);
+check(
+  "optimize stages are told apart by stage string",
+  js.includes('stage === "optimize-plan"') && js.includes('stage === "optimize-apply"'),
+  "stageLabel must match the optimize-plan / optimize-apply strings",
+);
+check(
+  "optimize panel toggles through [hidden]",
+  js.includes("dom.optimizePanel.hidden = false") && js.includes("dom.optimizePanel.hidden = true"),
+  "the rail導線 must show/hide #optimize-panel, never remove it",
+);
+check(
+  "leaving the panel through a tab returns to the live view",
+  js.includes("showingOptimize"),
+  "no showingOptimize guard on the tab path",
+);
+check(
+  "preview distinguishes applicable checkboxes from proposal-only rows",
+  js.includes('box.type = "checkbox"') && js.includes("proposal_only.map("),
+  "applicable must offer checkboxes while proposal-only never does",
+);
 // module scope, so it cannot load under Node — extract the
 // dependency-free functions out of the source text and run them instead.
 function extractFunction(source, name) {
@@ -368,6 +453,290 @@ check(
   "empty first drop path is ignored",
   coerceDropPayload({ paths: [""] }) === null,
   "got " + JSON.stringify(coerceDropPayload({ paths: [""] })),
+);
+
+// (10) Slice 3b Task B pure helpers, executed through the same extractor:
+// directives parsing, headless-refusal routing, and the plan → apply-item
+// mapping the checkboxes feed (proposal-only never becomes an item).
+const parseDirectives = loadPure("parseDirectives");
+check(
+  "directives split per line and trim",
+  JSON.stringify(parseDirectives("  keep skills on\n\n  drop this  \n")) ===
+    JSON.stringify(["keep skills on", "drop this"]),
+  "got " + JSON.stringify(parseDirectives("  keep skills on\n\n  drop this  \n")),
+);
+check(
+  "blank directives vanish",
+  JSON.stringify(parseDirectives("  \n \n")) === JSON.stringify([]),
+  "got " + JSON.stringify(parseDirectives("  \n \n")),
+);
+check(
+  "missing directives read as empty",
+  JSON.stringify(parseDirectives(null)) === JSON.stringify([]) &&
+    JSON.stringify(parseDirectives(undefined)) === JSON.stringify([]),
+  "null/undefined must parse to []",
+);
+
+const isHeadlessRefusal = loadPure("isHeadlessRefusal");
+check(
+  "interactive-harness refusal routes to the headless notice",
+  isHeadlessRefusal("optimize: `optimize` needs a headless harness (opencode)") === true,
+  "the backend headless wording must match",
+);
+check(
+  "ordinary failures do not route to the headless notice",
+  isHeadlessRefusal("run optimize plan: no analyzed store found") === false &&
+    isHeadlessRefusal(null) === false,
+  "only the headless wording routes",
+);
+
+// (11) Slice 3b Task B apply side: the inline confirm dialog (never an OS
+// dialog), the dry-run → confirm ladder, the frozen pre-disable, and the
+// generation display.
+const OPTIMIZE_APPLY_IDS = [
+  "optimize-apply-button",
+  "optimize-copy-cli-button",
+  "optimize-cli-command",
+  "optimize-result",
+  "optimize-dialog-overlay",
+  "optimize-dialog",
+  "optimize-dialog-title",
+  "optimize-dialog-lead",
+  "optimize-dialog-paths",
+  "optimize-dialog-generation",
+  "optimize-dialog-cancel",
+  "optimize-dialog-confirm",
+];
+for (const id of OPTIMIZE_APPLY_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "confirm dialog is an inline overlay, not an OS dialog",
+  html.includes('role="dialog"') && html.includes('aria-modal="true"'),
+  "the dialog must carry role=dialog and aria-modal",
+);
+check(
+  "dialog overlay starts hidden ([hidden] contract)",
+  /id="optimize-dialog-overlay"[^>]*hidden/.test(html),
+  "the dialog overlay must hide until a dry-run opens it",
+);
+check(
+  "apply button starts disabled (no plan, maybe frozen)",
+  /id="optimize-apply-button"[^>]*disabled/.test(html),
+  "the apply button must start inert",
+);
+const OPTIMIZE_APPLY_DICT_KEYS = [
+  "optimize.apply",
+  "optimize.applying",
+  "optimize.selected",
+  "optimize.result",
+  "optimize.applied",
+  "optimize.generation",
+  "optimize.generationPending",
+  "optimize.dialog.title",
+  "optimize.dialog.lead",
+  "optimize.dialog.wouldApply",
+  "optimize.dialog.backups",
+  "optimize.dialog.confirm",
+  "optimize.dialog.cancel",
+  "optimize.dialog.kept",
+  "optimize.notice.frozen",
+  "optimize.notice.copied",
+  "optimize.copyCli",
+];
+for (const key of OPTIMIZE_APPLY_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "apply runs through apply_optimize with the confirmed/dryRun verdict",
+  js.includes('"apply_optimize"') && js.includes("dryRun: true") && js.includes("confirmed: true"),
+  "no apply_optimize invoke carrying the dialog verdict",
+);
+check(
+  "dry-run opens the dialog; cancel keeps the plan without IPC",
+  js.includes("openOptimizeDialog(preview.applied)") &&
+    js.includes("setOptimizeNotice(t(\"optimize.dialog.kept\"))"),
+  "the validated would-apply list must feed the dialog, cancel must keep",
+);
+check(
+  "dialog cancels on Escape with initial focus on cancel",
+  js.includes('"Escape"') && js.includes("dom.optimizeDialogCancel.focus()"),
+  "no Escape path or no cancel-first focus",
+);
+check(
+  "no OS dialog plugin path (inline overlay only)",
+  !js.includes("plugin:dialog|confirm") && !js.includes("plugin:dialog|ask"),
+  "tauri-plugin-dialog confirm/ask must not appear",
+);
+check(
+  "generation rides textContent into #optimize-generation",
+  js.includes('generation.id = "optimize-generation"') && js.includes("textContent"),
+  "the generation path must display through textContent",
+);
+check(
+  "apply button pre-disables on the frozen bit",
+  js.includes("lastMeta.frozen") && js.includes("dom.optimizeApplyButton.disabled"),
+  "no frozen-bit gate on the apply button",
+);
+check(
+  "headless refusal offers a clipboard CLI command",
+  js.includes("navigator.clipboard") && js.includes("optimizeCliCommand("),
+  "no navigator.clipboard copy path for the headless refusal",
+);
+
+// (12) The preview → IPC mapping, executed: only checked applicable rows
+// become items (proposal-only never does), and an empty after-text deletes.
+const buildApplyItems = loadPure("buildApplyItems");
+const fixturePlan = {
+  applicable: [
+    { path: "/cfg/a", expected_sha256: "h1", before_text: "x", after_text: "y" },
+    { path: "/cfg/b", expected_sha256: "h2", before_text: "x", after_text: "" },
+  ],
+  proposal_only: [{ path: "/cfg/c", reason: "r", line: 1 }],
+};
+check(
+  "checked applicable rows become IPC items",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/a"])) ===
+    JSON.stringify([{ path: "/cfg/a", expectedSha256: "h1", newBody: "y" }]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/a"])),
+);
+check(
+  "empty after-text maps to a deletion (null body)",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/b"])) ===
+    JSON.stringify([{ path: "/cfg/b", expectedSha256: "h2", newBody: null }]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/b"])),
+);
+check(
+  "unchecked and proposal-only paths never become items",
+  JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/c", "/cfg/nope"])) ===
+    JSON.stringify([]),
+  "got " + JSON.stringify(buildApplyItems(fixturePlan, ["/cfg/c", "/cfg/nope"])),
+);
+
+const optimizeCliCommand = loadPure("optimizeCliCommand");
+check(
+  "CLI hint carries the scope when one is set",
+  optimizeCliCommand("project:web") === "saniwalens optimize --apply --scope project:web",
+  "got " + JSON.stringify(optimizeCliCommand("project:web")),
+);
+check(
+  "CLI hint omits an empty scope",
+  optimizeCliCommand("  ") === "saniwalens optimize --apply" &&
+    optimizeCliCommand(null) === "saniwalens optimize --apply",
+  "got " + JSON.stringify(optimizeCliCommand("  ")),
+);
+
+// (13) Slice 3b Task C cleanup screen: the rail導線 into the saved
+// plans/backups list, the explicit-only sweep (keep newest per area), and
+// the dictionary keys. Deletion targets follow the Task A pin (the sweep
+// keeps what the listing shows, newest first); the window only passes keep.
+const CLEANUP_IDS = [
+  "cleanup-open-button",
+  "cleanup-panel",
+  "cleanup-back-button",
+  "cleanup-keep",
+  "cleanup-refresh-button",
+  "cleanup-sweep-button",
+  "cleanup-notice",
+  "cleanup-plans",
+  "cleanup-backups",
+  "cleanup-result",
+];
+for (const id of CLEANUP_IDS) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + "\" in index.html",
+  );
+}
+check(
+  "cleanup panel starts hidden ([hidden] contract)",
+  /id="cleanup-panel"[^>]*hidden/.test(html),
+  "the cleanup panel must hide until the rail導線 opens it",
+);
+const CLEANUP_DICT_KEYS = [
+  "cleanup.open",
+  "cleanup.title",
+  "cleanup.plans",
+  "cleanup.backups",
+  "cleanup.empty",
+  "cleanup.keep",
+  "cleanup.refresh",
+  "cleanup.sweep",
+  "cleanup.sweeping",
+  "cleanup.notice.busy",
+  "cleanup.notice.keep",
+  "cleanup.result",
+  "cleanup.removed",
+  "cleanup.kept",
+  "cleanup.skipped",
+  "head.size",
+  "head.modified",
+];
+for (const key of CLEANUP_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "cleanup list reads through get_cleanup",
+  js.includes('"get_cleanup"'),
+  "no get_cleanup invoke",
+);
+check(
+  "cleanup sweep runs through run_cleanup_keep with keep",
+  js.includes('"run_cleanup_keep"') && js.includes("{ keep }"),
+  "no run_cleanup_keep invoke carrying the keep count",
+);
+check(
+  "cleanup panel toggles through [hidden]",
+  js.includes("dom.cleanupPanel.hidden = false") && js.includes("dom.cleanupPanel.hidden = true"),
+  "the rail導線 must show/hide #cleanup-panel, never remove it",
+);
+check(
+  "leaving the panel through a tab returns to the live view",
+  js.includes("showingCleanup"),
+  "no showingCleanup guard on the tab path",
+);
+check(
+  "cleanup lists reuse dataTable with textContent hygiene",
+  js.includes("renderCleanupPanel()") && !/renderCleanup[\s\S]{0,2000}?\.innerHTML/.test(js),
+  "the cleanup list must render through dataTable, never innerHTML",
+);
+check(
+  "cleanup sweep is explicit-only (button click, never on list load)",
+  js.includes("onCleanupSweepClick") && !/loadCleanup[\s\S]{0,400}?run_cleanup_keep/.test(js),
+  "the sweep must run only from its button handler, not from the listing path",
+);
+
+// (14) The keep-count parsing, executed: empty means the default, a
+// non-negative integer passes through, anything else refuses (null) so the
+// sweep never runs on a misread count.
+const parseKeepInput = loadPure("parseKeepInput");
+check(
+  "empty keep reads as the default 3",
+  parseKeepInput("") === 3 && parseKeepInput(null) === 3,
+  "got " + JSON.stringify([parseKeepInput(""), parseKeepInput(null)]),
+);
+check(
+  "non-negative keep integers pass through",
+  parseKeepInput("0") === 0 && parseKeepInput("5") === 5,
+  "got " + JSON.stringify([parseKeepInput("0"), parseKeepInput("5")]),
+);
+check(
+  "non-numeric keep refuses instead of sweeping wide",
+  parseKeepInput("abc") === null && parseKeepInput("-1") === null && parseKeepInput("2.5") === null,
+  "got " + JSON.stringify([parseKeepInput("abc"), parseKeepInput("-1"), parseKeepInput("2.5")]),
 );
 
 for (const line of passes) console.log(line);

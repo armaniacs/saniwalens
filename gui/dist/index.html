@@ -73,6 +73,18 @@
           Analyze
         </button>
 
+        <section class="rail-group">
+          <button id="optimize-open-button" class="root-button" type="button" data-i18n="optimize.open">
+            Optimize...
+          </button>
+        </section>
+
+        <section class="rail-group">
+          <button id="cleanup-open-button" class="root-button" type="button" data-i18n="cleanup.open">
+            Cleanup...
+          </button>
+        </section>
+
         <section id="progress-panel" class="rail-group" hidden>
           <span class="field-label" data-i18n="progress.title">Progress</span>
           <ul id="progress-log" class="progress-log"></ul>
@@ -119,6 +131,57 @@
                   data-i18n="tabs.prompts" aria-selected="false">Prompts</button>
         </nav>
 
+        <section id="optimize-panel" class="panel" hidden>
+          <p class="panel-title" data-i18n="optimize.title">Optimize</p>
+          <label class="field-label" for="optimize-directives" data-i18n="optimize.directives">Directives (one per line)</label>
+          <textarea id="optimize-directives" class="text-input mono" rows="3"
+                    data-i18n-placeholder="optimize.directivesPlaceholder" placeholder="e.g. keep skills enabled"
+                    autocomplete="off" spellcheck="false"></textarea>
+          <div class="field-row optimize-actions">
+            <button id="optimize-plan-button" class="analyze-button" type="button" data-i18n="optimize.plan">
+              Run plan
+            </button>
+            <button id="optimize-apply-button" class="analyze-button" type="button" data-i18n="optimize.apply" disabled>
+              Apply selected
+            </button>
+            <button id="optimize-back-button" class="root-button" type="button" data-i18n="optimize.back">
+              Back to views
+            </button>
+          </div>
+          <div class="field-row">
+            <button id="optimize-copy-cli-button" class="root-button" type="button" data-i18n="optimize.copyCli" hidden>
+              Copy CLI command
+            </button>
+          </div>
+          <pre id="optimize-cli-command" class="error-message mono" hidden></pre>
+          <p id="optimize-notice" class="table-note" hidden></p>
+          <div id="optimize-briefing"></div>
+          <div id="optimize-preview"></div>
+          <div id="optimize-result" hidden></div>
+        </section>
+
+        <section id="cleanup-panel" class="panel" hidden>
+          <p class="panel-title" data-i18n="cleanup.title">Cleanup</p>
+          <div class="field-row optimize-actions">
+            <label class="field-label" for="cleanup-keep" data-i18n="cleanup.keep">Keep newest per area</label>
+            <input id="cleanup-keep" class="text-input mono" type="text" inputmode="numeric" value="3"
+                   autocomplete="off" spellcheck="false" />
+            <button id="cleanup-refresh-button" class="root-button" type="button" data-i18n="cleanup.refresh">
+              Refresh list
+            </button>
+            <button id="cleanup-sweep-button" class="analyze-button" type="button" data-i18n="cleanup.sweep">
+              Delete older
+            </button>
+            <button id="cleanup-back-button" class="root-button" type="button" data-i18n="optimize.back">
+              Back to views
+            </button>
+          </div>
+          <p id="cleanup-notice" class="table-note" hidden></p>
+          <div id="cleanup-plans"></div>
+          <div id="cleanup-backups"></div>
+          <div id="cleanup-result" hidden></div>
+        </section>
+
         <section id="error-panel" class="panel panel-error" hidden>
           <p id="error-title" class="panel-title" data-i18n="error.title">Something went wrong</p>
           <p id="error-message" class="error-message mono"></p>
@@ -130,6 +193,25 @@
         </section>
 
         <section id="view-stage" class="view-stage" aria-live="polite"></section>
+
+        <div id="optimize-dialog-overlay" class="dialog-overlay" hidden>
+          <div id="optimize-dialog" role="dialog" aria-modal="true" aria-labelledby="optimize-dialog-title">
+            <p id="optimize-dialog-title" class="panel-title" data-i18n="optimize.dialog.title">Confirm apply</p>
+            <p id="optimize-dialog-lead" class="panel-hint"></p>
+            <p class="field-label" data-i18n="optimize.dialog.wouldApply">Files to apply</p>
+            <ul id="optimize-dialog-paths" class="dialog-paths mono"></ul>
+            <p id="optimize-dialog-generation" class="table-note mono"></p>
+            <p class="table-note" data-i18n="optimize.dialog.backups">Backups stay next to the saved plans.</p>
+            <div class="field-row dialog-buttons">
+              <button id="optimize-dialog-cancel" class="root-button" type="button" data-i18n="optimize.dialog.cancel">
+                Cancel (keep plan)
+              </button>
+              <button id="optimize-dialog-confirm" class="analyze-button" type="button" data-i18n="optimize.dialog.confirm">
+                Apply
+              </button>
+            </div>
+          </div>
+        </div>
       </main>
     </div>
     <script type="module" src="./app.js"></script>
