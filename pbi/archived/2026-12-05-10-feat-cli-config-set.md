@@ -50,13 +50,25 @@ Scenario: 自動化できる
 
 ## 受け入れ基準
 
-- [ ] config 読取・書込の CLI サブコマンドがある。検証は web の
+- [x] config 読取・書込の CLI サブコマンドがある。検証は web の
   `POST /api/config` と同一経路（ロジック複製なし。loader は
   `config_file::load` を使う）
-- [ ] web の同等経路と入出力一致のテストがある（正常・検証拒否の両腕）
-- [ ] `--format json` と exit code が既存 CLI 語彙に従う
-- [ ] `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  - 証拠: `saniwalens config`（読取）/`--set`（書込）を新設。検証と保存は
+    `config_file::apply_config_update` に集約し、web ハンドラと CLI が同じ
+    関数を呼ぶ。`read_config_data` も web と CLI で共有
+- [x] web の同等経路と入出力一致のテストがある（正常・検証拒否の両腕）
+  - 証拠: `tests/cli_config.rs` 3 件（読取 JSON・書込往復・拒否時は無書込）、
+    `config_file` 共有経路 4 件（6 件の拒否文言・無書込・upsert 保存・
+    untouched 無書込）、`cli::config` 4 件。既存 web ハンドラテストは
+    無変更で全緑（同一経路のため）
+- [x] `--format json` と exit code が既存 CLI 語彙に従う
+  - 証拠: `--format` は table|markdown|json（`parse_format` 共有）。
+    JSON は `GET /api/config` と同じ構造体。成功 exit 0、不正 exit 非0
+   （統合テストで確認）
+- [x] `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
   `cargo test` が green（証拠: 実行結果）
+  - 証拠: fmt clean、workspace test 全緑（lib 1172 件含む、0 失敗）、
+    clippy No issues found、cargo deny check ok
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,7 +121,7 @@ grep -n "enum Command" -A 5 src/cli/mod.rs | head -n 20  # 命名位置の特定
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `cargo fmt --check` / `cargo clippy` / `cargo test` が green
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `cargo fmt --check` / `cargo clippy` / `cargo test` が green
 - [ ] コードレビュー完了
-- [ ] `docs/specs/cli.md` に新コマンドの契約を追記済み
+- [x] `docs/specs/cli.md` に新コマンドの契約を追記済み
