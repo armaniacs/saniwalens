@@ -787,3 +787,29 @@ carry the same keys (`exists`, `path`, `default_harness`, `language`,
 - **Order.** Values validate before the file is located (a typo fails on its
   own, identical to the endpoint's invalid-before-unavailable order); an
   untouched `--set`-less run writes nothing.
+
+## `export` ― share a redacted bundle of the analyzed store
+
+`saniwalens export` emits the snapshot's views (sessions, overhead, waste,
+inventory, failures) as one redacted JSON bundle (`cli/export.rs`), for
+sharing and for CI. It needs no refresh: the store opens read-only, so the
+caller analyzes first, like every other read command. `--format` is the
+shared `table | markdown | json`; the JSON machine contract is the bundle
+itself (`meta` with the harness, the view names, and `redacted: true`, plus
+`views` with the five typed payloads). The table form is a short summary
+naming the guarantee, never the bundle.
+
+- **Same builders.** Every view is assembled through the builder the web
+  endpoint serves (`cli/views/*`), whole-history and whole-store — never a
+  second query path paraphrasing the first.
+- **Same policy.** Scrubbing ports the snapshot's two lists
+  (`src/web/assets/export.js`): `redact()` (credentials, loopback endpoints,
+  absolute URLs) and `shareableProjectName()` (no home hierarchy in project
+  strings). Known locations (home, store path) scrub first for exact hits,
+  then project shapes collapse like the snapshot's emit points, then leftover
+  substrings, then secrets. Over-scrubbing prose is the accepted side; the
+  one deliberate difference from the JS (a hex run glued to a word character
+  still scrubs) is documented at the function.
+- **No leakage by construction.** The bundle carries no store path, no home
+  directory, and no token-shaped string; the pin is a seeded store test in
+  the export's own module using the export e2e's seed shapes.

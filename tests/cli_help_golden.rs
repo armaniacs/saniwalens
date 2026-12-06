@@ -235,8 +235,8 @@ fn windowed_views() -> Vec<String> {
 /// whole-history: they take no period flag. Fixed by that contract, so the
 /// partition below can tell a command that is not a view from a view that
 /// carries the shared group.
-const WHOLE_HISTORY: [&str; 7] = [
-    "analyze", "sql", "optimize", "tui", "cleanup", "web", "config",
+const WHOLE_HISTORY: [&str; 8] = [
+    "analyze", "sql", "optimize", "tui", "cleanup", "web", "config", "export",
 ];
 
 /// The count the discriminator resolves to today. Beside the set comparison,

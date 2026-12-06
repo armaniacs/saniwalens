@@ -24,6 +24,7 @@ use crate::store::{OpenMode, Store};
 pub(crate) mod cleanup;
 pub(crate) mod config;
 pub(crate) mod deliver;
+pub(crate) mod export;
 pub(crate) mod handoff;
 pub(crate) mod headless;
 pub mod heartbeat;
@@ -326,6 +327,17 @@ enum Command {
         #[command(flatten)]
         format: FormatArgs,
     },
+    /// Export a shareable redacted bundle of the analyzed store: the
+    /// snapshot's views scrubbed with the snapshot's policy.
+    /// See `docs/specs/cli.md`.
+    Export {
+        /// Store path (default: $XDG_STATE_HOME/saniwalens/saniwalens.db).
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Output format: table | markdown | json.
+        #[command(flatten)]
+        format: FormatArgs,
+    },
     /// Interactive local Web dashboard (visual health check, overhead, and
     /// catalog x usage explorer). Binds strictly to 127.0.0.1.
     /// In development: screens and options may change between releases.
@@ -593,6 +605,11 @@ pub fn run() -> Result<()> {
         Command::Config { set, format } => {
             let fmt = parse_format(format.as_deref())?;
             config::run_config(&env, set, fmt)
+        }
+        Command::Export { db, format } => {
+            let fmt = parse_format(format.as_deref())?;
+            let sess = Session::open_readonly(&harness, db, config_db.as_deref(), &env)?;
+            export::run_export(&sess, &harness, &env, fmt)
         }
         Command::Tui => {
             if !views::guide::terminal_available() {
