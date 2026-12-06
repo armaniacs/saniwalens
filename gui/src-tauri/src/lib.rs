@@ -2469,7 +2469,7 @@ mod tests {
         assert!(err.contains(&DIRECTIVE_MAX_CHARS.to_string()), "was: {err}");
         let exact = "x".repeat(DIRECTIVE_MAX_CHARS);
         assert_eq!(
-            validate_directives_gui(&[exact.clone()]).expect("at-limit passes"),
+            validate_directives_gui(std::slice::from_ref(&exact)).expect("at-limit passes"),
             vec![exact]
         );
     }
