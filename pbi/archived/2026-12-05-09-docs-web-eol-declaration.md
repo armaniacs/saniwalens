@@ -40,9 +40,14 @@ Scenario: web の廃止予定が文書で分かる
 
 ## 受け入れ基準
 
-- [ ] `README.md` / `README.ja.md` に廃止帯がある（ja は CP932 内）
-- [ ] `docs/specs/web.md` 冒頭に EOL 帯＋凍結規則がある
-- [ ] `CHANGELOG.md` の Unreleased に宣言行がある
+- [x] `README.md` / `README.ja.md` に廃止帯がある（ja は CP932 内）
+  - 証拠: `README.md:122`（End-of-life 帯）、`README.ja.md:125`
+    （廃止予定帯。U+2014/U+2013 なしを確認）。いずれも 9496d72 で着地済み
+- [x] `docs/specs/web.md` 冒頭に EOL 帯＋凍結規則がある
+  - 証拠: `docs/specs/web.md:3-6`（frozen: no new features, critical
+    fixes only＋設計書への参照）。9496d72 で着地済み
+- [x] `CHANGELOG.md` の Unreleased に宣言行がある
+  - 証拠: `CHANGELOG.md:13-16`（Deprecated 節）。9496d72 で着地済み
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -98,7 +103,11 @@ grep -n -i "deprecated\|廃止予定\|end-of-life\|EOL" README.md README.ja.md d
 
 ## Definition of Done
 
-- [ ] BDD シナリオが grep のヒットで担保されている
-- [ ] CP932 規約内（新規 ja に範囲外文字なし）
+- [x] BDD シナリオが grep のヒットで担保されている
+  - 証拠: `grep -n -i "deprecated\|廃止予定\|end-of-life\|EOL" README.md
+    README.ja.md docs/specs/web.md CHANGELOG.md` が 4 ファイル全てに
+    ヒット（README.md:122、README.ja.md:125、web.md:3、CHANGELOG.md:13-16）
+- [x] CP932 規約内（新規 ja に範囲外文字なし）
+  - 証拠: README.ja.md:125 に U+2014/U+2013 なし（走査済み）
 - [ ] コードレビュー完了（docs のため軽微レビュー 1 回で可）
-- [ ] 4 ファイルの同期済み
+- [x] 4 ファイルの同期済み
