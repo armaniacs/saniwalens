@@ -24,8 +24,14 @@ use std::path::{Path, PathBuf};
 /// Raw upstream wire tokens that must not appear outside `src/adapter`.
 /// Each entry is `(token, why it is adapter-only)`.
 const WIRE_TOKENS: &[(&str, &str)] = &[
-    ("promptId", "camelCase transcript join key; domain uses `prompt_id`"),
-    ("isSidechain", "raw transcript record flag, never a domain field"),
+    (
+        "promptId",
+        "camelCase transcript join key; domain uses `prompt_id`",
+    ),
+    (
+        "isSidechain",
+        "raw transcript record flag, never a domain field",
+    ),
     (
         "cache_read_input_tokens",
         "raw `message.usage` field; domain carries weighed tokens",
@@ -45,8 +51,8 @@ const WIRE_TOKENS: &[(&str, &str)] = &[
 ];
 
 fn rs_files_under(dir: &Path, out: &mut Vec<PathBuf>) {
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
     let mut entries: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
     entries.sort();
     for path in entries {

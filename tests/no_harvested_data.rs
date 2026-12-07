@@ -49,9 +49,15 @@ fn violations(root: &Path) -> Vec<String> {
     let mut hits = Vec::new();
     for file in files {
         let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let display = file.strip_prefix(root).unwrap_or(&file).display().to_string();
+        let display = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
         if name.ends_with(".jsonl") && !is_tests_fixture(root, &file) {
-            hits.push(format!("{display}: harvested-looking transcript outside tests/"));
+            hits.push(format!(
+                "{display}: harvested-looking transcript outside tests/"
+            ));
         }
         if name.ends_with(".db")
             || name.ends_with(".db-shm")
@@ -59,7 +65,9 @@ fn violations(root: &Path) -> Vec<String> {
             || name.ends_with(".sqlite")
             || name.ends_with(".sqlite3")
         {
-            hits.push(format!("{display}: generated database must not live in the repo"));
+            hits.push(format!(
+                "{display}: generated database must not live in the repo"
+            ));
         }
     }
     hits.sort();
