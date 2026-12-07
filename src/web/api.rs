@@ -7,9 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use crate::adapter::config_file::{
-    profile_name_is_valid, render_default_harness, render_language, render_profile,
-};
+use crate::adapter::config_file::{ConfigUpdate, apply_config_update, validate_config_update};
 use crate::adapter::harness::{Harness, HarnessCapabilities};
 use crate::cli::cleanup::{collect_entries, format_bytes, select_victims, sweep_area};
 use crate::cli::views::doctor::{DoctorPayload, GlobalFindingsPayload, build_doctor_payload};
@@ -27,7 +25,6 @@ use crate::cli::views::usage::{
 };
 use crate::cli::views::waste::{UnknownLoadModesPayload, WastePayload, build_waste_payload};
 use crate::cli::window::window_meta;
-use crate::core::optimize::AdvisorLanguage;
 use crate::core::period::TimeRange;
 use crate::core::scope::ScopeFilter;
 use crate::core::subagent::SplitCoverage;
@@ -1144,19 +1141,23 @@ fn config_path_for(state: &WebState) -> Option<PathBuf> {
 /// the same precedence the CLI uses (flags aside: file, then builtins).
 /// One loader (`config_file::load`) serves both this and `/api/meta`'s
 /// best-effort profile read, so the two surfaces share one parse policy.
-fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
-    let env = state.session_env();
-    let path = config_path_for(state);
+///
+/// The `saniwalens config` read path calls this directly, so a CLI
+/// `--format json` and this endpoint's body are the same struct serialized
+/// twice — never two shapes paraphrasing each other.
+pub(crate) fn read_config_data(
+    env: &crate::session_env::SessionEnv,
+) -> anyhow::Result<ConfigResponse> {
+    let path = crate::session_env::config_file_path(env.config_home, env.home);
     let file = match &path {
-        Some(path) => crate::adapter::config_file::load(path).map_err(WebError::Internal)?,
+        Some(path) => crate::adapter::config_file::load(path)?,
         None => None,
     };
     // Same resolver the CLI uses, without flag overrides or the process
     // locale (deterministic for tests; the startup vote — `--language`,
     // locale — stays in `GET /api/meta`, so `resolved_*` here answers what
     // the file alone resolves to).
-    let resolved = crate::session_env::resolve_cli_with_language(None, None, None, None, &env)
-        .map_err(WebError::Internal)?;
+    let resolved = crate::session_env::resolve_cli_with_language(None, None, None, None, env)?;
     let exists = file.is_some();
     let profiles = file
         .as_ref()
@@ -1185,6 +1186,10 @@ fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
         resolved_language: resolved.language.label(),
         language_source: resolved.language_source.label(),
     })
+}
+
+fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
+    read_config_data(&state.session_env()).map_err(WebError::Internal)
 }
 
 /// Return the current `config.toml` content (`GET /api/config`, Slice 3
@@ -1228,76 +1233,25 @@ pub(crate) fn handle_config_post(
             message: "expected JSON body like {\"default_harness\": \"claude\"}".to_string(),
         })?;
 
-    if let Some(harness) = &body.default_harness {
-        Harness::parse(harness).ok_or_else(|| WebError::BadRequest {
-            code: "invalid_harness",
-            message: format!("unknown harness '{harness}' ({})", Harness::label_list()),
-        })?;
-    }
-    if let Some(language) = &body.language {
-        AdvisorLanguage::parse(language).ok_or_else(|| WebError::BadRequest {
-            code: "invalid_language",
-            message: format!(
-                "unknown language '{language}' ({})",
-                AdvisorLanguage::label_list()
-            ),
-        })?;
-    }
-    if let Some(profiles) = &body.profiles {
-        for (name, harness) in profiles {
-            if !profile_name_is_valid(name) {
-                return Err(WebError::BadRequest {
-                    code: "invalid_profile",
-                    message: format!(
-                        "invalid profile name '{name}': use ASCII alphanumerics, '-' or '_' only"
-                    ),
-                });
-            }
-            Harness::parse(harness).ok_or_else(|| WebError::BadRequest {
-                code: "invalid_harness",
-                message: format!(
-                    "unknown harness '{harness}' for profile '{name}' ({})",
-                    Harness::label_list()
-                ),
-            })?;
-        }
-    }
+    // One validation with the CLI `config --set` path: the wording and the
+    // codes stay shared, never paraphrased per surface.
+    let update = ConfigUpdate {
+        default_harness: body.default_harness,
+        language: body.language,
+        profiles: body.profiles,
+    };
+    validate_config_update(&update).map_err(|error| WebError::BadRequest {
+        code: error.code(),
+        message: error.to_string(),
+    })?;
 
     let path = config_path_for(state).ok_or_else(|| WebError::Conflict {
         code: "config_unavailable",
         message: "no config file location (no XDG_CONFIG_HOME or HOME)".to_string(),
     })?;
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(WebError::Internal(anyhow::anyhow!(
-                "read {}: {e}",
-                path.display()
-            )));
-        }
-    };
-    // Sequentially upsert each supplied field onto the bytes just read, so
-    // comments and unknown keys never pass through a serializer.
-    let mut rendered = existing.clone();
-    if let Some(harness) = &body.default_harness {
-        rendered = Some(render_default_harness(rendered.as_deref(), harness));
-    }
-    if let Some(language) = &body.language {
-        rendered = Some(render_language(rendered.as_deref(), language));
-    }
-    if let Some(profiles) = &body.profiles {
-        for (name, harness) in profiles {
-            rendered = Some(render_profile(rendered.as_deref(), name, harness));
-        }
-    }
-    let touched =
-        body.default_harness.is_some() || body.language.is_some() || body.profiles.is_some();
-    if touched {
-        let text = rendered.unwrap_or_default();
-        crate::adapter::config_file::write_config_file_atomically(&path, &text)
-            .map_err(WebError::Internal)?;
-    }
+    // One save with the CLI path: validate (again, already green above),
+    // upsert onto the bytes on disk, persist atomically.
+    apply_config_update(&path, &update).map_err(WebError::Internal)?;
     RawResponse::json(&read_config_response(state)?)
 }
 

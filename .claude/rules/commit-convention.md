@@ -22,17 +22,11 @@ All commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## Allowed types
 
-| type       | When to use                                              |
-| ---------- | -------------------------------------------------------- |
-| `feat`     | New user- or developer-facing capability                 |
-| `fix`      | Bug fix                                                   |
-| `refactor` | Internal change that does not alter behavior             |
-| `perf`     | Performance improvement                                  |
-| `test`     | Test-only changes                                        |
-| `docs`     | Docs-only changes (`SPEC.md`, `AGENTS.md`, comments)     |
-| `build`    | Build system or dependency changes (`Cargo.toml`)        |
-| `ci`       | CI configuration changes                                 |
-| `chore`    | Anything else (config, ignore files, housekeeping)       |
+Single source of truth is `ALLOWED_TYPES` in
+`.github/scripts/commit_title_lint.py` (mirrored by the `PR title
+convention` CI check) — `feat`, `fix`, `refactor`, `perf`, `test`,
+`docs`, `build`, `ci`, `chore`. Do not restate the list here; update the
+script and this pointer stays correct.
 
 ## Scope convention
 
@@ -53,19 +47,9 @@ fit any existing scope and is not introducing a new area, omit the scope.
 
 ## PR titles
 
-A pull request's title follows the same shape as a commit:
-`type(scope): subject`, lower-case start, no trailing period. The
-70 char limit applies to the whole title, type and scope prefix
-included, because the lint measures the full string. CI runs it as
-the `PR title convention` check
-(`.github/scripts/commit_title_lint.py`).
-
-- Compose and lint the title before pushing:
-  `python3 .github/scripts/commit_title_lint.py "<title>"`.
-- The subject must start with a lowercase character
-  (`char::islower()`): a CJK opening character is uncased and fails
-  the lint (seen on PR #45), while accented lowercase letters pass.
-- Retitling fires a fresh check (the dedicated workflow subscribes to
-  `edited`), but rerunning an older run replays that run's push-time
-  payload and fails on the old title again. Prefer the fresh run over
-  a rerun, and prefer getting the title right before the push.
+Same shape as a commit, enforced by CI as the `PR title convention` check
+(`.github/scripts/commit_title_lint.py`): compose and lint the title before
+pushing with `python3 .github/scripts/commit_title_lint.py "<title>"`.
+The subject must start lowercase (`char::islower()` — a CJK opening character
+fails, seen on PR #45). Retitling fires a fresh check; rerunning an older run
+replays its push-time payload, so prefer the fresh run.

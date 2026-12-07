@@ -26,12 +26,13 @@ place so an upstream change touches one layer, not the whole tool.
   Claude Code's field/file conventions for *both* transcripts and config, and
   maps them into the tool's own internal domain model (sessions, surfaces,
   events).
-- **Core / store / report layers never name a raw Claude Code field or config
-  path convention.** They operate on the internal domain model. If you find
-  yourself writing `cache_read_input_tokens`, `command-name`, `tool_use`,
-  `isSidechain`, `promptId`, `compact_boundary`, a `~/.claude/...` path, or
-  parsing skill/rule frontmatter outside the adapter, that code belongs in the
-  adapter instead.
+- **Core / store / report layers never name a raw Claude Code field or tag
+  outside the adapter.** They operate on the internal domain model. The
+  enforced subset (see `tests/format_isolation_boundary.rs`) is `promptId`,
+  `isSidechain`, `cache_read/cache_creation_input_tokens`,
+  `compact_boundary`, and `<command-name>`. Note: `tool_use_id` and
+  `prompt_id` are legitimate domain-model names (adopted as tool-centric
+  names), not wire leaks — do not "fix" them into the adapter.
 
 ## Rules
 
