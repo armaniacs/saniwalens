@@ -40,9 +40,11 @@ use super::query::{
     parse_session_sort, parse_window_params_at,
 };
 
-const DEFAULT_SQL_LIMIT: usize = 200;
-const MAX_SQL_LIMIT: usize = 5_000;
-const SQL_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounds the SQL Explorer shares with the GUI SQL panel: the default row
+/// window, its ceiling, and the per-query wall-clock budget.
+pub const DEFAULT_SQL_LIMIT: usize = 200;
+pub const MAX_SQL_LIMIT: usize = 5_000;
+pub const SQL_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One harness choice exposed by `GET /api/meta`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -221,7 +223,7 @@ pub(crate) struct SqlSchemaResponse {
 }
 
 /// Typed response returned by `POST /api/sql`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SqlResponse {
     pub harness: &'static str,
     pub columns: Vec<String>,

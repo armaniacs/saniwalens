@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use saniwalens::adapter::harness::{AnalyzeStats, Harness};
 use saniwalens::cli::run_analyze_with_progress;
@@ -45,8 +46,9 @@ use saniwalens::session::{Session, guard_harness};
 use saniwalens::session_env::{
     EnvRoots, SessionEnv, env_roots, home_dir, process_locale_language, resolve_cli_with_language,
 };
-use saniwalens::store::{OpenMode, Store};
+use saniwalens::store::{OpenMode, SchemaObject, SqlQueryError, Store};
 use saniwalens::time::now_epoch_secs;
+use saniwalens::web::api::{DEFAULT_SQL_LIMIT, MAX_SQL_LIMIT, SQL_QUERY_TIMEOUT};
 use saniwalens::web::config_db_for_harness;
 use saniwalens::web::optimize_transact::PendingWrite;
 use saniwalens::web::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
@@ -904,6 +906,175 @@ async fn get_view(
     })
     .await
     .map_err(|err| format_gui_error("load view", err))?
+}
+
+/// The GUI-shaped SQL schema response: the web handler's envelope fields
+/// around the exact objects `Store::schema_objects` returns.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlSchemaPayload {
+    pub harness: &'static str,
+    pub store_exists: bool,
+    pub session_count: i64,
+    pub project_count: i64,
+    pub objects: Vec<SchemaObject>,
+}
+
+/// The GUI-shaped SQL result: the web handler's envelope fields around one
+/// bounded read-only query.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlRunPayload {
+    pub harness: &'static str,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub row_count: usize,
+    pub truncated: bool,
+    pub limit: usize,
+    pub elapsed_ms: u64,
+}
+
+/// Validate the SQL panel's request the way `POST /api/sql` does: a non-empty
+/// query and a limit inside 1..=MAX, with the endpoint's messages. Pure, so
+/// the refusals pin without Tauri.
+fn validate_sql_run(query: Option<&str>, limit: Option<usize>) -> Result<(String, usize), String> {
+    let trimmed = query.unwrap_or_default().trim();
+    if trimmed.is_empty() {
+        return Err(format_gui_error("run query", "SQL query must not be empty"));
+    }
+    let limit = limit.unwrap_or(DEFAULT_SQL_LIMIT);
+    if limit == 0 || limit > MAX_SQL_LIMIT {
+        return Err(format_gui_error(
+            "run query",
+            format!("limit must be between 1 and {MAX_SQL_LIMIT}"),
+        ));
+    }
+    Ok((trimmed.to_string(), limit))
+}
+
+/// Scrub a SQL failure through the failures endpoint's server-side policy:
+/// home and store paths become placenames, so a shared screenshot never
+/// carries the local hierarchy. Same inputs as the web's sanitizer, so the
+/// same message comes out.
+fn sanitize_sql_error_for_gui(message: &str, db_path: &Path) -> String {
+    saniwalens::web::failure::redact_paths(message, Some(db_path), home_dir())
+}
+
+/// Run one bounded read-only query against the harness store: the same
+/// `Store::query_json_readonly_bounded` chain `POST /api/sql` runs, so a
+/// write fails here exactly as it fails there. Takes the store mutably —
+/// the hook guard owns the exclusive borrow — and never materializes a
+/// missing store: without analysis there is nothing to query.
+fn execute_sql_query(
+    store: &mut Store,
+    harness: Harness,
+    query: &str,
+    limit: usize,
+    db_path: &Path,
+) -> Result<SqlRunPayload, String> {
+    let started = Instant::now();
+    match store.query_json_readonly_bounded(query, limit, SQL_QUERY_TIMEOUT) {
+        Ok((columns, rows, truncated)) => {
+            let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            Ok(SqlRunPayload {
+                harness: harness.label(),
+                row_count: rows.len(),
+                columns,
+                rows,
+                truncated,
+                limit,
+                elapsed_ms,
+            })
+        }
+        Err(SqlQueryError::Timeout) => Err(format_gui_error(
+            "run query",
+            format!(
+                "SQL query exceeded {}s timeout",
+                SQL_QUERY_TIMEOUT.as_secs()
+            ),
+        )),
+        Err(
+            SqlQueryError::ReadOnlyViolation(message) | SqlQueryError::InvalidOrFailed(message),
+        ) => Err(format_gui_error(
+            "run query",
+            sanitize_sql_error_for_gui(&message, db_path),
+        )),
+    }
+}
+
+/// Resolve the harness store for the SQL panel: the same resolution
+/// `get_view` runs, factored so both commands share it.
+fn resolve_sql_store(
+    harness: Option<&str>,
+    env: &SessionEnv,
+) -> Result<(Harness, PathBuf, Option<Store>), String> {
+    let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), env)
+        .map_err(|err| format_gui_error("resolve config", err))?;
+    let target = harness_from_parts(harness, resolved.harness)?;
+    let config_db = config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+    let db_path = Session::resolve_frozen_path(&target, None, config_db, env)
+        .map_err(|err| format_gui_error("resolve store path", err))?;
+    let store = open_store_readonly(&target, &db_path)?;
+    Ok((target, db_path, store))
+}
+
+/// User tables and views from `sqlite_master` for the SQL panel's schema
+/// list. Read-only; an absent store is the clean empty state.
+#[tauri::command]
+async fn get_sql_schema(harness: Option<String>) -> Result<SqlSchemaPayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let (target, _db_path, store) = resolve_sql_store(harness.as_deref(), &env)?;
+        let (session_count, project_count, objects) = match &store {
+            Some(store) => {
+                let (sessions, projects) = store
+                    .session_stats(TimeRange::ALL)
+                    .map_err(|err| format_gui_error("read schema", err))?;
+                let objects = store
+                    .schema_objects()
+                    .map_err(|err| format_gui_error("read schema", err))?;
+                (sessions, projects, objects)
+            }
+            None => (0, 0, Vec::new()),
+        };
+        Ok(SqlSchemaPayload {
+            harness: target.label(),
+            store_exists: store.is_some(),
+            session_count,
+            project_count,
+            objects,
+        })
+    })
+    .await
+    .map_err(|err| format_gui_error("load schema", err))?
+}
+
+/// Execute one bounded read-only SQL query for the SQL panel. Writes are
+/// refused by the read-only chain (statement gate, authorizer, `readonly`
+/// check) with the web endpoint's sanitized wording; the query never runs
+/// without a limit or a timeout.
+#[tauri::command]
+async fn run_sql_query(
+    harness: Option<String>,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<SqlRunPayload, String> {
+    let (query, limit) = validate_sql_run(query.as_deref(), limit)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let (target, db_path, store) = resolve_sql_store(harness.as_deref(), &env)?;
+        let Some(mut store) = store else {
+            return Err(format_gui_error(
+                "run query",
+                format!("no analyzed store for harness '{}'", target.label()),
+            ));
+        };
+        execute_sql_query(&mut store, target, &query, limit, &db_path)
+    })
+    .await
+    .map_err(|err| format_gui_error("run query", err))?
 }
 
 /// The per-OS reveal command: `open -R` on macOS, `explorer /select,` on
@@ -1829,7 +2000,7 @@ async fn run_cleanup_keep(
     .map_err(|err| format_gui_error("sweep cleanup", err))?
 }
 
-/// Build the Tauri app and run its event loop: the nine IPC commands and
+/// Build the Tauri app and run its event loop: the eleven IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -1841,6 +2012,8 @@ pub fn run() {
             get_meta,
             run_analyze,
             get_view,
+            get_sql_schema,
+            run_sql_query,
             reveal_store,
             run_optimize_plan,
             apply_optimize,
@@ -2942,5 +3115,78 @@ mod tests {
         let error = outcome.error.expect("a frozen refusal names itself");
         assert!(error.contains("frozen"), "was: {error}");
         assert!(error.contains("refusing to sweep"), "was: {error}");
+    }
+
+    #[test]
+    fn sql_run_validates_empty_query_and_limit() {
+        for query in [None, Some(""), Some("   ")] {
+            let error = validate_sql_run(query, None).unwrap_err();
+            assert!(
+                error.contains("SQL query must not be empty"),
+                "was: {error}"
+            );
+        }
+        for limit in [Some(0), Some(MAX_SQL_LIMIT + 1)] {
+            let error = validate_sql_run(Some("SELECT 1"), limit).unwrap_err();
+            assert!(
+                error.contains(&format!("limit must be between 1 and {MAX_SQL_LIMIT}")),
+                "was: {error}"
+            );
+        }
+        let (query, limit) = validate_sql_run(Some("  SELECT 1  "), None).unwrap();
+        assert_eq!(query, "SELECT 1");
+        assert_eq!(limit, DEFAULT_SQL_LIMIT);
+    }
+
+    #[test]
+    fn sql_error_sanitizer_redacts_home_and_store() {
+        let db = std::path::PathBuf::from("/tmp/synth/state/saniwalens.db");
+        let scrubbed =
+            sanitize_sql_error_for_gui("no such table: x at /tmp/synth/state/saniwalens.db", &db);
+        assert!(
+            !scrubbed.contains("/tmp/synth"),
+            "store path leaks: {scrubbed}"
+        );
+        assert!(scrubbed.contains("[store]"), "was: {scrubbed}");
+    }
+
+    fn sql_test_store(tag: &str) -> (TempStoreGuard, Store) {
+        let dir =
+            std::env::temp_dir().join(format!("saniwalens-gui-sql-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.db");
+        let store = Store::open(&path, OpenMode::ReadWrite).unwrap();
+        (TempStoreGuard { dir }, store)
+    }
+
+    struct TempStoreGuard {
+        dir: std::path::PathBuf,
+    }
+
+    impl Drop for TempStoreGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn sql_query_runs_reads_and_refuses_writes() {
+        let (_guard, mut store) = sql_test_store("read-write");
+        let db = std::path::PathBuf::from("/tmp/synth/state/saniwalens.db");
+        let payload =
+            execute_sql_query(&mut store, Harness::Claude, "SELECT 1 AS one", 200, &db).unwrap();
+        assert_eq!(payload.columns, vec!["one".to_string()]);
+        assert_eq!(payload.row_count, 1);
+        assert!(!payload.truncated);
+        let error = execute_sql_query(&mut store, Harness::Claude, "DROP TABLE sessions", 200, &db)
+            .unwrap_err();
+        // The read-only chain refuses: the authorizer denies the write with
+        // its own wording, classified into dictionary copy by the frontend.
+        assert!(error.contains("run query"), "was: {error}");
+        assert!(
+            error.contains("not authorized") || error.contains("read-only"),
+            "a write refuses through the read-only chain: {error}"
+        );
     }
 }
