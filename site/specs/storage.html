@@ -65,13 +65,7 @@
 
   <main id="main">
     <h1>Storage Specification</h1>
-<p>The store is the SQLite database <code>analyze</code> writes and every consumer reads</p>
-<p>(<code>architecture.md</code>). It holds the tables that mirror the catalog×usage model ―</p>
-<p>a shared <code>sessions</code> dimension, the <code>surfaces</code> catalog, the <code>events</code> spine, and</p>
-<p><code>subagent_runs</code> for work that happened in its own transcript ― plus</p>
-<p><code>ingested_files</code> for incremental rebuilds. This spec defines the schema and the</p>
-<p>ingest contract; the *meaning* of the columns lives in the specs that own them</p>
-<p>(<code>events.md</code>, <code>surfaces.md</code>, <code>config-format.md</code>).</p>
+<p>The store is the SQLite database <code>analyze</code> writes and every consumer reads (<code>architecture.md</code>). It holds the tables that mirror the catalog×usage model ― a shared <code>sessions</code> dimension, the <code>surfaces</code> catalog, the <code>events</code> spine, and <code>subagent_runs</code> for work that happened in its own transcript ― plus <code>ingested_files</code> for incremental rebuilds. This spec defines the schema and the ingest contract; the *meaning* of the columns lives in the specs that own them (<code>events.md</code>, <code>surfaces.md</code>, <code>config-format.md</code>).</p>
 <h2>Schema</h2>
 <pre><code class="language-sql">
 -- Shared dimension. One row per analyzed transcript.
@@ -397,328 +391,70 @@ WHERE e.kind = &#x27;tool_error&#x27;;
 
 </code></pre>
 <h3>Indexes are the planner&#x27;s choices</h3>
-<p>A declared index is an option handed to SQLite&#x27;s planner, not behavior: it never</p>
-<p>changes what a query returns, only how rows are reached. Indexes are declared in</p>
-<p><code>INDEX_SCHEMA</code> (<code>store/mod.rs</code>; the DDL above mirrors it) and reconciled into every</p>
-<p>existing store on the next ReadWrite open, so adding one is non-migrating:</p>
-<p><code>SCHEMA_VERSION</code> does not move. ReadOnly opens (<code>--frozen</code>, <code>sql</code>) cannot create</p>
-<p>it, so a store not opened read-write since the declaration keeps scanning.</p>
-<p><code>events_by_epoch</code> backs the windowed readers that scan <code>events</code> on</p>
-<p><code>started_epoch</code> (the twelve windowed methods, including the rollup and</p>
-<p>skill-usage queries in <code>trend_aggregates</code>&#x27; two windows). On a synthetic 1M-row</p>
-<p>store with a 7-day window it cut a query from 106-220 ms to 36-42 ms (SQLite</p>
-<p>3.54.0), the plan changing from <code>SCAN events</code> to <code>SEARCH USING INDEX</code>. The claim</p>
-<p>stops at the <code>events</code> axis: the sessions-axis readers bind the TEXT</p>
-<p><code>sessions.started_at</code> over a small table that needs no index, and the per-agent</p>
-<p>breakdown binds <code>subagent_runs.started_epoch</code>, which this index does not cover.</p>
-<p>The gain is not immediate. On a young store the planner keeps choosing</p>
-<p><code>events_by_surface</code>, and the index pays off only as statistics grow, from roughly</p>
-<p>500k-1M rows (at 1M rows one <code>trend</code> run costs about 500 ms and <code>findings</code> about</p>
-<p>1 s, past the ~100 ms felt threshold). Check the count with</p>
-<p><code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code>.</p>
-<p>Two scoping notes are the contract, not defects. The ingest delete</p>
-<p>(<code>DELETE FROM events WHERE source_path = ?</code>) gains nothing from this index;</p>
-<p>serving <code>source_path</code> is a separate change of the same shape. And the</p>
-<p>user-facing consequence of the ReadOnly asymmetry is stated where users read it</p>
-<p>(<code>cli.md</code>&#x27;s Period section, README&#x27;s Notes).</p>
+<p>A declared index is an option handed to SQLite&#x27;s planner, not behavior: it never changes what a query returns, only how rows are reached. Indexes are declared in <code>INDEX_SCHEMA</code> (<code>store/mod.rs</code>; the DDL above mirrors it) and reconciled into every existing store on the next ReadWrite open, so adding one is non-migrating: <code>SCHEMA_VERSION</code> does not move. ReadOnly opens (<code>--frozen</code>, <code>sql</code>) cannot create it, so a store not opened read-write since the declaration keeps scanning.</p>
+<p><code>events_by_epoch</code> backs the windowed readers that scan <code>events</code> on <code>started_epoch</code> (the twelve windowed methods, including the rollup and skill-usage queries in <code>trend_aggregates</code>&#x27; two windows). On a synthetic 1M-row store with a 7-day window it cut a query from 106-220 ms to 36-42 ms (SQLite 3.54.0), the plan changing from <code>SCAN events</code> to <code>SEARCH USING INDEX</code>. The claim stops at the <code>events</code> axis: the sessions-axis readers bind the TEXT <code>sessions.started_at</code> over a small table that needs no index, and the per-agent breakdown binds <code>subagent_runs.started_epoch</code>, which this index does not cover.</p>
+<p>The gain is not immediate. On a young store the planner keeps choosing <code>events_by_surface</code>, and the index pays off only as statistics grow, from roughly 500k-1M rows (at 1M rows one <code>trend</code> run costs about 500 ms and <code>findings</code> about 1 s, past the ~100 ms felt threshold). Check the count with <code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code>.</p>
+<p>Two scoping notes are the contract, not defects. The ingest delete (<code>DELETE FROM events WHERE source_path = ?</code>) gains nothing from this index; serving <code>source_path</code> is a separate change of the same shape. And the user-facing consequence of the ReadOnly asymmetry is stated where users read it (<code>cli.md</code>&#x27;s Period section, README&#x27;s Notes).</p>
 <h3>Column encoding is defined once</h3>
-<p>The generic columns carry kind-specific meanings: <code>tool_error</code>&#x27;s friction</p>
-<p>category rides in <code>surface_id</code>, its excerpt in <code>source</code>, the originating tool in</p>
-<p><code>model</code>; <code>file_edit</code> keeps the basename in <code>surface_id</code> and the full path in</p>
-<p><code>target</code>; a prompt&#x27;s behavioral class rides in <code>source</code>. That mapping is defined</p>
-<p><strong>once</strong>, in <code>EVENT_ENCODING</code> (<code>store/mod.rs</code>), and everything derives from it: the</p>
-<p><code>tool_errors</code> view is generated from the table, readers take column names from</p>
-<p>it (<code>encoding_column</code>), and the writer&#x27;s <code>INSERT</code> columns for <code>tool_error</code> and</p>
-<p><code>prompt</code> are spelled from it. The work-event writer is the one place that fills</p>
-<p>physical columns without consulting the table, because one statement spans</p>
-<p>several kinds; what a row&#x27;s value means depends on its <code>kind</code>, read back</p>
-<p>through the table.</p>
-<p>A new event kind is therefore a row in the table, not an edit scattered across</p>
-<p>view SQL and queries. Round-trip tests</p>
-<p>(<code>tool_errors_view_exposes_named_columns_and_project</code>,</p>
-<p><code>file_edits_carry_their_project_session_and_full_path</code>, …) pin writers against</p>
-<p>the same table, so writer and reader cannot disagree about which column holds</p>
-<p>what.</p>
-<p>The <code>REFERENCES</code> annotations above record which column joins which table; they</p>
-<p>are <strong>not declared constraints</strong>. SQLite enforces foreign keys only with</p>
-<p><code>PRAGMA foreign_keys</code> on, and enabling it would constrain the order a</p>
-<p>delete-then-insert re-ingest may touch tables in, for no integrity this</p>
-<p>single-writer store lacks. The schema states the relationship; ingest maintains</p>
-<p>it (per <code>source_path</code>, below).</p>
-<p>The store is also a <strong>read surface for arbitrary queries</strong> (<code>cli.md</code>: <code>sql</code>).</p>
-<p>Being plain SQLite over already-extracted facts, any session-analysis slice (the</p>
-<p><code>optimize</code> agent chasing a root cause, say) is a <code>SELECT</code> away, cheaper and less</p>
-<p>error-prone than re-parsing raw transcripts. <code>sql</code> opens the db read-only</p>
-<p>(<code>Store::open(path, OpenMode::ReadOnly)</code>), and views like <code>tool_errors</code> keep</p>
-<p>queries clean despite the column overloading.</p>
-<p>Both JSON query surfaces (<code>--format json</code>, the web <code>/api/sql</code>) bound what one</p>
-<p>query turns into a response on two axes: rows (<code>--limit</code>, web <code>limit</code>) and</p>
-<p>cumulative raw-cell bytes (<code>JSON_ROW_BYTE_CAP</code>, 8 MiB, in <code>store/mod.rs</code>).</p>
-<p>The byte cap exists because a single wide scalar expression</p>
-<p>(<code>printf(&#x27;%0100000000d&#x27;,1)</code>) completes in fewer opcodes than the progress</p>
-<p>handler fires, so only a byte budget bounds one query&#x27;s materialization; the</p>
-<p>cap is judged on the stored cell bytes before a row is converted, so the</p>
-<p>crossing row is dropped without ever being materialized as JSON. The crossing</p>
-<p>row is dropped like the row-limit sentinel, and the same <code>truncated</code></p>
-<p>flag reports either cut. SQLite error text shown in web responses is scrubbed</p>
-<p>of local paths in layers ― the resolved store path replaced verbatim</p>
-<p>(<code>[store]</code>), the home directory replaced verbatim (<code>[home]</code>, which survives</p>
-<p>whitespace inside a path), whole path-shaped tokens masked (<code>[path]</code>), and an</p>
-<p>embedded path after punctuation cut from its separator, plus the</p>
-<p>slash-bearing continuation of a whitespace-split path ― because the error</p>
-<p>wording is SQLite&#x27;s to change, not ours.</p>
-<p><code>attrs_json</code> is the additive escape hatch: a new event kind or surface attribute</p>
-<p>lands there without a migration, and graduates to a column only if reports query</p>
-<p>it often. That is what keeps &quot;add a new surface&quot; non-migrating.</p>
+<p>The generic columns carry kind-specific meanings: <code>tool_error</code>&#x27;s friction category rides in <code>surface_id</code>, its excerpt in <code>source</code>, the originating tool in <code>model</code>; <code>file_edit</code> keeps the basename in <code>surface_id</code> and the full path in <code>target</code>; a prompt&#x27;s behavioral class rides in <code>source</code>. That mapping is defined <strong>once</strong>, in <code>EVENT_ENCODING</code> (<code>store/mod.rs</code>), and everything derives from it: the <code>tool_errors</code> view is generated from the table, readers take column names from it (<code>encoding_column</code>), and the writer&#x27;s <code>INSERT</code> columns for <code>tool_error</code> and <code>prompt</code> are spelled from it. The work-event writer is the one place that fills physical columns without consulting the table, because one statement spans several kinds; what a row&#x27;s value means depends on its <code>kind</code>, read back through the table.</p>
+<p>A new event kind is therefore a row in the table, not an edit scattered across view SQL and queries. Round-trip tests (<code>tool_errors_view_exposes_named_columns_and_project</code>, <code>file_edits_carry_their_project_session_and_full_path</code>, …) pin writers against the same table, so writer and reader cannot disagree about which column holds what.</p>
+<p>The <code>REFERENCES</code> annotations above record which column joins which table; they are <strong>not declared constraints</strong>. SQLite enforces foreign keys only with <code>PRAGMA foreign_keys</code> on, and enabling it would constrain the order a delete-then-insert re-ingest may touch tables in, for no integrity this single-writer store lacks. The schema states the relationship; ingest maintains it (per <code>source_path</code>, below).</p>
+<p>The store is also a <strong>read surface for arbitrary queries</strong> (<code>cli.md</code>: <code>sql</code>). Being plain SQLite over already-extracted facts, any session-analysis slice (the <code>optimize</code> agent chasing a root cause, say) is a <code>SELECT</code> away, cheaper and less error-prone than re-parsing raw transcripts. <code>sql</code> opens the db read-only (<code>Store::open(path, OpenMode::ReadOnly)</code>), and views like <code>tool_errors</code> keep queries clean despite the column overloading.</p>
+<p>Both JSON query surfaces (<code>--format json</code>, the web <code>/api/sql</code>) bound what one query turns into a response on two axes: rows (<code>--limit</code>, web <code>limit</code>) and cumulative raw-cell bytes (<code>JSON_ROW_BYTE_CAP</code>, 8 MiB, in <code>store/mod.rs</code>). The byte cap exists because a single wide scalar expression (<code>printf(&#x27;%0100000000d&#x27;,1)</code>) completes in fewer opcodes than the progress handler fires, so only a byte budget bounds one query&#x27;s materialization; the cap is judged on the stored cell bytes before a row is converted, so the crossing row is dropped without ever being materialized as JSON. The crossing row is dropped like the row-limit sentinel, and the same <code>truncated</code> flag reports either cut. SQLite error text shown in web responses is scrubbed of local paths in layers ― the resolved store path replaced verbatim (<code>[store]</code>), the home directory replaced verbatim (<code>[home]</code>, which survives whitespace inside a path), whole path-shaped tokens masked (<code>[path]</code>), and an embedded path after punctuation cut from its separator, plus the slash-bearing continuation of a whitespace-split path ― because the error wording is SQLite&#x27;s to change, not ours.</p>
+<p><code>attrs_json</code> is the additive escape hatch: a new event kind or surface attribute lands there without a migration, and graduates to a column only if reports query it often. That is what keeps &quot;add a new surface&quot; non-migrating.</p>
 <h3>Prompt text is referenced, never copied</h3>
-<p>A <code>prompt</code> event stores <code>(source_path, source_line)</code>, not the prompt string. The</p>
-<p>future skill-extraction layer (clustering recurring prompts into candidate</p>
-<p>skills ― <code>architecture.md</code>) recovers the text by re-reading that line on demand.</p>
-<p>This keeps personal data out of the store (<code>.claude/rules/session-data-privacy.md</code>)</p>
-<p>while reserving the capability now, so it survives transcript rotation: the</p>
-<p>pointer is cheap to keep and the alternative ― discovering later that the text is</p>
-<p>gone ― is unrecoverable. (If the source file is rotated away, the pointer simply</p>
-<p>resolves to nothing; the event&#x27;s counts remain.)</p>
+<p>A <code>prompt</code> event stores <code>(source_path, source_line)</code>, not the prompt string. The future skill-extraction layer (clustering recurring prompts into candidate skills ― <code>architecture.md</code>) recovers the text by re-reading that line on demand. This keeps personal data out of the store (<code>.claude/rules/session-data-privacy.md</code>) while reserving the capability now, so it survives transcript rotation: the pointer is cheap to keep and the alternative ― discovering later that the text is gone ― is unrecoverable. (If the source file is rotated away, the pointer simply resolves to nothing; the event&#x27;s counts remain.)</p>
 <h3>The store file is owner-only</h3>
-<p>What survives ingestion is still sensitive: file paths, tool-error excerpts,</p>
-<p>project names, and pointers back into raw transcripts. The default store is one</p>
-<p>well-known user-level path shared by every project (<code>cli.md</code>), and the umask</p>
-<p>default (commonly a <code>0755</code> directory and <code>0644</code> file) would expose that</p>
-<p>aggregate to other local accounts. <code>Store::open</code> therefore creates the directory</p>
-<p><code>0700</code> and the store <code>0600</code>, matching how the <code>optimize</code> briefing (the same</p>
-<p>class of data) is written.</p>
-<p>The file is created by <code>Store::open</code> itself rather than chmod&#x27;ed after SQLite</p>
-<p>creates it, which keeps the guarantee airtight: the schema write would otherwise</p>
-<p>land in a file still carrying the umask mode, and SQLite copies the database&#x27;s</p>
-<p>mode onto its rollback journal, so the journal inherits <code>0600</code> for free. An</p>
-<p><strong>existing</strong> store is narrowed too, since a store created under the umask by an</p>
-<p>older version is the case that actually exists. Only a regular file is</p>
-<p>re-moded: a <code>--db</code> pointing at a directory still fails at SQLite, and a store</p>
-<p>owned by another account is left alone, since re-moding it is not this</p>
-<p>process&#x27;s call and refusing to run over it would break a store legitimately</p>
-<p>created under another user.</p>
-<p>Being unable to narrow the store is not swallowed: the PermissionDenied case</p>
-<p>(where a foreign-owned, group/world-readable store is in place) warns on</p>
-<p>stderr and continues, and a directory or store file that already carries</p>
-<p>group/other bits warns the same way. The posture is &quot;warn, never silently</p>
-<p>inherit&quot;: the tool does not refuse to run (that would break the legitimate</p>
-<p>cross-user case above), but the privacy degradation is always visible.</p>
+<p>What survives ingestion is still sensitive: file paths, tool-error excerpts, project names, and pointers back into raw transcripts. The default store is one well-known user-level path shared by every project (<code>cli.md</code>), and the umask default (commonly a <code>0755</code> directory and <code>0644</code> file) would expose that aggregate to other local accounts. <code>Store::open</code> therefore creates the directory <code>0700</code> and the store <code>0600</code>, matching how the <code>optimize</code> briefing (the same class of data) is written.</p>
+<p>The file is created by <code>Store::open</code> itself rather than chmod&#x27;ed after SQLite creates it, which keeps the guarantee airtight: the schema write would otherwise land in a file still carrying the umask mode, and SQLite copies the database&#x27;s mode onto its rollback journal, so the journal inherits <code>0600</code> for free. An <strong>existing</strong> store is narrowed too, since a store created under the umask by an older version is the case that actually exists. Only a regular file is re-moded: a <code>--db</code> pointing at a directory still fails at SQLite, and a store owned by another account is left alone, since re-moding it is not this process&#x27;s call and refusing to run over it would break a store legitimately created under another user.</p>
+<p>Being unable to narrow the store is not swallowed: the PermissionDenied case (where a foreign-owned, group/world-readable store is in place) warns on stderr and continues, and a directory or store file that already carries group/other bits warns the same way. The posture is &quot;warn, never silently inherit&quot;: the tool does not refuse to run (that would break the legitimate cross-user case above), but the privacy degradation is always visible.</p>
 <h2>Surface identity, scope, and the effective join</h2>
-<p><code>surfaces</code> is keyed <code>(kind, id, scope, project)</code> because the same logical</p>
-<p>surface can be installed globally and in <strong>any number of projects</strong> (e.g. a</p>
-<p><code>git-commit</code> skill in <code>~/.claude/skills/</code> and in two projects&#x27;</p>
-<p><code>.claude/skills/</code>). Events carry only <code>(surface_kind, surface_id)</code> ― the</p>
-<p>transcript does not reveal which copy was loaded ― but they *do* join a session</p>
-<p>whose <code>project</code> is known, and Claude Code&#x27;s own resolution makes a project&#x27;s</p>
-<p>copy shadow the global one <strong>inside that project only</strong>.</p>
-<p>So the catalog×usage join is defined per session project: an event from project</p>
-<p>P joins P&#x27;s project row for that <code>(kind, id)</code> when one exists, else the global</p>
-<p>row. The join stays strictly 1:N-safe ― one event never matches two surface</p>
-<p>rows, and one project&#x27;s usage never inflates another project&#x27;s copy</p>
-<p>(<code>Store::effective_catalog</code>). Scope and project are retained on every catalog</p>
-<p>row so reports can route a finding to the config layer that owns the fix</p>
-<p>(<code>cli.md</code> <code>--scope</code>). <code>surfaces.md</code> and <code>config-format.md</code> describe the same</p>
-<p>contract.</p>
+<p><code>surfaces</code> is keyed <code>(kind, id, scope, project)</code> because the same logical surface can be installed globally and in <strong>any number of projects</strong> (e.g. a <code>git-commit</code> skill in <code>~/.claude/skills/</code> and in two projects&#x27; <code>.claude/skills/</code>). Events carry only <code>(surface_kind, surface_id)</code> ― the transcript does not reveal which copy was loaded ― but they *do* join a session whose <code>project</code> is known, and Claude Code&#x27;s own resolution makes a project&#x27;s copy shadow the global one <strong>inside that project only</strong>.</p>
+<p>So the catalog×usage join is defined per session project: an event from project P joins P&#x27;s project row for that <code>(kind, id)</code> when one exists, else the global row. The join stays strictly 1:N-safe ― one event never matches two surface rows, and one project&#x27;s usage never inflates another project&#x27;s copy (<code>Store::effective_catalog</code>). Scope and project are retained on every catalog row so reports can route a finding to the config layer that owns the fix (<code>cli.md</code> <code>--scope</code>). <code>surfaces.md</code> and <code>config-format.md</code> describe the same contract.</p>
 <h2>Timestamps are stored in UTC</h2>
-<p><code>started_at</code> / <code>started_epoch</code> are UTC; the transcript gives UTC and the store</p>
-<p>keeps it. Timezone is a <strong>presentation</strong> concern: the report converts to the</p>
-<p>target zone (default JST) when bucketing and displaying (<code>cli.md</code>). Storing local</p>
-<p>time would corrupt sorting and break portability across machines.</p>
+<p><code>started_at</code> / <code>started_epoch</code> are UTC; the transcript gives UTC and the store keeps it. Timezone is a <strong>presentation</strong> concern: the report converts to the target zone (default JST) when bucketing and displaying (<code>cli.md</code>). Storing local time would corrupt sorting and break portability across machines.</p>
 <h2>Project normalization</h2>
-<p>A worktree directory has its own <code>cwd-slug</code> (a <code>...--wt-feat-x</code> suffix), so the</p>
-<p>same logical project is otherwise scattered across slugs. <code>sessions.project</code> is</p>
-<p>the <strong>normalized</strong> project (worktree suffix folded to the parent); <code>sessions.slug</code></p>
-<p>keeps the raw slug. Reports group by <code>project</code> so a project&#x27;s usage is not split,</p>
-<p>while the raw slug stays available for drill-down. The exact folding rule is an</p>
-<p>adapter concern documented where it is implemented, but it must preserve a</p>
-<p>testable invariant: **one logical project maps to exactly one <code>project</code> value,</p>
-<p>and folding is idempotent** (folding an already-folded value is a no-op). Getting</p>
-<p>this wrong splits or merges a project&#x27;s usage, which is a correctness bug for</p>
-<p>every per-project wedge, not a presentation detail.</p>
-<p><code>sessions.root</code> folds by the same rule one level down, on the real path rather</p>
-<p>than the slug. The two must agree: the slug form keys on a <code>--wt-</code> infix and is</p>
-<p>separator-free, so the path form accepts <strong>either separator</strong> ― otherwise a</p>
-<p>worktree recorded on Windows folds by <code>project</code> while <code>root</code> stays split, and</p>
-<p>per-root config scanning (<code>config-format.md</code>) sees two roots where there is one</p>
-<p>checkout.</p>
+<p>A worktree directory has its own <code>cwd-slug</code> (a <code>...--wt-feat-x</code> suffix), so the same logical project is otherwise scattered across slugs. <code>sessions.project</code> is the <strong>normalized</strong> project (worktree suffix folded to the parent); <code>sessions.slug</code> keeps the raw slug. Reports group by <code>project</code> so a project&#x27;s usage is not split, while the raw slug stays available for drill-down. The exact folding rule is an adapter concern documented where it is implemented, but it must preserve a testable invariant: **one logical project maps to exactly one <code>project</code> value, and folding is idempotent** (folding an already-folded value is a no-op). Getting this wrong splits or merges a project&#x27;s usage, which is a correctness bug for every per-project wedge, not a presentation detail.</p>
+<p><code>sessions.root</code> folds by the same rule one level down, on the real path rather than the slug. The two must agree: the slug form keys on a <code>--wt-</code> infix and is separator-free, so the path form accepts <strong>either separator</strong> ― otherwise a worktree recorded on Windows folds by <code>project</code> while <code>root</code> stays split, and per-root config scanning (<code>config-format.md</code>) sees two roots where there is one checkout.</p>
 <h2>Schema evolution is non-destructive</h2>
-<p>The store outlives its inputs. Claude Code prunes transcripts on its own</p>
-<p>schedule, and once a transcript is gone the rows extracted from it are the only</p>
-<p>record of that session. An upgrade may therefore never resolve schema drift by</p>
-<p>asking for the file to be deleted; <code>Store::open</code> migrates in place (<code>migrate</code> in</p>
-<p><code>store/mod.rs</code>).</p>
-<p>The declared schema is the single source of truth for the target shape: it is</p>
-<p>applied to a scratch in-memory database, read back through</p>
-<p><code>PRAGMA table_info</code>, and the live store is reconciled against that. Adding a</p>
-<p>column to the declaration is the whole of a routine migration; there is no</p>
-<p>parallel list of ALTER statements to keep in step. Every table the declaration</p>
-<p>names must be classified in the migration&#x27;s convergence lists (<code>MIGRATED</code> /</p>
-<p><code>REBUILT</code> in <code>store/mod.rs</code>); a declared table missing from both fails the migration</p>
-<p>naming it, because a silently unclassified table would never be reconciled and</p>
-<p>its next added column would break every existing store at <code>INSERT</code> time.</p>
+<p>The store outlives its inputs. Claude Code prunes transcripts on its own schedule, and once a transcript is gone the rows extracted from it are the only record of that session. An upgrade may therefore never resolve schema drift by asking for the file to be deleted; <code>Store::open</code> migrates in place (<code>migrate</code> in <code>store/mod.rs</code>).</p>
+<p>The declared schema is the single source of truth for the target shape: it is applied to a scratch in-memory database, read back through <code>PRAGMA table_info</code>, and the live store is reconciled against that. Adding a column to the declaration is the whole of a routine migration; there is no parallel list of ALTER statements to keep in step. Every table the declaration names must be classified in the migration&#x27;s convergence lists (<code>MIGRATED</code> / <code>REBUILT</code> in <code>store/mod.rs</code>); a declared table missing from both fails the migration naming it, because a silently unclassified table would never be reconciled and its next added column would break every existing store at <code>INSERT</code> time.</p>
 <p>Drift is reconciled per object by what that object costs to lose:</p>
 <ul>
-<li><code>sessions</code>, <code>events</code>, <code>ingested_files</code>, <code>meta</code> hold history, so a missing</li>
+<li><code>sessions</code>, <code>events</code>, <code>ingested_files</code>, <code>meta</code> hold history, so a missing column is appended with <code>ALTER TABLE ADD COLUMN</code>; existing rows take the column&#x27;s default, which the &quot;report the gap, never substitute&quot; contract below covers. A column already present is <strong>compared, not skipped</strong>: matching on name alone would pass silently over a retype or changed default and leave the store permanently diverged from its declaration.</li>
+<li><code>surfaces</code> is a snapshot of live config rebuilt on every analyze, so a shape change drops and recreates it. The shape is compared first, because an unchanged catalog must survive reopening or a <code>--frozen</code> read would report an empty one. When it *is* rebuilt, <code>analyzed_at</code> is cleared, so a <code>--frozen</code> read gets the freshness warning instead of an ordinary header over an empty catalog.</li>
+<li>Indexes and views carry no data, so a drifted one is dropped and recreated. Only a *drifted* one: <code>CREATE … IF NOT EXISTS</code> would keep a stale definition (a reader would silently query yesterday&#x27;s column mapping), but reindexing <code>events</code> on every open is not free, so the stored <code>CREATE</code> statement is compared against the declared one and matches are left untouched. Objects the declaration does not name are also left alone: the store is meant to be explored with ad-hoc SQL, so a helper view someone saved into the file is theirs to keep.</li>
 </ul>
-<p>column is appended with <code>ALTER TABLE ADD COLUMN</code>; existing rows take the</p>
-<p>column&#x27;s default, which the &quot;report the gap, never substitute&quot; contract below</p>
-<p>covers. A column already present is <strong>compared, not skipped</strong>: matching on</p>
-<p>name alone would pass silently over a retype or changed default and leave the</p>
-<p>store permanently diverged from its declaration.</p>
-<ul>
-<li><code>surfaces</code> is a snapshot of live config rebuilt on every analyze, so a shape</li>
-</ul>
-<p>change drops and recreates it. The shape is compared first, because an</p>
-<p>unchanged catalog must survive reopening or a <code>--frozen</code> read would report an</p>
-<p>empty one. When it *is* rebuilt, <code>analyzed_at</code> is cleared, so a <code>--frozen</code></p>
-<p>read gets the freshness warning instead of an ordinary header over an empty</p>
-<p>catalog.</p>
-<ul>
-<li>Indexes and views carry no data, so a drifted one is dropped and recreated.</li>
-</ul>
-<p>Only a *drifted* one: <code>CREATE … IF NOT EXISTS</code> would keep a stale definition</p>
-<p>(a reader would silently query yesterday&#x27;s column mapping), but reindexing</p>
-<p><code>events</code> on every open is not free, so the stored <code>CREATE</code> statement is</p>
-<p>compared against the declared one and matches are left untouched. Objects the</p>
-<p>declaration does not name are also left alone: the store is meant to be</p>
-<p>explored with ad-hoc SQL, so a helper view someone saved into the file is</p>
-<p>theirs to keep.</p>
-<p>Indexes and views are <strong>declared apart from the tables</strong>, in their own</p>
-<p>constants, and applied only after column reconciliation. Declared alongside a</p>
-<p>table, they would be replayed by the same <code>execute_batch</code> that creates missing</p>
-<p>tables, before any column was added, so an index over a column a future release</p>
-<p>introduces would hit <code>no such column</code> on a legacy store and take the whole</p>
-<p>migration down. Deriving the names to reconcile from the declaration also</p>
-<p>removes a hand-kept list, which would drift: a declared object missing from it</p>
-<p>would collide with its own <code>CREATE</code> on the second open.</p>
-<p>The whole migration runs in one transaction, so a bail partway never leaves a</p>
-<p>half-migrated store.</p>
-<p>The version check is part of that atomicity: the guard reads <code>user_version</code></p>
-<p>inside the same <code>BEGIN IMMEDIATE</code> transaction that stamps it, so a newer build</p>
-<p>cannot slip its DDL past the guard in the window between check and stamp. The</p>
-<p>read-write open sets a busy timeout (5 s) before migrating, so a concurrent</p>
-<p>opener waits briefly and surfaces a clear lock error instead of failing with a</p>
-<p>bare <code>database is locked</code>; the read-only path sets none.</p>
-<p><code>PRAGMA user_version</code> carries <code>SCHEMA_VERSION</code>. Reconciliation only ever adds,</p>
-<p>so routine additive changes do not bump it; it exists for what reconciliation</p>
-<p>cannot express. A store stamped <strong>newer</strong> than this build is refused rather than</p>
-<p>written to, since this build&#x27;s shape would overwrite changes it does not</p>
-<p>understand. It is also the seam for a change reconciliation cannot cover (a</p>
-<p>column removed, retyped, or given a new meaning): reconciliation *fails* on such</p>
-<p>drift rather than ignoring it, so the seam cannot be skipped by accident, and the</p>
-<p>migration written to fill it must state what it discards.</p>
-<p><code>OpenMode</code> states which guarantee applies: <code>ReadWrite</code> creates the file, narrows</p>
-<p>it to owner-only, and migrates in place; <code>ReadOnly</code> (the <code>sql</code> command) does</p>
-<p>none of the three. An ad-hoc query against a store older than this build</p>
-<p>surfaces SQLite&#x27;s own missing-column error; any read command opens <code>ReadWrite</code></p>
-<p>and migrates first.</p>
+<p>Indexes and views are <strong>declared apart from the tables</strong>, in their own constants, and applied only after column reconciliation. Declared alongside a table, they would be replayed by the same <code>execute_batch</code> that creates missing tables, before any column was added, so an index over a column a future release introduces would hit <code>no such column</code> on a legacy store and take the whole migration down. Deriving the names to reconcile from the declaration also removes a hand-kept list, which would drift: a declared object missing from it would collide with its own <code>CREATE</code> on the second open.</p>
+<p>The whole migration runs in one transaction, so a bail partway never leaves a half-migrated store.</p>
+<p>The version check is part of that atomicity: the guard reads <code>user_version</code> inside the same <code>BEGIN IMMEDIATE</code> transaction that stamps it, so a newer build cannot slip its DDL past the guard in the window between check and stamp. The read-write open sets a busy timeout (5 s) before migrating, so a concurrent opener waits briefly and surfaces a clear lock error instead of failing with a bare <code>database is locked</code>; the read-only path sets none.</p>
+<p><code>PRAGMA user_version</code> carries <code>SCHEMA_VERSION</code>. Reconciliation only ever adds, so routine additive changes do not bump it; it exists for what reconciliation cannot express. A store stamped <strong>newer</strong> than this build is refused rather than written to, since this build&#x27;s shape would overwrite changes it does not understand. It is also the seam for a change reconciliation cannot cover (a column removed, retyped, or given a new meaning): reconciliation *fails* on such drift rather than ignoring it, so the seam cannot be skipped by accident, and the migration written to fill it must state what it discards.</p>
+<p><code>OpenMode</code> states which guarantee applies: <code>ReadWrite</code> creates the file, narrows it to owner-only, and migrates in place; <code>ReadOnly</code> (the <code>sql</code> command) does none of the three. An ad-hoc query against a store older than this build surfaces SQLite&#x27;s own missing-column error; any read command opens <code>ReadWrite</code> and migrates first.</p>
 <h2>Incremental ingest</h2>
-<p>Transcripts are append-only and <strong>active sessions keep growing</strong>, so re-running</p>
-<p><code>analyze</code> must be cheap and idempotent.</p>
+<p>Transcripts are append-only and <strong>active sessions keep growing</strong>, so re-running <code>analyze</code> must be cheap and idempotent.</p>
 <h3>One transcript, one batch</h3>
-<p><code>Store::ingest(IngestBatch)</code> is the only way rows enter the store. A caller</p>
-<p>submits everything one transcript yielded (session meta, spans, usage events,</p>
-<p>prompts, subagent runs, tool errors, work events) and the store applies it in</p>
-<p><strong>one transaction, in its own order</strong>: the session row (insert-or-replace), the</p>
-<p>delete of everything this file previously put in <code>events</code>, each child set, then</p>
-<p>the spawn-cost settle that reads the spawn events just written. No entry point</p>
-<p>expresses an order callers must remember. Re-ingesting the same file is the same</p>
-<p>batch twice, which the replace contract makes idempotent, and atomicity means a</p>
-<p>mid-ingest failure leaves the previous rows intact rather than a half-replaced</p>
-<p>file.</p>
+<p><code>Store::ingest(IngestBatch)</code> is the only way rows enter the store. A caller submits everything one transcript yielded (session meta, spans, usage events, prompts, subagent runs, tool errors, work events) and the store applies it in <strong>one transaction, in its own order</strong>: the session row (insert-or-replace), the delete of everything this file previously put in <code>events</code>, each child set, then the spawn-cost settle that reads the spawn events just written. No entry point expresses an order callers must remember. Re-ingesting the same file is the same batch twice, which the replace contract makes idempotent, and atomicity means a mid-ingest failure leaves the previous rows intact rather than a half-replaced file.</p>
 <ul>
-<li><strong>Skip.</strong> Before ingesting a file, compare <code>(mtime, size)</code> against</li>
+<li><strong>Skip.</strong> Before ingesting a file, compare <code>(mtime, size)</code> against <code>ingested_files</code>: unchanged skips, changed or new re-ingests. <code>mtime</code> is <strong>epoch nanoseconds</strong> (<code>adapter::harness::file_fingerprint</code>), because whole-second truncation made a same-second, same-size edit invisible. Nanos fit an <code>INTEGER</code> until 2262. It is a cheap change detector, not a content hash: a touch without a byte change triggers a harmless idempotent replace, and any byte change moves size or mtime.</li>
+<li><strong>Replace, not append.</strong> Delete all <code>events</code> whose <code>source_path</code> equals this file, re-extract from the whole file, and insert. This is why <code>events.source_path</code> exists, and it avoids duplicates when a still-open session is analyzed twice.</li>
+<li><strong>Subagent runs</strong> replace on the same key, the *parent* transcript&#x27;s path, so one session&#x27;s runs are rebuilt as a set and a run whose own transcript vanished does not survive as an orphan. Subagent files are deliberately <strong>not</strong> fingerprinted: a subagent&#x27;s completion appends its <code>tool_result</code> to the main transcript, so the parent&#x27;s fingerprint already moves when a child finishes. Stat-ing every file under <code>subagents/</code> on every run would only buy the case of a session killed between the child finishing and that write, where the session&#x27;s data is incomplete anyway. Filling an <code>agent_spawn</code> row&#x27;s cost from those runs is scoped to the same key: a call id is unique <strong>within</strong> a session but not across sessions (a resumed or copied transcript can carry one over), so an unscoped join would pick an arbitrary row and sum another session&#x27;s runs on top.</li>
+<li><strong>Catalog.</strong> <code>surfaces</code> is rebuilt wholesale each run from current config: the catalog is a snapshot of *now*, not an accumulation (<code>surfaces.md</code>).</li>
 </ul>
-<p><code>ingested_files</code>: unchanged skips, changed or new re-ingests. <code>mtime</code> is</p>
-<p><strong>epoch nanoseconds</strong> (<code>adapter::harness::file_fingerprint</code>), because</p>
-<p>whole-second truncation made a same-second, same-size edit invisible. Nanos</p>
-<p>fit an <code>INTEGER</code> until 2262. It is a cheap change detector, not a content</p>
-<p>hash: a touch without a byte change triggers a harmless idempotent replace,</p>
-<p>and any byte change moves size or mtime.</p>
-<ul>
-<li><strong>Replace, not append.</strong> Delete all <code>events</code> whose <code>source_path</code> equals this</li>
-</ul>
-<p>file, re-extract from the whole file, and insert. This is why</p>
-<p><code>events.source_path</code> exists, and it avoids duplicates when a still-open</p>
-<p>session is analyzed twice.</p>
-<ul>
-<li><strong>Subagent runs</strong> replace on the same key, the *parent* transcript&#x27;s path, so</li>
-</ul>
-<p>one session&#x27;s runs are rebuilt as a set and a run whose own transcript</p>
-<p>vanished does not survive as an orphan. Subagent files are deliberately <strong>not</strong></p>
-<p>fingerprinted: a subagent&#x27;s completion appends its <code>tool_result</code> to the main</p>
-<p>transcript, so the parent&#x27;s fingerprint already moves when a child finishes.</p>
-<p>Stat-ing every file under <code>subagents/</code> on every run would only buy the case of</p>
-<p>a session killed between the child finishing and that write, where the</p>
-<p>session&#x27;s data is incomplete anyway. Filling an <code>agent_spawn</code> row&#x27;s cost from</p>
-<p>those runs is scoped to the same key: a call id is unique <strong>within</strong> a session</p>
-<p>but not across sessions (a resumed or copied transcript can carry one over),</p>
-<p>so an unscoped join would pick an arbitrary row and sum another session&#x27;s runs</p>
-<p>on top.</p>
-<ul>
-<li><strong>Catalog.</strong> <code>surfaces</code> is rebuilt wholesale each run from current config: the</li>
-</ul>
-<p>catalog is a snapshot of *now*, not an accumulation (<code>surfaces.md</code>).</p>
 <h3>Invalidating the skip</h3>
-<p>The fingerprint is keyed on the *file*, not on what saniwalens knew how to</p>
-<p>extract from it. Alone, the skip never expires: a closed session never changes,</p>
-<p>so its rows would stay pinned to whatever the first saniwalens understood (an</p>
-<p>event kind added later stays missing, a new field stays NULL, a classifier&#x27;s new</p>
-<p>pattern never reaches it).</p>
-<p><code>meta.analyzer_version</code> is the invalidation. It names the <strong>analysis semantics</strong></p>
-<p>the stored rows were produced by; a run whose version differs from the store&#x27;s</p>
-<p>ignores the skip, re-ingests every transcript once (replace, so it is safe to</p>
-<p>repeat), and stamps the new value. Bump it whenever extraction or classification</p>
-<p>changes what an *unchanged* transcript yields. It is deliberately not the crate</p>
-<p>version, so a release that changes no analysis costs nobody a full re-analyze.</p>
-<p>The Claude Code pair lives with its mapping in <code>adapter::transcript</code></p>
-<p>(<code>CLAUDE_ANALYZER_META_KEY</code> / <code>CLAUDE_ANALYZER_VERSION</code>); each other harness</p>
-<p>carries its own beside its mapping (<code>harness.md</code>), and</p>
-<p><code>Store::is_analyzer_current(key, version)</code> compares whatever it is handed, so</p>
-<p>the store owns no harness&#x27;s key.</p>
+<p>The fingerprint is keyed on the *file*, not on what saniwalens knew how to extract from it. Alone, the skip never expires: a closed session never changes, so its rows would stay pinned to whatever the first saniwalens understood (an event kind added later stays missing, a new field stays NULL, a classifier&#x27;s new pattern never reaches it).</p>
+<p><code>meta.analyzer_version</code> is the invalidation. It names the <strong>analysis semantics</strong> the stored rows were produced by; a run whose version differs from the store&#x27;s ignores the skip, re-ingests every transcript once (replace, so it is safe to repeat), and stamps the new value. Bump it whenever extraction or classification changes what an *unchanged* transcript yields. It is deliberately not the crate version, so a release that changes no analysis costs nobody a full re-analyze. The Claude Code pair lives with its mapping in <code>adapter::transcript</code> (<code>CLAUDE_ANALYZER_META_KEY</code> / <code>CLAUDE_ANALYZER_VERSION</code>); each other harness carries its own beside its mapping (<code>harness.md</code>), and <code>Store::is_analyzer_current(key, version)</code> compares whatever it is handed, so the store owns no harness&#x27;s key.</p>
 <h3>Report the gap, never substitute</h3>
-<p>Invalidation only recovers what the transcript holds. Where a signal was never</p>
-<p>recorded, a reader <strong>reports the gap or drops the row</strong> and never substitutes</p>
-<p>something plausible:</p>
+<p>Invalidation only recovers what the transcript holds. Where a signal was never recorded, a reader <strong>reports the gap or drops the row</strong> and never substitutes something plausible:</p>
 <ul>
-<li><code>overhead</code> reports the always-on floor as unavailable when no <code>session_start</code></li>
+<li><code>overhead</code> reports the always-on floor as unavailable when no <code>session_start</code> was observed, rather than falling back to a skill span&#x27;s <code>ctx_start</code> (<code>surfaces.md</code>).</li>
+<li>Thrash detection excludes <code>file_edit</code> rows with no <code>target</code>, rather than falling back to the basename in <code>surface_id</code> (<code>events.md</code>).</li>
 </ul>
-<p>was observed, rather than falling back to a skill span&#x27;s <code>ctx_start</code></p>
-<p>(<code>surfaces.md</code>).</p>
-<ul>
-<li>Thrash detection excludes <code>file_edit</code> rows with no <code>target</code>, rather than</li>
-</ul>
-<p>falling back to the basename in <code>surface_id</code> (<code>events.md</code>).</p>
-<p>Both fallbacks would look like working output while silently restoring the bug</p>
-<p>the field exists to prevent, which is worse than an empty report. Such a result</p>
-<p>is a fact about the input: re-analyzing cannot conjure a signal the transcript</p>
-<p>never recorded, and that transcript may be gone.</p>
+<p>Both fallbacks would look like working output while silently restoring the bug the field exists to prevent, which is worse than an empty report. Such a result is a fact about the input: re-analyzing cannot conjure a signal the transcript never recorded, and that transcript may be gone.</p>
 <h3>Reading files that grow mid-run</h3>
-<p>Active sessions are appended to while <code>analyze</code> runs, so the reader tolerates a</p>
-<p><strong>torn read</strong>: a partial final line is skipped (JSONL append is not atomic at</p>
-<p>line granularity), never parsed as a broken record. The fingerprint is captured</p>
-<p><strong>after</strong> the read, recording the size actually consumed, so a file that grew</p>
-<p>during the read shows a changed <code>(mtime, size)</code> next run and is re-ingested with</p>
-<p>its tail. Stamping before the read would pair the post-growth size with</p>
-<p>pre-growth events and permanently skip the tail. The stamp is further gated on a</p>
-<p>post-read re-stat (<code>restat_matches</code> in <code>adapter::harness</code>): it is written only</p>
-<p>when the re-read fingerprint equals the pre-read one, so a mid-run append fails</p>
-<p>closed to &quot;ingest without stamping&quot;. Row-backed fingerprints (<code>opencode</code>&#x27;s</p>
-<p><code>time_updated_ms</code> plus message count, kilocode&#x27;s task fold) re-query after</p>
-<p>ingest under the same gate.</p>
+<p>Active sessions are appended to while <code>analyze</code> runs, so the reader tolerates a <strong>torn read</strong>: a partial final line is skipped (JSONL append is not atomic at line granularity), never parsed as a broken record. The fingerprint is captured <strong>after</strong> the read, recording the size actually consumed, so a file that grew during the read shows a changed <code>(mtime, size)</code> next run and is re-ingested with its tail. Stamping before the read would pair the post-growth size with pre-growth events and permanently skip the tail. The stamp is further gated on a post-read re-stat (<code>restat_matches</code> in <code>adapter::harness</code>): it is written only when the re-read fingerprint equals the pre-read one, so a mid-run append fails closed to &quot;ingest without stamping&quot;. Row-backed fingerprints (<code>opencode</code>&#x27;s <code>time_updated_ms</code> plus message count, kilocode&#x27;s task fold) re-query after ingest under the same gate.</p>
 <h2>Why a dimension + catalog + spine, not one span table</h2>
-<p>An earlier design had a single skill-centric <code>spans</code> table. It could not hold</p>
-<p>rules, hooks, MCP, or prompts without contortion, and it conflated the catalog</p>
-<p>(what is installed) with usage (what ran). Splitting into <code>sessions</code> (dimension)</p>
-<p>+ <code>surfaces</code> (catalog) + <code>events</code> (usage) lets every configuration surface share</p>
-<p>one usage spine and one catalog shape, and makes the optimization analysis a</p>
-<p>join rather than a special case per surface ― see <code>surfaces.md</code>.</p>
-<p><code>subagent_runs</code> sits beside the spine rather than in it because a run is not an</p>
-<p>event *of the session* ― it happened in another transcript, on another thread,</p>
-<p>and its cost was measured there. Putting it in <code>events</code> with `surface_kind =</p>
-<p>&#x27;agent&#x27;` would double-count every spawn in the catalog×usage join, which counts</p>
-<p>rows per surface. The spine keeps the main thread&#x27;s spawn; the run keeps the</p>
-<p>cost; <code>events.target</code> joins them.</p>
+<p>An earlier design had a single skill-centric <code>spans</code> table. It could not hold rules, hooks, MCP, or prompts without contortion, and it conflated the catalog (what is installed) with usage (what ran). Splitting into <code>sessions</code> (dimension) + <code>surfaces</code> (catalog) + <code>events</code> (usage) lets every configuration surface share one usage spine and one catalog shape, and makes the optimization analysis a join rather than a special case per surface ― see <code>surfaces.md</code>.</p>
+<p><code>subagent_runs</code> sits beside the spine rather than in it because a run is not an event *of the session* ― it happened in another transcript, on another thread, and its cost was measured there. Putting it in <code>events</code> with <code>surface_kind = &#x27;agent&#x27;</code> would double-count every spawn in the catalog×usage join, which counts rows per surface. The spine keeps the main thread&#x27;s spawn; the run keeps the cost; <code>events.target</code> joins them.</p>
     <nav aria-label="Spec pages">
       <ul class="prev-next">
       <li><a rel="prev" href="./gui.html">← Desktop GUI Specification (<code>saniwalens-gui</code>, Tauri)</a></li>

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>saniwalens ― saniwalens</title>
-  <meta name="description" content="A lens onto your coding-agent usage. saniwalens reads your agent&#x27;s session transcripts and live configuration, loads them into a local SQLite store, and shows where time, tokens, and effort are wasted ― and how to fix it: unused or heavy config, recurring tool failures, places where work gets stuck,">
+  <title>saniwalens ― a lens onto your coding-agent usage</title>
+  <meta name="description" content="saniwalens reads agent session transcripts and live config into a local SQLite store, and shows where time, tokens, and effort are wasted ― and how to fix it.">
   <meta name="color-scheme" content="light dark">
   <script>
     try {
@@ -64,15 +64,10 @@
   </header>
 
   <main id="main">
-    <h1>saniwalens</h1>
+    <h1>saniwalens ― a lens onto your coding-agent usage</h1>
 <p><strong>English</strong> | <a href="./index_ja.html">日本語</a></p>
-<p>A lens onto your coding-agent usage. <code>saniwalens</code> reads your agent&#x27;s session</p>
-<p>transcripts and live configuration, loads them into a local SQLite store, and</p>
-<p>shows <strong>where time, tokens, and effort are wasted ― and how to fix it</strong>: unused</p>
-<p>or heavy config, recurring tool failures, places where work gets stuck, and the</p>
-<p>cost picture behind them.</p>
-<p>The design intent lives in <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>; this README covers how</p>
-<p>to run it.</p>
+<p>A lens onto your coding-agent usage. <code>saniwalens</code> reads your agent&#x27;s session transcripts and live configuration, loads them into a local SQLite store, and shows <strong>where time, tokens, and effort are wasted ― and how to fix it</strong>: unused or heavy config, recurring tool failures, places where work gets stuck, and the cost picture behind them.</p>
+<p>The design intent lives in <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>; this README covers how to run it.</p>
 <h2>Install</h2>
 <pre><code class="language-sh">
 brew install armaniacs/saniwalens/saniwalens   # macOS / Linux
@@ -88,9 +83,7 @@ nix profile install github:armaniacs/saniwalens  # put it on PATH (append /vX.Y.
 
 
 </code></pre>
-<p>On Windows, download the <code>-pc-windows-msvc</code> archive for your architecture from</p>
-<p>the GitHub Release, or build from source. For building from source and the dev</p>
-<p>tasks, see <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>
+<p>On Windows, download the <code>-pc-windows-msvc</code> archive for your architecture from the GitHub Release, or build from source. For building from source and the dev tasks, see <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>
 <h2>Start with the GUI</h2>
 <p><img src="./assets/gui-doctor.png" alt="saniwalens-gui doctor view"></p>
 <p><code>saniwalens-gui</code> is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads as <code>saniwalens web</code>, in a native window that opens no network socket.</p>
@@ -135,42 +128,15 @@ saniwalens optimize --scope global
 
 
 </code></pre>
-<p>On an interactive terminal, plain <code>saniwalens</code> (or <code>saniwalens tui</code>) asks for</p>
-<p>the same choices step by step; see <a href="#guided-entry">Guided entry</a>.</p>
+<p>On an interactive terminal, plain <code>saniwalens</code> (or <code>saniwalens tui</code>) asks for the same choices step by step; see <a href="#guided-entry">Guided entry</a>.</p>
 <h3>What it reads and where it writes</h3>
-<p>Analysis is <strong>read-only</strong> and incremental. It reads transcripts</p>
-<p>(<code>~/.claude/projects</code>) and live config (<code>~/.claude/*</code>, plus each project&#x27;s</p>
-<p><code>.claude/</code> and <code>CLAUDE.md</code>), and writes only the store. Nothing leaves your</p>
-<p>machine. If <code>CLAUDE_CONFIG_DIR</code> is set to a non-empty path, it replaces</p>
-<p><code>~/.claude</code>, as in Claude Code itself.</p>
-<p>The store is a single per-user file, because the analysis spans every project</p>
-<p>rather than the directory you run from. The default is</p>
-<p><code>${XDG_STATE_HOME:-~/.local/state}/saniwalens/saniwalens.db</code>; every command</p>
-<p>accepts <code>--db &lt;path&gt;</code> to override it (gitignore it if you keep it in a project).</p>
-<p>Read commands refresh the store before reporting, skipping unchanged</p>
-<p>transcripts, and print a freshness line on stderr. Pass <code>--frozen</code> to read the</p>
-<p>store as it is. Run <code>saniwalens analyze</code> yourself only to refresh without</p>
-<p>reading.</p>
+<p>Analysis is <strong>read-only</strong> and incremental. It reads transcripts (<code>~/.claude/projects</code>) and live config (<code>~/.claude/*</code>, plus each project&#x27;s <code>.claude/</code> and <code>CLAUDE.md</code>), and writes only the store. Nothing leaves your machine. If <code>CLAUDE_CONFIG_DIR</code> is set to a non-empty path, it replaces <code>~/.claude</code>, as in Claude Code itself.</p>
+<p>The store is a single per-user file, because the analysis spans every project rather than the directory you run from. The default is <code>${XDG_STATE_HOME:-~/.local/state}/saniwalens/saniwalens.db</code>; every command accepts <code>--db &lt;path&gt;</code> to override it (gitignore it if you keep it in a project).</p>
+<p>Read commands refresh the store before reporting, skipping unchanged transcripts, and print a freshness line on stderr. Pass <code>--frozen</code> to read the store as it is. Run <code>saniwalens analyze</code> yourself only to refresh without reading.</p>
 <h2>Desktop GUI</h2>
-<p>The same lens in a native window. <code>saniwalens-gui</code> is a Tauri desktop app that</p>
-<p>reads the same store and renders the same typed payloads as <code>saniwalens web</code> ―</p>
-<p>all ten read views (doctor / waste / inventory / usage / failures / stuck /</p>
-<p>trend / models / sessions / prompts) as tables, plus an inline-SVG chart on</p>
-<p>the trend tab (no chart library, no CDN, no build step), an Analyze button</p>
-<p>with progress events, a transcript-root picker (native folder dialog or</p>
-<p>drop a folder onto the drop zone; kept until cleared, re-Analyze applies</p>
-<p>it), and en/ja switching ― in a double-clickable app that</p>
-<p>opens no network socket at all. An optimize workflow rides the same rail:</p>
-<p>plan preview with an applicable / proposal-only split, inline confirm,</p>
-<p>apply with per-generation backups, and a cleanup screen for saved plans</p>
-<p>and backups (newest kept per area, explicit delete only). <strong>In development</strong>;</p>
-<p>its screens and options may change between releases.</p>
+<p>The same lens in a native window. <code>saniwalens-gui</code> is a Tauri desktop app that reads the same store and renders the same typed payloads as <code>saniwalens web</code> ― all ten read views (doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts) as tables, plus an inline-SVG chart on the trend tab (no chart library, no CDN, no build step), an Analyze button with progress events, a transcript-root picker (native folder dialog or drop a folder onto the drop zone; kept until cleared, re-Analyze applies it), and en/ja switching ― in a double-clickable app that opens no network socket at all. An optimize workflow rides the same rail: plan preview with an applicable / proposal-only split, inline confirm, apply with per-generation backups, and a cleanup screen for saved plans and backups (newest kept per area, explicit delete only). <strong>In development</strong>; its screens and options may change between releases.</p>
 <p>The SQL Explorer panel runs read-only queries against the same store (<code>SELECT</code> only, with the same row window/ceiling/timeout bounds as <code>saniwalens sql</code>).</p>
-<p>Download the archive for your OS from a</p>
-<p><a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> and unzip</p>
-<p>it: <code>saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip</code> (macOS) or</p>
-<p><code>saniwalens-gui-&lt;tag&gt;-x86_64-pc-windows-msvc.zip</code> (Windows). The archives are</p>
-<p>covered by the same checksums and build provenance as the CLI archives:</p>
+<p>Download the archive for your OS from a <a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> and unzip it: <code>saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip</code> (macOS) or <code>saniwalens-gui-&lt;tag&gt;-x86_64-pc-windows-msvc.zip</code> (Windows). The archives are covered by the same checksums and build provenance as the CLI archives:</p>
 <pre><code class="language-sh">
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
@@ -203,19 +169,10 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 </tbody></table></div>
 <p>The binaries are unsigned, so the first launch takes one extra step:</p>
 <ul>
-<li><strong>macOS 15+</strong>: System Settings → Privacy &amp; Security → Open Anyway. If macOS</li>
-</ul>
-<p>calls the app damaged, run</p>
-<p><code>xattr -dr com.apple.quarantine /Applications/saniwalens.app</code>.</p>
-<ul>
+<li><strong>macOS 15+</strong>: System Settings → Privacy &amp; Security → Open Anyway. If macOS calls the app damaged, run <code>xattr -dr com.apple.quarantine /Applications/saniwalens.app</code>.</li>
 <li><strong>Windows</strong>: SmartScreen → More info → Run anyway.</li>
 </ul>
-<p>From source: <code>make gui</code> builds the binary and <code>make app</code> assembles</p>
-<p><code>dist/saniwalens.app</code> (macOS). On macOS, <code>make install-gui</code> installs the</p>
-<p>freshly assembled app into <code>~/Applications</code> (`APPDIR=/Applications make</p>
-<p>install-gui<code> for the system folder) and </code>make uninstall-gui` removes it.</p>
-<p>Linux needs the WebKitGTK dev packages first;</p>
-<p><a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> has the dev setup.</p>
+<p>From source: <code>make gui</code> builds the binary and <code>make app</code> assembles <code>dist/saniwalens.app</code> (macOS). On macOS, <code>make install-gui</code> installs the freshly assembled app into <code>~/Applications</code> (<code>APPDIR=/Applications make install-gui</code> for the system folder) and <code>make uninstall-gui</code> removes it. Linux needs the WebKitGTK dev packages first; <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> has the dev setup.</p>
 <h2>Commands</h2>
 <h3>Pipeline</h3>
 <div class="table-scroll" role="region" tabindex="0">
@@ -257,32 +214,17 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 </tr>
 </tbody></table></div>
 <h3>Guided entry</h3>
-<p><code>saniwalens</code> with no subcommand on an interactive terminal (or `saniwalens</p>
-<p>tui`) asks, in order:</p>
+<p><code>saniwalens</code> with no subcommand on an interactive terminal (or <code>saniwalens tui</code>) asks, in order:</p>
 <ol>
 <li>Which harness (<code>claude</code>, <code>opencode</code>, <code>kilocode</code>). <code>--harness</code> or <code>--profile</code> skips this.</li>
 <li>What to look at (<code>doctor</code>, <code>waste</code>, <code>failures</code>).</li>
 <li>Which scope.</li>
 </ol>
-<p>It prints the equivalent command before running it (for example `saniwalens</p>
-<p>--harness kilocode waste --scope global`) and again afterwards, so you can</p>
-<p>repeat the run without the guide. After the report it offers to run <code>optimize</code></p>
-<p>for the same harness and scope; a failure there does not stop the guide. On a</p>
-<p>headless harness that command carries <code>--apply</code>. Finally it offers to save the</p>
-<p>harness to <code>config.toml</code> as <code>default_harness</code> or as a named profile, and asks</p>
-<p>before writing.</p>
+<p>It prints the equivalent command before running it (for example <code>saniwalens --harness kilocode waste --scope global</code>) and again afterwards, so you can repeat the run without the guide. After the report it offers to run <code>optimize</code> for the same harness and scope; a failure there does not stop the guide. On a headless harness that command carries <code>--apply</code>. Finally it offers to save the harness to <code>config.toml</code> as <code>default_harness</code> or as a named profile, and asks before writing.</p>
 <h3>Scope</h3>
-<p><code>--scope global | project | project:&lt;slug&gt;</code> narrows <code>doctor</code>, <code>failures</code>,</p>
-<p><code>waste</code>, <code>inventory</code>, and <code>optimize</code> to the layer you are tuning. Unused or</p>
-<p>heavy config is routed by where its file is installed. A recurring failure</p>
-<p>belongs to the project that owns a strict majority of it; otherwise it is a</p>
-<p>cross-project habit and counts as global.</p>
+<p><code>--scope global | project | project:&lt;slug&gt;</code> narrows <code>doctor</code>, <code>failures</code>, <code>waste</code>, <code>inventory</code>, and <code>optimize</code> to the layer you are tuning. Unused or heavy config is routed by where its file is installed. A recurring failure belongs to the project that owns a strict majority of it; otherwise it is a cross-project habit and counts as global.</p>
 <h3>Views</h3>
-<p>Each view carries logic a raw query cannot (a classification, an algorithm, a</p>
-<p>suggestion). Add <code>--format markdown</code> to paste into a PR or note, or `--format</p>
-<p>json` for typed output on every command. With JSON, stdout carries only the</p>
-<p>JSON; freshness messages go to stderr. Terminal output is colored unless</p>
-<p><code>NO_COLOR</code> is set or the output is piped.</p>
+<p>Each view carries logic a raw query cannot (a classification, an algorithm, a suggestion). Add <code>--format markdown</code> to paste into a PR or note, or <code>--format json</code> for typed output on every command. With JSON, stdout carries only the JSON; freshness messages go to stderr. Terminal output is colored unless <code>NO_COLOR</code> is set or the output is piped.</p>
 <pre><code class="language-sh">
 saniwalens waste                 # ranked optimization opportunities, with a suggested action
 
@@ -310,8 +252,7 @@ saniwalens stuck                 # files the agent kept re-editing in rapid burs
 
 </code></pre>
 <h3><code>sql</code>: query the store directly</h3>
-<p>For anything the views don&#x27;t cover, pass a query as an argument or on stdin.</p>
-<p>The database is opened read-only, so a query cannot change the store.</p>
+<p>For anything the views don&#x27;t cover, pass a query as an argument or on stdin. The database is opened read-only, so a query cannot change the store.</p>
 <pre><code class="language-sh">
 saniwalens sql &quot;SELECT category, tool, COUNT(*) n FROM tool_errors GROUP BY 1,2 ORDER BY n DESC&quot;
 
@@ -340,26 +281,14 @@ saniwalens export --format json &gt; bundle.json   # redacted, shareable
 
 </code></pre>
 <h3><code>optimize</code></h3>
-<p><code>optimize</code> launches the harness&#x27;s own advisor, briefed with the analysis. The</p>
-<p>briefing goes through a private temp file, never the command line.</p>
+<p><code>optimize</code> launches the harness&#x27;s own advisor, briefed with the analysis. The briefing goes through a private temp file, never the command line.</p>
 <ul>
-<li><strong>Interactive harnesses</strong> (<code>claude</code>; <code>kilo --prompt</code> under `--harness</li>
+<li><strong>Interactive harnesses</strong> (<code>claude</code>; <code>kilo --prompt</code> under <code>--harness kilocode</code>): the session applies edits once you agree.</li>
+<li><strong>Headless harnesses</strong> (opencode): the run prints a plan and changes nothing; its output begins with a line saying so. Add <code>--apply</code> to save the plan under <code>$XDG_STATE_HOME/saniwalens/plans/</code> and open the harness&#x27;s interactive session on it. Each item shows its planned diff and asks <code>y</code> (apply), <code>n</code> (skip), or <code>q</code> (quit). Every target file is backed up first under <code>.../backups/</code>, and the session ends with a summary of applied versus proposal-only items.</li>
 </ul>
-<p>kilocode`): the session applies edits once you agree.</p>
-<ul>
-<li><strong>Headless harnesses</strong> (opencode): the run prints a plan and changes nothing;</li>
-</ul>
-<p>its output begins with a line saying so. Add <code>--apply</code> to save the plan under</p>
-<p><code>$XDG_STATE_HOME/saniwalens/plans/</code> and open the harness&#x27;s interactive</p>
-<p>session on it. Each item shows its planned diff and asks <code>y</code> (apply), <code>n</code></p>
-<p>(skip), or <code>q</code> (quit). Every target file is backed up first under</p>
-<p><code>.../backups/</code>, and the session ends with a summary of applied versus</p>
-<p>proposal-only items.</p>
-<p>Prune saved plans and backups with <code>saniwalens cleanup --keep [N]</code>. A bare</p>
-<p><code>saniwalens cleanup</code> only lists them.</p>
+<p>Prune saved plans and backups with <code>saniwalens cleanup --keep [N]</code>. A bare <code>saniwalens cleanup</code> only lists them.</p>
 <h2>Supported harnesses</h2>
-<p>One run analyzes one harness, chosen with <code>--harness</code>. The default is <code>claude</code>,</p>
-<p>so existing invocations are unchanged.</p>
+<p>One run analyzes one harness, chosen with <code>--harness</code>. The default is <code>claude</code>, so existing invocations are unchanged.</p>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
 <th scope="col"><code>--harness</code></th>
@@ -405,22 +334,10 @@ saniwalens optimize --harness kilocode
 
 
 </code></pre>
-<p>Each harness has its own store and reads its own config (<code>~/.claude/</code>,</p>
-<p><code>~/.config/opencode/</code>, <code>~/.config/kilo/</code>, plus each project&#x27;s files), so</p>
-<p>findings never mix. There is deliberately no <code>auto</code>: with several harnesses</p>
-<p>installed, guessing would misattribute rows silently.</p>
-<p><a href="harness.html"><code>docs/specs/harness.md</code></a> holds the per-harness contract,</p>
-<p>including what each harness cannot report yet (for example, no subagent split</p>
-<p>under opencode or kilocode, and no <code>prompts</code> view under opencode).</p>
-<p>DSH (the DeepSeek harness app) and other harnesses are not supported; DSH is the</p>
-<p>next candidate. <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> lists what a new harness</p>
-<p>needs: an OpenAI-compatible endpoint alone is not enough, and the transcript and</p>
-<p>config formats must be observable and reproducible with open source. Report</p>
-<p>security issues through <a href="SECURITY.md"><code>SECURITY.md</code></a> (private advisories, never</p>
-<p>public issues).</p>
+<p>Each harness has its own store and reads its own config (<code>~/.claude/</code>, <code>~/.config/opencode/</code>, <code>~/.config/kilo/</code>, plus each project&#x27;s files), so findings never mix. There is deliberately no <code>auto</code>: with several harnesses installed, guessing would misattribute rows silently. <a href="harness.html"><code>docs/specs/harness.md</code></a> holds the per-harness contract, including what each harness cannot report yet (for example, no subagent split under opencode or kilocode, and no <code>prompts</code> view under opencode).</p>
+<p>DSH (the DeepSeek harness app) and other harnesses are not supported; DSH is the next candidate. <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> lists what a new harness needs: an OpenAI-compatible endpoint alone is not enough, and the transcript and config formats must be observable and reproducible with open source. Report security issues through <a href="SECURITY.md"><code>SECURITY.md</code></a> (private advisories, never public issues).</p>
 <h2>Config file</h2>
-<p><code>~/.config/saniwalens/config.toml</code> is optional; without it everything behaves</p>
-<p>as above.</p>
+<p><code>~/.config/saniwalens/config.toml</code> is optional; without it everything behaves as above.</p>
 <pre><code class="language-toml">
 default_harness = &quot;kilocode&quot;
 
@@ -441,55 +358,21 @@ db = &quot;work.db&quot;   # relative to the config file&#x27;s directory
 
 
 </code></pre>
-<p><code>saniwalens --profile work doctor</code> runs under that profile. Explicit flags</p>
-<p>always beat the file. <code>language</code> resolves as <code>--language</code>, then the file&#x27;s</p>
-<p>top-level <code>language</code>, then English. Only the <code>optimize</code> prompt uses it today;</p>
-<p>report tables stay English. The full resolution order is in</p>
-<p><a href="cli.html"><code>docs/specs/cli.md</code></a>.</p>
+<p><code>saniwalens --profile work doctor</code> runs under that profile. Explicit flags always beat the file. <code>language</code> resolves as <code>--language</code>, then the file&#x27;s top-level <code>language</code>, then English. Only the <code>optimize</code> prompt uses it today; report tables stay English. The full resolution order is in <a href="cli.html"><code>docs/specs/cli.md</code></a>.</p>
 <h2>What it covers</h2>
 <ul>
-<li><strong>Every configuration surface</strong> (skills, rules, agents, MCP servers,</li>
-</ul>
-<p><code>CLAUDE.md</code> / <code>AGENTS.md</code>), catalogued with startup and on-demand token cost</p>
-<p>and load mode, then joined against actual usage to flag unused (delete),</p>
-<p>always-on heavy (slim), and costly but rare (trim).</p>
-<ul>
-<li><strong>Where work stumbles</strong>: recurring tool failures by category and originating</li>
-</ul>
-<p>tool (<code>failures</code>), and files the agent kept re-editing (<code>stuck</code>), each with</p>
-<p>examples and the project it concentrates in.</p>
-<ul>
-<li><strong>Where tokens go</strong>: main-thread skill output versus subagent cost, with the</li>
-</ul>
-<p>subagent share split per agent type (nested spawns included), and the</p>
-<p>always-on context floor reconciled against your readable config. The residual</p>
-<p>is system prompt, tools, and MCP, which you cannot trim from files.</p>
-<ul>
+<li><strong>Every configuration surface</strong> (skills, rules, agents, MCP servers, <code>CLAUDE.md</code> / <code>AGENTS.md</code>), catalogued with startup and on-demand token cost and load mode, then joined against actual usage to flag unused (delete), always-on heavy (slim), and costly but rare (trim).</li>
+<li><strong>Where work stumbles</strong>: recurring tool failures by category and originating tool (<code>failures</code>), and files the agent kept re-editing (<code>stuck</code>), each with examples and the project it concentrates in.</li>
+<li><strong>Where tokens go</strong>: main-thread skill output versus subagent cost, with the subagent share split per agent type (nested spawns included), and the always-on context floor reconciled against your readable config. The residual is system prompt, tools, and MCP, which you cannot trim from files.</li>
 <li><strong>How you prompt</strong>: the mix of steer, correct, question, and instruct.</li>
 </ul>
 <h2>Notes</h2>
 <ul>
-<li>Counts are usage signals for ranking, <strong>not a billing ledger</strong>. Static cost is</li>
+<li>Counts are usage signals for ranking, <strong>not a billing ledger</strong>. Static cost is a token estimate, not a measured runtime figure.</li>
+<li><strong>Do not delete the store.</strong> It outlives your transcripts: Claude Code prunes those on its own schedule, while saniwalens keeps the rows it already extracted. That is why it lives under <code>${XDG_STATE_HOME:-~/.local/state}/</code> and not in a cache directory a cleaner may empty. Upgrades migrate the file in place.</li>
+<li>The store grows with every analyze, and the windowed views read all of it. The index that keeps reads fast is created on the next read-write open; <code>--frozen</code> and <code>sql</code> (read-only) never create it. Check the size with <code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code>.</li>
+<li>Deliberately flat (see <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>): nesting of meta-skills such as <code>loop</code> is not inferred. Transcripts carry no signal separating nesting from sequencing, so each invocation stays its own span.</li>
 </ul>
-<p>a token estimate, not a measured runtime figure.</p>
-<ul>
-<li><strong>Do not delete the store.</strong> It outlives your transcripts: Claude Code prunes</li>
-</ul>
-<p>those on its own schedule, while saniwalens keeps the rows it already</p>
-<p>extracted. That is why it lives under <code>${XDG_STATE_HOME:-~/.local/state}/</code></p>
-<p>and not in a cache directory a cleaner may empty. Upgrades migrate the file in</p>
-<p>place.</p>
-<ul>
-<li>The store grows with every analyze, and the windowed views read all of it. The</li>
-</ul>
-<p>index that keeps reads fast is created on the next read-write open;</p>
-<p><code>--frozen</code> and <code>sql</code> (read-only) never create it. Check the size with</p>
-<p><code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code>.</p>
-<ul>
-<li>Deliberately flat (see <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>): nesting of meta-skills</li>
-</ul>
-<p>such as <code>loop</code> is not inferred. Transcripts carry no signal separating nesting</p>
-<p>from sequencing, so each invocation stays its own span.</p>
   </main>
 
   <footer>

@@ -105,11 +105,19 @@
             </tr>
             <tr>
               <th scope="row"><code>saniwalens web</code></th>
-              <td>ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは <code>127.0.0.1</code> 限定。<strong>開発中</strong>のため、画面やオプションはリリース間で変わります。</td>
+              <td>ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは <code>127.0.0.1</code> 限定。<strong>廃止予定: 新機能の追加は行いません（致命的な不具合の修正のみ）。</strong>今後の開発は CLI とネイティブ GUI（<code>saniwalens-gui</code>）に集約します。はじめて使うなら<a href="./index_ja.html">ホームの「GUI ではじめる」</a>を見てください。</td>
             </tr>
             <tr>
               <th scope="row"><code>saniwalens cleanup</code></th>
               <td>保存した <code>--apply</code> 計画と backup の一覧・掃除。ストアは要らない。</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>saniwalens config [--set キー=値]</code></th>
+              <td>ツール自身の設定ファイルを読む・書き換える（検証付き、ストア不要）。</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>saniwalens export [--format json]</code></th>
+              <td>解析ストアの redacted バンドルを共有用に出す。</td>
             </tr>
           </tbody>
         </table>
@@ -143,6 +151,7 @@ saniwalens stuck                   # 同じファイルを書き直し続けた�
         <li><a href="./specs/cli.html"><code>cli.md</code></a> ― コマンド契約と報告モデル（<a href="./cli.html">生成済み CLI リファレンス</a>も参照）</li>
         <li><a href="./specs/surfaces.html"><code>surfaces.md</code></a> ― 設定 surface のカタログ</li>
         <li><a href="./specs/events.html"><code>events.md</code></a> ― 利用イベントの spine</li>
+        <li><a href="./specs/gui.html"><code>gui.md</code></a> ― ネイティブ GUI（Tauri）と読取専用 SQL パネル</li>
         <li><a href="./specs/storage.html"><code>storage.md</code></a> ― ストアの schema と移行</li>
         <li><a href="./specs/harness.html"><code>harness.md</code></a> ― harness 別の契約</li>
         <li><a href="./specs/session-format.html"><code>session-format*.md</code></a> ― harness 別の transcript 形式</li>
