@@ -4,6 +4,8 @@
 //! binary does not use is still compiled, so unused items are allowed here.
 #![allow(dead_code)]
 
+pub mod mixed_harness;
+
 use std::collections::HashSet;
 use std::io::Write;
 use std::ops::Deref;
