@@ -23,6 +23,12 @@ None of it — transcript or config — may enter the repository.
   transcripts, copied real config (`settings.json`, `CLAUDE.md`, skills, rules),
   the generated SQLite database, and any scratch export stay out of git.
   `.gitignore` enforces this, but do not defeat it with `git add -f`.
+- **Generated databases and transcript-shaped output stay out of the tree,
+  not just out of git.** `tests/no_harvested_data` fails on presence: a
+  `*.db*` or non-fixture `*.jsonl` anywhere under the repo root breaks
+  `cargo test` even when gitignored. Point `--db` and scratch exports at
+  the OS temp dir (e.g. `$TMPDIR/saniwalens-<topic>/`), never at in-tree
+  `scratch/` — that dir is for prose notes only.
 - **No real ids or paths in code or tests.** Session ids, agent ids, prompt
   ids, cwd slugs, and project names in fixtures must be fabricated.
 - **Exploration happens against the live directory, read-only.** When verifying

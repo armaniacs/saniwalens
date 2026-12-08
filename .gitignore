@@ -24,6 +24,10 @@ gui/src-tauri/gen/
 # Test fixtures live under tests/ and are synthetic — see
 # .claude/rules/session-data-privacy.md. Anything captured from a real
 # ~/.claude/projects transcript belongs only in a local scratch dir.
+# NOTE: in-tree scratch/ is for prose notes only — a *.db* or non-fixture
+# *.jsonl there still trips tests/no_harvested_data (presence fails even
+# when ignored). Keep generated databases and transcript-shaped output
+# under the OS temp dir instead.
 /scratch
 /.scratch
 *.jsonl
