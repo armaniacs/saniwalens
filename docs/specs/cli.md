@@ -730,11 +730,24 @@ kept, and the session says so with the backup path. `n` skips to the next item;
 such as "do the rest" never counts as a choice: each item still needs its own
 `y`/`n`/`q`.
 
-The session closes with a result summary of up to two sections,
-`## Applied changes` (omitted when nothing was applied) and
-`## Proposal only (not applied)`. Items skipped via `n`, aborted via `q`, never
-reached, or refusing the actual config are listed with why, so applied stays
-distinguishable from proposal-only without re-reading the plan.
+5. Logs the decision for the audit trail. After the choice the session
+   appends one JSON line to `$XDG_STATE_HOME/saniwalens/apply-audit.jsonl`
+   (created owner-only when missing; append-only, never rewritten) with the
+   timestamp, the plan file's name and sha256, the target path, a one-line
+   diff summary, the advisor/harness labels, the language, and the decision
+   (`y` | `n` | `q` — the same letter as the choice). A failed append is
+   reported and the session continues: the apply stands, a missing line never
+   voids it.
+
+The session closes by re-verifying and then reporting a result summary of up
+to three sections: `## Applied changes` (omitted when nothing was applied),
+`## Proposal only (not applied)`, and `## Verification`. Items skipped via
+`n`, aborted via `q`, never reached, or refusing the actual config are listed
+with why, so applied stays distinguishable from proposal-only without
+re-reading the plan. `## Verification` is the incremental `saniwalens
+analyze` refresh plus the `saniwalens trend` before/after delta for the
+applied areas; a re-analyze failure is reported with its reason and keeps the
+apply — verification never voids an applied change.
 
 ### `cleanup` ― list and prune saved plans and backups
 
@@ -754,7 +767,9 @@ the shared `table | markdown | json`; the JSON machine contract is
   total size before deleting anything, then reports every removed path through
   the shared table renderer, so the sweep shows its evidence before it deletes.
 - **Containment.** Only `$XDG_STATE_HOME/saniwalens/plans/` and `.../backups/`
-  are ever touched. Every victim is resolved (symlinks followed) and checked
+  are ever touched. The audit log (`.../saniwalens/apply-audit.jsonl`) lives
+  beside those two areas, never inside either, so the sweep can neither list
+  nor prune it: no `--keep` value deletes an audit trail. Every victim is resolved (symlinks followed) and checked
   against those roots right before deletion, so an entry pointing outside is
   reported skipped and never followed out. A dangling link counts by its own
   parent dir and its link is removed. A victim that vanished between listing
@@ -845,7 +860,18 @@ auto-refresh, so a mutation can never smuggle an ingest into a write.
   a fresh backup generation first — printed on success, restorable with
   `rollback --yes --generation <dir>` — and `rollback` refuses drifted
   files unless `--confirm-external` says to restore over them, like the
-  endpoint's confirm flag. A path that is not a directory is refused before
+  endpoint's confirm flag.
+- **Audit trail and verification.** A `--yes` apply appends one `y` audit
+  line per applied path to `$XDG_STATE_HOME/saniwalens/apply-audit.jsonl`
+  (`core::audit` shapes the entry — timestamp, plan id/hash over the raw
+  items, target, diff summary from the backup generation, advisor/harness,
+  language; `cli/handoff.rs` appends it beside `plans/`, so `cleanup` never
+  prunes it), then runs the incremental re-analyze and prints the
+  findings-delta summary. A dry run logs nothing. Any verification failure
+  (no pre-apply snapshot, a failed re-analyze) prints its reason and keeps
+  the apply: verification never fails the command. The web `POST
+  /api/optimize/apply` appends the same lines (best-effort, stderr-only on
+  failure) without changing its response shape. A path that is not a directory is refused before
   the boundary check, and a generation outside the backups root is refused
   like the endpoint's `403`, both without touching a target.
 - **Role split.** The `tui` guide stays the interactive route (it explains

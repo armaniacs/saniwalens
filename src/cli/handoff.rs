@@ -31,6 +31,7 @@ use super::deliver::{
 };
 use super::headless::{Beat, run_headless};
 use super::{AdvisorLaunch, write_private_file};
+use crate::web::optimize_transact as transact;
 
 /// The `--apply`-capable harness labels, derived from the launch table: every
 /// harness whose [`RunMode`](optimize_mod::RunMode) is headless. Generated —
@@ -120,6 +121,117 @@ pub fn plans_dir(state_home: Option<&Path>, home: Option<&Path>) -> Result<PathB
 /// the cleanup command resolves the same dir to list and prune them.
 pub fn backups_dir(state_home: Option<&Path>, home: Option<&Path>) -> Result<PathBuf> {
     Ok(state_saniwalens_dir(state_home, home)?.join("backups"))
+}
+
+/// The append-only audit log for optimize apply decisions, beside (never
+/// inside) the plans and backups dirs:
+/// `$XDG_STATE_HOME/saniwalens/apply-audit.jsonl`. One JSON line per
+/// decision (`core::audit`), written after the backup generation lands and
+/// the targets are mutated. Sitting beside the two swept areas — not in
+/// either — keeps `cleanup`'s list/prune contract byte-identical: the sweep
+/// never sees this file, so an audit trail is never a pruning victim.
+pub fn audit_log_path(state_home: Option<&Path>, home: Option<&Path>) -> Result<PathBuf> {
+    Ok(state_saniwalens_dir(state_home, home)?.join("apply-audit.jsonl"))
+}
+
+/// The manifest file inside every backup generation. Mirrors the private
+/// `MANIFEST_FILE` in `web::optimize_transact` (the on-disk format owner):
+/// only this one name is mirrored, so the parse contract stays single-source.
+const MANIFEST_FILE: &str = "manifest.json";
+
+/// Build one audit entry per applied path from the backup generation the
+/// apply just wrote: the manifest (request order) maps each path to its
+/// pre-apply bytes, the target itself carries the post-apply bytes (absent
+/// means the apply deleted it). Pure over the generation dir's contents;
+/// the timestamp, plan hash, and advisor labels arrive injected.
+pub(crate) fn audit_entries_for_generation(
+    generation: &Path,
+    timestamp: &str,
+    plan_id: &str,
+    plan_sha256: &str,
+    advisor: &str,
+    harness: &str,
+    language: &str,
+) -> Vec<crate::core::audit::AuditEntry> {
+    use crate::core::audit;
+    let manifest_text = std::fs::read_to_string(generation.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = apply_core::manifest_from_json(&manifest_text);
+    let entries = manifest
+        .map(|manifest| manifest.entries)
+        .unwrap_or_default();
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let before = std::fs::read(generation.join(transact::backup_copy_name(index)))
+                .unwrap_or_default();
+            let after = std::fs::read(&entry.path).ok();
+            audit::assemble_entry(
+                audit::EntryParts {
+                    timestamp: timestamp.to_string(),
+                    plan_id: plan_id.to_string(),
+                    plan_sha256: plan_sha256.to_string(),
+                    target_path: entry.path.display().to_string(),
+                    diff_summary: audit::summarize_bytes(&before, after.as_deref()),
+                    advisor: advisor.to_string(),
+                    harness: harness.to_string(),
+                    language: language.to_string(),
+                },
+                audit::Decision::Applied,
+            )
+        })
+        .collect()
+}
+
+/// Append one JSON line per entry to the audit log, creating the state home
+/// (owner-only) and the file (owner-only) when missing. Append-only: the
+/// file is never truncated or rewritten, so an entry, once written, stays.
+/// A failure warns on stderr and returns `false` — the apply already
+/// happened, so a logging failure must never roll it back or fail the
+/// command; the caller reports the path only when the append succeeded.
+pub(crate) fn append_audit_entries(
+    path: &Path,
+    entries: &[crate::core::audit::AuditEntry],
+) -> bool {
+    use std::io::Write;
+    if entries.is_empty() {
+        return true;
+    }
+    if let Some(parent) = path.parent()
+        && super::deliver::create_private_dir_all(parent).is_err()
+    {
+        eprintln!("warning: cannot create the audit log dir; skipping the audit trail");
+        return false;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = match opts.open(path) {
+        Ok(file) => file,
+        Err(_) => {
+            eprintln!("warning: cannot append to the audit log; skipping the audit trail");
+            return false;
+        }
+    };
+    for entry in entries {
+        if writeln!(file, "{}", crate::core::audit::to_json_line(entry)).is_err() {
+            eprintln!("warning: cannot append to the audit log; the trail may be partial");
+            return false;
+        }
+    }
+    // A fresh file inherits the process umask past the create mode on some
+    // platforms; narrowing it here keeps the trail owner-only like plans and
+    // backups, whatever created it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    true
 }
 
 /// A fresh plan file name, unique per process and call via the shared
@@ -778,6 +890,157 @@ mod tests {
         assert_eq!(plans.parent().unwrap(), state.join("saniwalens").as_path());
     }
 
+    #[test]
+    fn the_audit_log_sits_beside_the_swept_areas_not_inside_them() {
+        // The audit trail must never become a pruning victim: `cleanup`
+        // sweeps `plans/` and `backups/` wholesale, so the log lives beside
+        // them under the same state home instead of inside either.
+        let state = fixture_root("state");
+        let home = fixture_root("home");
+        let audit = audit_log_path(Some(&state), Some(&home)).unwrap();
+        let plans = plans_dir(Some(&state), Some(&home)).unwrap();
+        let backups = backups_dir(Some(&state), Some(&home)).unwrap();
+        assert_eq!(audit.parent(), plans.parent());
+        assert_eq!(audit.file_name().unwrap(), "apply-audit.jsonl");
+        assert!(!audit.starts_with(&plans), "the log is not a plan file");
+        assert!(!audit.starts_with(&backups), "the log is not a backup");
+        assert!(audit_log_path(None, None).is_err());
+    }
+
+    /// One synthetic apply through the real transaction, for the
+    /// plan→backup→audit contract: the pre-apply bytes, the roots, and the
+    /// backups home are all scratch, so nothing real is read or written.
+    fn applied_generation(tag: &str, before: &[u8], after: Option<&[u8]>) -> (ScratchDir, PathBuf) {
+        let area = ScratchDir::new("saniwalens-handoff", tag);
+        let root = area.join("global");
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("settings.json");
+        std::fs::write(&target, before).unwrap();
+        let roots = apply_core::AllowRoots {
+            global: vec![root],
+            projects: vec![],
+        };
+        let backups = area.join("backups");
+        let pending = vec![transact::PendingWrite {
+            path: target,
+            expected_sha256: apply_core::sha256_hex(before),
+            new_body: after.map(|bytes| bytes.to_vec()),
+        }];
+        let outcome = transact::apply_selected(&backups, &roots, &pending, false).unwrap();
+        (area, outcome.generation)
+    }
+
+    #[test]
+    fn an_apply_leaves_a_backup_of_the_pre_apply_bytes() {
+        // The safety half of the contract: the backup copy equals the bytes
+        // the target held before the apply, so a restore returns them.
+        let (_area, generation) =
+            applied_generation("audit-backup", b"{}\n", Some(b"{\"x\": 1}\n"));
+        let copy = std::fs::read(generation.join("0000.bak")).unwrap();
+        assert_eq!(copy, b"{}\n");
+        let target = apply_core::manifest_from_json(
+            &std::fs::read_to_string(generation.join("manifest.json")).unwrap(),
+        )
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap()
+        .path;
+        assert_eq!(std::fs::read(&target).unwrap(), b"{\"x\": 1}\n");
+    }
+
+    #[test]
+    fn applied_paths_yield_y_entries_with_a_diff_summary() {
+        // The audit half of the contract: one `y` entry per applied path,
+        // with the target, the plan hash, and the diff summary.
+        let (_area, generation) = applied_generation("audit-entry", b"a\nb\n", Some(b"a\nB\nc\n"));
+        let entries = audit_entries_for_generation(
+            &generation,
+            "2026-12-08T00:00:00Z",
+            "cli-9f2ac401be77",
+            &"9f".repeat(32),
+            "opencode",
+            "opencode",
+            "en",
+        );
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert!(entry.target_path.ends_with("settings.json"), "{entry:?}");
+        assert_eq!(entry.decision, crate::core::audit::Decision::Applied);
+        assert_eq!(entry.decision.choice(), 'y');
+        assert_eq!(entry.diff_summary, "+2 -1");
+        assert_eq!(entry.language, "en");
+    }
+
+    #[test]
+    fn a_deletion_yields_a_deletion_summary() {
+        let (_area, generation) = applied_generation("audit-delete", b"a\nb\n", None);
+        let entries = audit_entries_for_generation(
+            &generation,
+            "2026-12-08T00:00:00Z",
+            "cli-9f2ac401be77",
+            &"9f".repeat(32),
+            "opencode",
+            "opencode",
+            "en",
+        );
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].diff_summary.contains("deleted"),
+            "{}",
+            entries[0].diff_summary
+        );
+    }
+
+    #[test]
+    fn the_audit_log_appends_without_rewriting() {
+        // Append-only: a second append keeps the first entry's line intact,
+        // and every line parses back.
+        let area = ScratchDir::new("saniwalens-handoff", "audit-append");
+        let log = area.join("apply-audit.jsonl");
+        let (_kept, generation) = applied_generation("audit-append-src", b"a\n", Some(b"b\n"));
+        let entries = audit_entries_for_generation(
+            &generation,
+            "2026-12-08T00:00:00Z",
+            "cli-9f2ac401be77",
+            &"9f".repeat(32),
+            "opencode",
+            "opencode",
+            "en",
+        );
+        assert!(append_audit_entries(&log, &entries));
+        let first = std::fs::read_to_string(&log).unwrap();
+        assert!(append_audit_entries(&log, &entries));
+        let both = std::fs::read_to_string(&log).unwrap();
+        assert!(both.starts_with(&first), "the first entry's line is intact");
+        assert_eq!(both.lines().count(), 2);
+        for line in both.lines() {
+            let parsed = crate::core::audit::parse_json_line(line).unwrap();
+            assert_eq!(parsed.decision, crate::core::audit::Decision::Applied);
+        }
+    }
+
+    #[test]
+    fn an_unwritable_audit_path_warns_and_reports_false() {
+        // The log failing must never fail the apply: a directory as the log
+        // path reports `false` instead of panicking.
+        let area = ScratchDir::new("saniwalens-handoff", "audit-fail");
+        let (_kept, generation) = applied_generation("audit-fail-src", b"a\n", Some(b"b\n"));
+        let entries = audit_entries_for_generation(
+            &generation,
+            "2026-12-08T00:00:00Z",
+            "cli-9f2ac401be77",
+            &"9f".repeat(32),
+            "opencode",
+            "opencode",
+            "en",
+        );
+        assert!(!append_audit_entries(&area, &entries));
+        assert!(
+            append_audit_entries(&area, &[]),
+            "no entries is a no-op success"
+        );
+    }
     #[test]
     fn plan_filenames_are_unique_per_call() {
         // Exclusive creation fails the second save on a reused name, so two
