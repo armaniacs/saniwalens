@@ -26,6 +26,16 @@ Windows は、GitHub Release から自分のアーキテクチャ向けの
 `-pc-windows-msvc` アーカイブを取るか、ソースからビルドします。ソースからの
 ビルドと開発用タスクは [`CONTRIBUTING.ja.md`](CONTRIBUTING.ja.md) を参照してください。
 
+## GUI ではじめる
+
+![saniwalens-gui の doctor 画面](./site/assets/gui-doctor.png)
+
+`saniwalens-gui` がいちばん分かりやすい入口です。中身は CLI と同じストアを読み、同じ型付きペイロードを表示します。窓はネイティブ表示で、 network の待ち受けは開きません。
+
+1. [GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS 別の archive を取って開きます。
+2. 初回だけ 1 手間いります（署名なしのため）。macOS 15 以降はシステム設定→プライバシーとセキュリティ→開く（「壊れている」と出たら `xattr -dr com.apple.quarantine /Applications/saniwalens.app`）。Windows は SmartScreen→詳細情報→実行です。
+3. Analyze を押して doctor を開きます。10 の閲覧ビューと trend 図がタブに並び、en/ja を切り替えられます。
+
 ## クイックスタート
 
 ```sh
@@ -79,6 +89,8 @@ stuck / trend / models / sessions / prompts）を表で示し、trend タブに�
 （新しい世代を残し、削除は明示操作のみ）です。**開発中**のため、
 画面やオプションはリリース間で変わります。
 
+SQL Explorer パネルは同じストアに読取専用クエリを実行します（`SELECT` のみ。行ウィンドウ／上限／タイムアウトは `saniwalens sql` と同一です）。
+
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS に
 合ったアーカイブを展開してください。macOS は
 `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip`、Windows は
@@ -124,6 +136,8 @@ gh attestation verify saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip --repo a
 | `saniwalens optimize` | 所見を advisor セッションに渡し、改善を進めます。 |
 | `saniwalens web` | ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは `127.0.0.1` 限定。**廃止予定: 新機能の追加は行いません(致命的な不具合の修正のみ)。今後の開発は CLI とネイティブ GUI(`saniwalens-gui`)に集約します。** |
 | `saniwalens cleanup` | 保存済みの `--apply` 計画と backup を一覧（`--list`、既定）または整理（`--keep [N]`、既定は 10 件残す）します。ストアは不要です。 |
+| `saniwalens config [--set キー=値]` | ツール自身の設定ファイルを読む・書き換える（検証付き、ストア不要）。 |
+| `saniwalens export [--format json]` | 解析ストアの redacted バンドルを共有用に出す。 |
 
 ### ガイド入力
 
@@ -181,6 +195,19 @@ saniwalens sql "SELECT sql FROM sqlite_master"   # スキーマを確認
 ```
 
 `tool_errors` ビューには `category`・`excerpt`・`tool`・`project` の列があります。
+
+### `config`: ツール自身の設定ファイルを読む・書き換える
+
+```sh
+saniwalens config                     # 有効な設定を表示する
+saniwalens config --set language=ja   # 1 キーを検証付きで書き換える
+```
+
+### `export`: 解析ストアの redacted バンドルを共有する
+
+```sh
+saniwalens export --format json > bundle.json   # redacted 済みで共有できる
+```
 
 ### `optimize`
 
