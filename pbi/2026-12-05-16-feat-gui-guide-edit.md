@@ -57,7 +57,7 @@ Scenario: 対応する web 経路が消える
   - 証拠: `gui-parity`＋smoke 対称検査緑。`gui` ファミリ 231→241
     （RED `gui 242 < 243`→`gui 241 < 242` を記録して 241 に着地。231 は
     HEAD 実測で floor 227 を既に超過。未使用 `cleanup.restoring`
-    を削り 11 キー正味）。web 側 `DICTIONARIES` 494→488
+    を削り 10 キー正味）。web 側 `DICTIONARIES` 494→488
     （RED `DICTIONARIES 488 < 494` を記録。削除した history/rollback 系
     6 キー分）
 - [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
