@@ -10,7 +10,9 @@
 //! tripwire does not grow the very file it guards.
 
 /// The measured size of `src/cli/mod.rs` at the latest budget change (the
-/// web-EOL note of 2026-12-08: 1,240 lines, one line over the PBI-12
+/// doctor-ja handoff of 2026-12-08 (PBI 03): 1,241 lines, for the `language`
+/// handoff into the `doctor` arm (all wording lives in
+/// `cli/views/doctor.rs`'s `DoctorText`, never the shell). The web-EOL note of 2026-12-08: 1,240 lines, one line over the PBI-12
 /// briefing-edit baseline for the two-line `Web` end-of-life doc comment.
 /// The briefing edit commands of 2026-12-08 (PBI 12): 1,239 lines, for the
 /// `Apply` and `Rollback` variants and their two dispatch arms (all
@@ -50,7 +52,7 @@
 /// landing measured 3,383), with no slack — raising this constant is a review
 /// point, done in the same PR as the spec update it forces
 /// (`docs/specs/architecture.md`).
-const MOD_RS_LINE_BUDGET: usize = 1240;
+const MOD_RS_LINE_BUDGET: usize = 1241;
 
 /// The remedy half of the tripwire's failure message, pinned here so its
 /// wording cannot drift away from what it prescribes.

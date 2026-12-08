@@ -8,6 +8,7 @@ use crate::adapter::harness::Harness;
 use crate::cli::report::{Style, sanitize_cell};
 use crate::core::friction::ErrorCategory;
 use crate::core::optimize as optimize_mod;
+use crate::core::optimize::AdvisorLanguage;
 use crate::core::period::TimeRange;
 use crate::core::scope::ScopeFilter;
 use crate::session_env::home_dir;
@@ -105,12 +106,17 @@ pub fn build_doctor_payload(
 /// split by the config layer that owns each fix — the global picture first,
 /// then each project's own findings ("optimize my global setup" and "optimize
 /// this project" are different tasks). `--scope` narrows to one layer.
+/// `language` is the already-resolved advisor language (`--language` > config
+/// `language` > locale > English): it drives the human-facing headings and
+/// descriptions only — numbers, scope names, command names, the JSON payload,
+/// and stderr chatter stay language-independent.
 pub(crate) fn doctor(
     store: &Store,
     harness: &Harness,
     filter: &ScopeFilter,
     window: TimeRange,
     format: Format,
+    language: AdvisorLanguage,
 ) -> Result<()> {
     eprint_window(window);
     let payload = build_doctor_payload(store, filter, window)?;
@@ -118,6 +124,7 @@ pub(crate) fn doctor(
     if format == Format::Json {
         return emit_json(&serde_json::to_value(&payload)?);
     }
+    let text = DoctorText::new(language);
 
     // The text form is written for someone who has never seen saniwalens's
     // vocabulary: every item says what happened, why it costs, and what to do
@@ -125,22 +132,12 @@ pub(crate) fn doctor(
     let style = Style::stdout();
     let (session_count, project_count) = store.session_stats(window)?;
     if session_count == 0 {
-        println!(
-            "{}",
-            empty_in_window(
-                "nothing analyzed yet — run `saniwalens analyze` first",
-                window
-            )
-        );
+        println!("{}", empty_in_window(text.empty_message(), window));
         return Ok(());
     }
     println!(
         "{}",
-        style.heading(&format!(
-            "{} usage health check — {session_count} sessions across \
-             {project_count} projects",
-            harness.display_name()
-        ))
+        style.heading(&text.health_heading(harness.display_name(), session_count, project_count))
     );
     // The evaluation window, in-band for a text reader: the session count and
     // every section below are already window-filtered.
@@ -172,10 +169,9 @@ pub(crate) fn doctor(
         if p.total_friction() == 0 {
             continue;
         }
-        let mut lines = vec![format!(
-            "In {}, {} tool calls failed in recurring ways:",
-            style.bold(&display(p)),
-            style.warn(&p.total_friction().to_string())
+        let mut lines = vec![text.project_friction_head(
+            &style.bold(&display(p)),
+            &style.warn(&p.total_friction().to_string()),
         )];
         for cat in p.friction.iter().take(3) {
             lines.push(format!(
@@ -189,20 +185,18 @@ pub(crate) fn doctor(
             ));
         }
         if let Some(worst) = p.thrash.first() {
-            lines.push(format!(
-                "  …and the agent got stuck re-editing {} ({} edits in {}m).",
-                sanitize_cell(&worst.file),
+            lines.push(text.thrash_line(
+                &sanitize_cell(&worst.file),
                 worst.edits,
-                worst.span_secs.div_euclid(60).max(1)
+                worst.span_secs.div_euclid(60).max(1),
             ));
         }
-        lines.push(format!(
-            "  Fix in this project's own {} — details: {}",
+        lines.push(text.fix_in_project(
             harness.project_config_ref(),
-            style.command(&format!(
+            &style.command(&format!(
                 "saniwalens failures --scope project:{}",
                 sanitize_cell(&p.project)
-            ))
+            )),
         ));
         items.push(Item {
             weight: p.total_friction(),
@@ -214,22 +208,19 @@ pub(crate) fn doctor(
             items.push(Item {
                 weight: cat.count,
                 lines: vec![
-                    format!(
-                        "The same failure hit {} different projects ({}× total): {} {}",
+                    text.global_friction_head(
                         cat.projects,
-                        style.warn(&cat.count.to_string()),
-                        style.bold(&cat.label),
-                        style.dim(&format!(
+                        &style.warn(&cat.count.to_string()),
+                        &style.bold(&cat.label),
+                        &style.dim(&format!(
                             "— {}",
                             ErrorCategory::from_label(&cat.label)
                                 .suggestion(harness.instruction_file())
-                        ))
+                        )),
                     ),
-                    format!(
-                        "  No single project owns it, so the fix belongs in {} — \
-                         details: {}",
+                    text.fix_in_global(
                         harness.global_config_ref(),
-                        style.command("saniwalens failures --scope global")
+                        &style.command("saniwalens failures --scope global"),
                     ),
                 ],
             });
@@ -242,11 +233,9 @@ pub(crate) fn doctor(
         if let Some(cd_pct) = global.cd_pct.filter(|pct| *pct >= 25) {
             items.push(Item {
                 weight: 0,
-                lines: vec![format!(
-                    "{} of all Bash commands are just `cd` — a working-directory \
-                     convention in your global {} would cut the churn.",
-                    style.warn(&format!("{cd_pct}%")),
-                    harness.instruction_file()
+                lines: vec![text.cd_churn(
+                    &style.warn(&format!("{cd_pct}%")),
+                    harness.instruction_file(),
                 )],
             });
         }
@@ -255,18 +244,14 @@ pub(crate) fn doctor(
         {
             items.push(Item {
                 weight: 0,
-                lines: vec![format!(
-                    "{steer}% of your prompts steer and {correct}% correct — rework that \
-                     clearer upfront specs could cut. Details: {}",
-                    style.command("saniwalens prompts")
-                )],
+                lines: vec![text.prompt_mix(steer, correct, &style.command("saniwalens prompts"))],
             });
         }
     }
 
-    println!("\n{}", style.heading("WHAT TO FIX FIRST"));
+    println!("\n{}", style.heading(text.heading_fix_first()));
     if items.is_empty() {
-        println!("  {}", style.good("nothing recurring found — looking good"));
+        println!("  {}", style.good(text.nothing_recurring()));
     }
     for (i, item) in items.iter().enumerate() {
         if let Some((first, rest)) = item.lines.split_first() {
@@ -278,56 +263,45 @@ pub(crate) fn doctor(
     }
     // Never truncate silently (reporting honesty, cli.md).
     if dropped_items > 0 {
-        println!(
-            "  {}",
-            style.dim(&format!(
-                "… and {dropped_items} smaller recurring problem(s) — see `saniwalens failures --scope project`"
-            ))
-        );
+        println!("  {}", style.dim(&text.dropped_items(dropped_items)));
     }
 
     // ---- COST: what a session pays, in plain words. -------------------------
     if let Some(global) = &payload.global {
-        println!("\n{}", style.heading("COST (token estimates, not billing)"));
+        println!("\n{}", style.heading(text.heading_cost()));
         if global.floor > 0 {
             let residual = (global.floor - global.config_tokens).max(0);
             println!(
-                "  Every session starts with ~{} tokens of context before any work:",
-                style.bold(&fmt_tokens(global.floor))
+                "{}",
+                text.session_start(&style.bold(&fmt_tokens(global.floor)))
             );
             if residual > 0 {
                 println!(
-                    "  {} comes from your own global config files; the other {} is {}",
-                    fmt_tokens(global.config_tokens),
-                    fmt_tokens(residual),
-                    harness.display_name()
-                );
-                println!(
                     "  {}",
-                    style.dim(
-                        "itself (system prompt, built-in tools, MCP schemas) plus each \
-                         project's own config (AGENTS.md, skill descriptions) — `saniwalens \
-                         overhead` splits it per project."
+                    text.config_split(
+                        &fmt_tokens(global.config_tokens),
+                        &fmt_tokens(residual),
+                        harness.display_name(),
                     )
                 );
+                println!("  {}", style.dim(text.config_split_note()));
             } else {
                 // The global config estimate already covers the observed floor —
                 // attributing a "0" to the harness would read as a claim.
-                println!(
-                    "  ~all of it is accounted for by your own config files (skill \
-                     descriptions, AGENTS.md) — nothing is left over to attribute; \
-                     `saniwalens overhead` splits it per project."
-                );
+                println!("  {}", text.config_covers_all());
             }
         }
         println!(
-            "  Output written so far: {} tokens by skills on the main thread, {} by {} subagent runs.",
-            fmt_tokens(global.main_out),
-            fmt_tokens(global.sub_tokens),
-            global.sub_agents
+            "  {}",
+            text.output_so_far(
+                &fmt_tokens(global.main_out),
+                &fmt_tokens(global.sub_tokens),
+                global.sub_agents,
+            )
         );
         warn_missing_agent_split(&global.agent_split, window);
         for line in agent_lines(
+            &text,
             &global.agents,
             &global.agent_split,
             &style.command("saniwalens usage"),
@@ -349,7 +323,7 @@ pub(crate) fn doctor(
         pruning.push(format!(
             "  {}: {} → {}",
             harness.global_config_ref(),
-            prune_phrase(&global.unused, &global.always_on_heavy),
+            prune_phrase(&text, &global.unused, &global.always_on_heavy),
             style.command("saniwalens waste --scope global")
         ));
     }
@@ -362,7 +336,7 @@ pub(crate) fn doctor(
         pruning.push(format!(
             "  {}: {} → {}",
             display(p),
-            prune_phrase(&p.unused, &p.always_on_heavy),
+            prune_phrase(&text, &p.unused, &p.always_on_heavy),
             style.command(&format!(
                 "saniwalens waste --scope project:{}",
                 sanitize_cell(&p.project)
@@ -370,22 +344,13 @@ pub(crate) fn doctor(
         ));
     }
     if !pruning.is_empty() {
-        println!("\n{}", style.heading("CONFIG WORTH PRUNING"));
-        println!(
-            "  {}",
-            style.dim("Installed config that costs attention (or context) without earning it:")
-        );
+        println!("\n{}", style.heading(text.heading_pruning()));
+        println!("  {}", style.dim(text.pruning_note()));
         for line in pruning {
             println!("{line}");
         }
         if prunable.len() > 3 {
-            println!(
-                "  {}",
-                style.dim(&format!(
-                    "… and {} more project(s) with prunable config — see `saniwalens waste --scope project`",
-                    prunable.len() - 3
-                ))
-            );
+            println!("  {}", style.dim(&text.more_prunable(prunable.len() - 3)));
         }
     }
 
@@ -396,22 +361,18 @@ pub(crate) fn doctor(
             && correct < 10
             && steer < 25
         {
-            healthy.push(format!(
-                "prompting mix ({steer}% steering / {correct}% corrections) — good autonomy balance"
-            ));
+            healthy.push(text.healthy_prompt_mix(steer, correct));
         }
         if global.friction_global.is_empty() {
-            healthy.push("no failure habit spans multiple projects".to_string());
+            healthy.push(text.healthy_no_spread().to_string());
         }
         if global.always_on_heavy.is_empty() && global.floor > 0 {
-            healthy.push(format!(
-                "your global config is lean ({} of the ~{} startup tokens)",
-                fmt_tokens(global.config_tokens),
-                fmt_tokens(global.floor)
-            ));
+            healthy.push(
+                text.healthy_lean(&fmt_tokens(global.config_tokens), &fmt_tokens(global.floor)),
+            );
         }
         if !healthy.is_empty() {
-            println!("\n{}", style.heading("LOOKS HEALTHY"));
+            println!("\n{}", style.heading(text.heading_healthy()));
             for line in healthy {
                 println!("  {}", style.good(&line));
             }
@@ -420,13 +381,352 @@ pub(crate) fn doctor(
     Ok(())
 }
 
+/// The doctor view's wording catalog, resolved once per run from the
+/// already-resolved advisor language (the same `--language` > config >
+/// locale > English order `optimize` uses). Every human-facing line the text
+/// form prints comes from here; numbers, scope names, command names, the
+/// `--format json` payload, and stderr chatter stay language-independent.
+///
+/// The catalog lives in this view file — never in `cli/mod.rs` (line budget,
+/// `architecture.md` view-landing rule) and never in core (display-only, no
+/// metric recomputation). The browser GUI keeps its own JS dictionary
+/// (`src/web/assets/i18n.js`): the two runtimes share no wording source, so
+/// this catalog documents that boundary instead of duplicating it. This PBI
+/// covers doctor only; every other view stays English unconditionally.
+pub(crate) struct DoctorText {
+    language: AdvisorLanguage,
+}
+
+impl DoctorText {
+    pub(crate) fn new(language: AdvisorLanguage) -> Self {
+        Self { language }
+    }
+
+    pub(crate) fn is_japanese(&self) -> bool {
+        matches!(self.language, AdvisorLanguage::Ja)
+    }
+
+    /// One catalog entry: the Japanese wording when the resolved language is
+    /// ja *and* the entry is translated; anything untranslated (`None`) falls
+    /// back to the English wording — never blank, never an error.
+    fn pick(&self, en: &'static str, ja: Option<&'static str>) -> &'static str {
+        if self.is_japanese() {
+            ja.unwrap_or(en)
+        } else {
+            en
+        }
+    }
+
+    fn empty_message(&self) -> &'static str {
+        self.pick(
+            "nothing analyzed yet — run `saniwalens analyze` first",
+            Some("まだ分析結果がありません — 先に `saniwalens analyze` を実行してください"),
+        )
+    }
+
+    fn health_heading(&self, harness: &str, sessions: i64, projects: i64) -> String {
+        if self.is_japanese() {
+            format!(
+                "{harness} の利用状況ヘルスチェック — {sessions} セッション・{projects} プロジェクト"
+            )
+        } else {
+            format!("{harness} usage health check — {sessions} sessions across {projects} projects")
+        }
+    }
+
+    fn heading_fix_first(&self) -> &'static str {
+        self.pick("WHAT TO FIX FIRST", Some("まず直すこと"))
+    }
+
+    fn nothing_recurring(&self) -> &'static str {
+        self.pick(
+            "nothing recurring found — looking good",
+            Some("繰り返し発生している問題はありません — 良好です"),
+        )
+    }
+
+    /// `project` and `count` arrive pre-styled; only the wording translates.
+    fn project_friction_head(&self, project: &str, count: &str) -> String {
+        if self.is_japanese() {
+            format!("{project} で {count} 件のツール呼び出しが繰り返し失敗しています:")
+        } else {
+            format!("In {project}, {count} tool calls failed in recurring ways:")
+        }
+    }
+
+    fn thrash_line(&self, file: &str, edits: u32, mins: i64) -> String {
+        if self.is_japanese() {
+            format!(
+                "  …エージェントが {file} を繰り返し編集していました（{edits} 回・{mins} 分以内）。"
+            )
+        } else {
+            format!("  …and the agent got stuck re-editing {file} ({edits} edits in {mins}m).")
+        }
+    }
+
+    fn fix_in_project(&self, config_ref: &str, command: &str) -> String {
+        if self.is_japanese() {
+            format!("  このプロジェクトの {config_ref} で修正 — 詳細: {command}")
+        } else {
+            format!("  Fix in this project's own {config_ref} — details: {command}")
+        }
+    }
+
+    fn global_friction_head(
+        &self,
+        projects: usize,
+        count: &str,
+        label: &str,
+        suggestion: &str,
+    ) -> String {
+        if self.is_japanese() {
+            format!(
+                "同じ失敗が {projects} 個のプロジェクトで発生（合計 {count} 回）: {label} {suggestion}"
+            )
+        } else {
+            format!(
+                "The same failure hit {projects} different projects ({count}× total): {label} {suggestion}"
+            )
+        }
+    }
+
+    fn fix_in_global(&self, config_ref: &str, command: &str) -> String {
+        if self.is_japanese() {
+            format!("  特定のプロジェクトの問題ではないため {config_ref} で修正 — 詳細: {command}")
+        } else {
+            format!(
+                "  No single project owns it, so the fix belongs in {config_ref} — details: {command}"
+            )
+        }
+    }
+
+    fn dropped_items(&self, count: usize) -> String {
+        if self.is_japanese() {
+            format!("… 他に {count} 件の小さな問題 — `saniwalens failures --scope project` を参照")
+        } else {
+            format!(
+                "… and {count} smaller recurring problem(s) — see `saniwalens failures --scope project`"
+            )
+        }
+    }
+
+    fn cd_churn(&self, pct: &str, instruction_file: &str) -> String {
+        if self.is_japanese() {
+            format!(
+                "Bash コマンドの {pct} が単なる `cd` です — グローバルの {instruction_file} に作業ディレクトリの規約を書くと削減できます。"
+            )
+        } else {
+            format!(
+                "{pct} of all Bash commands are just `cd` — a working-directory convention in your global {instruction_file} would cut the churn."
+            )
+        }
+    }
+
+    fn prompt_mix(&self, steer: i64, correct: i64, command: &str) -> String {
+        if self.is_japanese() {
+            format!(
+                "プロンプトの {steer}% が誘導・{correct}% が修正です — 最初に明確な仕様を書くと削減できます。詳細: {command}"
+            )
+        } else {
+            format!(
+                "{steer}% of your prompts steer and {correct}% correct — rework that clearer upfront specs could cut. Details: {command}"
+            )
+        }
+    }
+
+    fn heading_cost(&self) -> &'static str {
+        self.pick(
+            "COST (token estimates, not billing)",
+            Some("コスト（トークン概算・課金ではありません）"),
+        )
+    }
+
+    /// `tokens` arrives pre-styled (bold covers the figure only, as before).
+    fn session_start(&self, tokens: &str) -> String {
+        if self.is_japanese() {
+            format!("  セッション開始時に作業前コンテキストとして約 {tokens} トークンを消費します:")
+        } else {
+            format!("  Every session starts with ~{tokens} tokens of context before any work:")
+        }
+    }
+
+    fn config_split(&self, config_tokens: &str, residual: &str, harness: &str) -> String {
+        if self.is_japanese() {
+            format!(
+                "{config_tokens} は自身のグローバル設定由来、残りの {residual} は {harness} のものです"
+            )
+        } else {
+            format!(
+                "{config_tokens} comes from your own global config files; the other {residual} is {harness}"
+            )
+        }
+    }
+
+    fn config_split_note(&self) -> &'static str {
+        self.pick(
+            "itself (system prompt, built-in tools, MCP schemas) plus each project's own config (AGENTS.md, skill descriptions) — `saniwalens overhead` splits it per project.",
+            Some("（システムプロンプト・組み込みツール・MCP スキーマなど）と各プロジェクト固有の設定（AGENTS.md・スキル説明）の合計です — `saniwalens overhead` で内訳を確認できます。"),
+        )
+    }
+
+    fn config_covers_all(&self) -> &'static str {
+        self.pick(
+            "~all of it is accounted for by your own config files (skill descriptions, AGENTS.md) — nothing is left over to attribute; `saniwalens overhead` splits it per project.",
+            Some("ほぼすべて自身の設定ファイル（スキル説明・AGENTS.md）で説明でき、他に帰属するものはありません — `saniwalens overhead` で内訳を確認できます。"),
+        )
+    }
+
+    fn output_so_far(&self, main: &str, sub: &str, runs: i64) -> String {
+        if self.is_japanese() {
+            format!(
+                "これまでの出力: メインスレッドのスキルが {main} トークン、{runs} 回のサブエージェント実行が {sub} トークン。"
+            )
+        } else {
+            format!(
+                "Output written so far: {main} tokens by skills on the main thread, {sub} by {runs} subagent runs."
+            )
+        }
+    }
+
+    fn agent_partial_full(&self, tokens: &str, known_runs: i64, total_runs: i64) -> String {
+        if self.is_japanese() {
+            format!(
+                "これらのトークンのうち {tokens}（{total_runs} 回中 {known_runs} 回分）のみエージェント別の内訳があります — 残りは実行情報の抽出前に分析され、トランスクリプトは削除されています。"
+            )
+        } else {
+            format!(
+                "Only {tokens} of those tokens ({known_runs} of {total_runs} runs) have a per-agent split — the rest were analyzed before runs were extracted and their transcripts are gone."
+            )
+        }
+    }
+
+    fn agent_partial_window(&self, tokens: &str, known_runs: i64, total_runs: i64) -> String {
+        if self.is_japanese() {
+            format!(
+                "これらのトークンのうち {tokens}（{total_runs} 回中 {known_runs} 回分）のみエージェント別の内訳があります — 残りはレポート対象期間外です。"
+            )
+        } else {
+            format!(
+                "Only {tokens} of those tokens ({known_runs} of {total_runs} runs) have a per-agent split — the rest fall outside the report window."
+            )
+        }
+    }
+
+    fn agent_intro_among(&self) -> &'static str {
+        self.pick("Among the runs that have one", Some("内訳がある実行では"))
+    }
+
+    fn agent_intro_most(&self) -> &'static str {
+        self.pick(
+            "Most of that subagent output",
+            Some("サブエージェント出力の大部分"),
+        )
+    }
+
+    fn agent_intro_largest(&self) -> &'static str {
+        self.pick("The largest agent types", Some("出力の大きいエージェント"))
+    }
+
+    /// The per-agent rows keep their compact `label tokens (N runs)` shape in
+    /// both languages so the rows stay greppable; only the intro wording and
+    /// the trailing pointer translate.
+    fn agent_intro_line(&self, intro: &str, rows: &str, full_split: &str) -> String {
+        if self.is_japanese() {
+            format!("{intro}: {rows}。全内訳: {full_split}")
+        } else {
+            format!("{intro}: {rows}. Full split: {full_split}")
+        }
+    }
+
+    fn agent_more(&self, count: usize) -> String {
+        if self.is_japanese() {
+            format!("… 他に {count} 種類のエージェントは非表示")
+        } else {
+            format!("… and {count} more agent type(s) not shown")
+        }
+    }
+
+    fn heading_pruning(&self) -> &'static str {
+        self.pick("CONFIG WORTH PRUNING", Some("見直したい設定"))
+    }
+
+    fn pruning_note(&self) -> &'static str {
+        self.pick(
+            "Installed config that costs attention (or context) without earning it:",
+            Some("見合う効果なく注意（やコンテキスト）を消費している設定:"),
+        )
+    }
+
+    fn more_prunable(&self, count: usize) -> String {
+        if self.is_japanese() {
+            format!(
+                "… 他に {count} 件のプロジェクトに見直せる設定があります — `saniwalens waste --scope project` を参照"
+            )
+        } else {
+            format!(
+                "… and {count} more project(s) with prunable config — see `saniwalens waste --scope project`"
+            )
+        }
+    }
+
+    fn heading_healthy(&self) -> &'static str {
+        self.pick("LOOKS HEALTHY", Some("問題ありません"))
+    }
+
+    fn healthy_prompt_mix(&self, steer: i64, correct: i64) -> String {
+        if self.is_japanese() {
+            format!("プロンプト配分（誘導 {steer}%・修正 {correct}%） — 自律性のバランスは良好")
+        } else {
+            format!(
+                "prompting mix ({steer}% steering / {correct}% corrections) — good autonomy balance"
+            )
+        }
+    }
+
+    fn healthy_no_spread(&self) -> &'static str {
+        self.pick(
+            "no failure habit spans multiple projects",
+            Some("複数プロジェクトにまたがる失敗の癖はありません"),
+        )
+    }
+
+    fn healthy_lean(&self, config_tokens: &str, floor: &str) -> String {
+        if self.is_japanese() {
+            format!("グローバル設定は軽量です（開始時約 {floor} トークン中 {config_tokens}）")
+        } else {
+            format!("your global config is lean ({config_tokens} of the ~{floor} startup tokens)")
+        }
+    }
+}
+
 /// View-only (doctor view): `"3 unused surfaces, 4 always-on files costing ~8.5k
 /// tokens/session"` — the pruning line's plain-language phrase, zero parts
-/// dropped; it moves with the doctor view, not with the shell.
+/// dropped; it moves with the doctor view, not with the shell. The Japanese
+/// form keeps the same parts (counts and token figures unchanged) with
+/// Japanese phrasing.
 fn prune_phrase(
+    text: &DoctorText,
     unused: &[optimize_mod::SurfaceRef],
     always_on_heavy: &[optimize_mod::SurfaceRef],
 ) -> String {
+    if text.is_japanese() {
+        let mut parts = Vec::new();
+        if !unused.is_empty() {
+            parts.push(format!("未使用のまま {} 件", unused.len()));
+        }
+        if !always_on_heavy.is_empty() {
+            let tokens: i64 = always_on_heavy
+                .iter()
+                .filter_map(|s| s.startup_tokens)
+                .sum();
+            parts.push(format!(
+                "常時ロードの重いファイル {} 件（毎回約 {} トークン）",
+                always_on_heavy.len(),
+                fmt_tokens(tokens)
+            ));
+        }
+        return parts.join("、");
+    }
     let mut parts = Vec::new();
     if !unused.is_empty() {
         parts.push(format!(
@@ -467,6 +767,7 @@ fn plural(n: usize, noun: &str) -> String {
 /// the two time axes at work, so the sentence names the window instead of the
 /// pruned transcripts (`window.is_all()` keeps the full-history wording).
 fn agent_lines(
+    text: &DoctorText,
     agents: &[optimize_mod::AgentCost],
     coverage: &crate::core::subagent::SplitCoverage,
     full_split: &str,
@@ -492,38 +793,28 @@ fn agent_lines(
     let shown: i64 = agents.iter().take(top.len()).map(|a| a.out_tokens).sum();
     let intro = if coverage.is_partial() {
         if window.is_all() {
-            lines.push(format!(
-                "Only {} of those tokens ({} of {} runs) have a per-agent split — the rest were \
-                 analyzed before runs were extracted and their transcripts are gone.",
-                fmt_tokens(coverage.known_tokens),
+            lines.push(text.agent_partial_full(
+                &fmt_tokens(coverage.known_tokens),
                 coverage.known_runs,
-                coverage.total_runs
+                coverage.total_runs,
             ));
         } else {
-            lines.push(format!(
-                "Only {} of those tokens ({} of {} runs) have a per-agent split — the rest \
-                 fall outside the report window.",
-                fmt_tokens(coverage.known_tokens),
+            lines.push(text.agent_partial_window(
+                &fmt_tokens(coverage.known_tokens),
                 coverage.known_runs,
-                coverage.total_runs
+                coverage.total_runs,
             ));
         }
-        "Among the runs that have one"
+        text.agent_intro_among().to_string()
     } else if coverage.is_majority(shown) {
-        "Most of that subagent output"
+        text.agent_intro_most().to_string()
     } else {
-        "The largest agent types"
+        text.agent_intro_largest().to_string()
     };
-    lines.push(format!(
-        "{intro}: {}. Full split: {full_split}",
-        top.join(", ")
-    ));
+    lines.push(text.agent_intro_line(&intro, &top.join(", "), full_split));
     // Never truncate silently (reporting honesty, cli.md).
     if agents.len() > top.len() {
-        lines.push(format!(
-            "… and {} more agent type(s) not shown",
-            agents.len() - top.len()
-        ));
+        lines.push(text.agent_more(agents.len() - top.len()));
     }
     lines
 }
@@ -534,7 +825,13 @@ fn doctor_agent_lines(
     full_split: &str,
     window: TimeRange,
 ) -> Vec<String> {
-    agent_lines(&f.agents, &f.agent_split, full_split, window)
+    agent_lines(
+        &DoctorText::new(AdvisorLanguage::En),
+        &f.agents,
+        &f.agent_split,
+        full_split,
+        window,
+    )
 }
 
 /// View-only (doctor view): humanize a token count: `6467406` → `6.5M`, `32139` → `32.1k`.
@@ -801,6 +1098,117 @@ mod tests {
         assert_eq!(
             shorten_to_tilde("/tmp/example/me", Some("")),
             "/tmp/example/me"
+        );
+    }
+
+    #[test]
+    fn doctor_text_untranslated_keys_fall_back_to_english() {
+        // The PBI's never-fail-never-blank contract, pinned directly on the
+        // mechanism: a missing Japanese entry renders the English wording.
+        let ja = DoctorText::new(AdvisorLanguage::Ja);
+        assert_eq!(ja.pick("english wording", None), "english wording");
+        assert_eq!(ja.pick("english wording", Some("日本語")), "日本語");
+        let en = DoctorText::new(AdvisorLanguage::En);
+        assert_eq!(
+            en.pick("english wording", Some("日本語")),
+            "english wording"
+        );
+    }
+
+    #[test]
+    fn doctor_text_english_headings_match_the_pre_language_bytes() {
+        // The regression anchor beside the golden tests: the En catalog emits
+        // the exact pre-PBI literals, so the default output cannot drift.
+        let en = DoctorText::new(AdvisorLanguage::En);
+        assert_eq!(en.heading_fix_first(), "WHAT TO FIX FIRST");
+        assert_eq!(en.heading_cost(), "COST (token estimates, not billing)");
+        assert_eq!(en.heading_pruning(), "CONFIG WORTH PRUNING");
+        assert_eq!(en.heading_healthy(), "LOOKS HEALTHY");
+        assert_eq!(
+            en.empty_message(),
+            "nothing analyzed yet — run `saniwalens analyze` first"
+        );
+        assert_eq!(
+            en.health_heading("Claude Code", 1, 1),
+            "Claude Code usage health check — 1 sessions across 1 projects"
+        );
+    }
+
+    #[test]
+    fn doctor_text_japanese_headings_translate_but_keep_machine_parts() {
+        let ja = DoctorText::new(AdvisorLanguage::Ja);
+        assert_eq!(ja.heading_fix_first(), "まず直すこと");
+        assert_eq!(ja.heading_healthy(), "問題ありません");
+        // Numbers, scope slugs, and command names ride through untouched.
+        let head = ja.project_friction_head("demo", "2");
+        assert!(head.contains("demo"), "{head}");
+        assert!(head.contains('2'), "{head}");
+        let fix = ja.fix_in_project("~/.claude", "saniwalens failures --scope project:demo");
+        assert!(
+            fix.contains("saniwalens failures --scope project:demo"),
+            "{fix}"
+        );
+        let mixed = ja.prompt_mix(25, 13, "saniwalens prompts");
+        assert!(
+            mixed.contains("25%") && mixed.contains("saniwalens prompts"),
+            "{mixed}"
+        );
+    }
+
+    #[test]
+    fn doctor_agent_lines_japanese_keep_the_row_shape() {
+        // The rows stay `label tokens (N runs)` in both languages so they
+        // stay greppable; only the intro wording translates.
+        let f = findings_with_agents(
+            1_000_000,
+            10,
+            vec![agent("a", 4, 700_000), agent("b", 6, 300_000)],
+        );
+        let lines = agent_lines(
+            &DoctorText::new(AdvisorLanguage::Ja),
+            &f.agents,
+            &f.agent_split,
+            "saniwalens usage",
+            TimeRange::ALL,
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("サブエージェント出力の大部分: "),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains("a 700.0k (4 runs)"), "{}", lines[0]);
+        assert!(
+            lines[0].contains("全内訳: saniwalens usage"),
+            "{}",
+            lines[0]
+        );
+    }
+
+    #[test]
+    fn doctor_prune_phrase_japanese_keeps_counts_and_token_figures() {
+        use crate::core::optimize::SurfaceRef;
+        let unused = vec![SurfaceRef {
+            kind: "skill".to_string(),
+            id: "idle".to_string(),
+            startup_tokens: Some(100),
+            on_demand_tokens: Some(500),
+        }];
+        let heavy = vec![SurfaceRef {
+            kind: "rule".to_string(),
+            id: "big".to_string(),
+            startup_tokens: Some(922),
+            on_demand_tokens: None,
+        }];
+        let ja = DoctorText::new(AdvisorLanguage::Ja);
+        let phrase = prune_phrase(&ja, &unused, &heavy);
+        assert!(phrase.contains("1 件"), "{phrase}");
+        assert!(phrase.contains("922"), "{phrase}");
+        // The English phrase is unchanged, byte for byte.
+        let en = DoctorText::new(AdvisorLanguage::En);
+        assert_eq!(
+            prune_phrase(&en, &unused, &heavy),
+            "1 surface installed but never used, 1 heavy file loaded every session (~922 tokens each time)"
         );
     }
 

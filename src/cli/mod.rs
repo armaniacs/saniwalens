@@ -596,6 +596,7 @@ pub fn run() -> Result<()> {
                 &filter,
                 windowed.window,
                 windowed.format,
+                language,
             )
         }
         Command::Sql {
