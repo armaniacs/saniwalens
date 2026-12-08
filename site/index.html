@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>saniwalens ― saniwalens</title>
-  <meta name="description" content="saniwalens docs">
+  <meta name="description" content="A lens onto your coding-agent usage. saniwalens reads your agent&#x27;s session transcripts and live configuration, loads them into a local SQLite store, and shows where time, tokens, and effort are wasted ― and how to fix it: unused or heavy config, recurring tool failures, places where work gets stuck,">
   <meta name="color-scheme" content="light dark">
   <script>
     try {
@@ -65,13 +65,13 @@
 
   <main id="main">
     <h1>saniwalens</h1>
-<p><strong>English</strong> | <a href="./README.ja.md">日本語</a></p>
+<p><strong>English</strong> | <a href="./index_ja.html">日本語</a></p>
 <p>A lens onto your coding-agent usage. <code>saniwalens</code> reads your agent&#x27;s session</p>
 <p>transcripts and live configuration, loads them into a local SQLite store, and</p>
 <p>shows <strong>where time, tokens, and effort are wasted ― and how to fix it</strong>: unused</p>
 <p>or heavy config, recurring tool failures, places where work gets stuck, and the</p>
 <p>cost picture behind them.</p>
-<p>The design intent lives in [<code>docs/specs/</code>](docs/specs/); this README covers how</p>
+<p>The design intent lives in <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>; this README covers how</p>
 <p>to run it.</p>
 <h2>Install</h2>
 <pre><code class="language-sh">
@@ -90,7 +90,7 @@ nix profile install github:armaniacs/saniwalens  # put it on PATH (append /vX.Y.
 </code></pre>
 <p>On Windows, download the <code>-pc-windows-msvc</code> archive for your architecture from</p>
 <p>the GitHub Release, or build from source. For building from source and the dev</p>
-<p>tasks, see [<code>CONTRIBUTING.md</code>](CONTRIBUTING.md).</p>
+<p>tasks, see <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>
 <h2>Start with the GUI</h2>
 <p><img src="./assets/gui-doctor.png" alt="saniwalens-gui doctor view"></p>
 <p><code>saniwalens-gui</code> is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads as <code>saniwalens web</code>, in a native window that opens no network socket.</p>
@@ -215,7 +215,7 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 <p>freshly assembled app into <code>~/Applications</code> (`APPDIR=/Applications make</p>
 <p>install-gui<code> for the system folder) and </code>make uninstall-gui` removes it.</p>
 <p>Linux needs the WebKitGTK dev packages first;</p>
-<p>[<code>CONTRIBUTING.md</code>](CONTRIBUTING.md) has the dev setup.</p>
+<p><a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> has the dev setup.</p>
 <h2>Commands</h2>
 <h3>Pipeline</h3>
 <div class="table-scroll" role="region" tabindex="0">
@@ -409,14 +409,14 @@ saniwalens optimize --harness kilocode
 <p><code>~/.config/opencode/</code>, <code>~/.config/kilo/</code>, plus each project&#x27;s files), so</p>
 <p>findings never mix. There is deliberately no <code>auto</code>: with several harnesses</p>
 <p>installed, guessing would misattribute rows silently.</p>
-<p>[<code>docs/specs/harness.md</code>](docs/specs/harness.md) holds the per-harness contract,</p>
+<p><a href="harness.html"><code>docs/specs/harness.md</code></a> holds the per-harness contract,</p>
 <p>including what each harness cannot report yet (for example, no subagent split</p>
 <p>under opencode or kilocode, and no <code>prompts</code> view under opencode).</p>
 <p>DSH (the DeepSeek harness app) and other harnesses are not supported; DSH is the</p>
-<p>next candidate. [<code>CONTRIBUTING.md</code>](CONTRIBUTING.md) lists what a new harness</p>
+<p>next candidate. <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> lists what a new harness</p>
 <p>needs: an OpenAI-compatible endpoint alone is not enough, and the transcript and</p>
 <p>config formats must be observable and reproducible with open source. Report</p>
-<p>security issues through [<code>SECURITY.md</code>](SECURITY.md) (private advisories, never</p>
+<p>security issues through <a href="SECURITY.md"><code>SECURITY.md</code></a> (private advisories, never</p>
 <p>public issues).</p>
 <h2>Config file</h2>
 <p><code>~/.config/saniwalens/config.toml</code> is optional; without it everything behaves</p>
@@ -445,7 +445,7 @@ db = &quot;work.db&quot;   # relative to the config file&#x27;s directory
 <p>always beat the file. <code>language</code> resolves as <code>--language</code>, then the file&#x27;s</p>
 <p>top-level <code>language</code>, then English. Only the <code>optimize</code> prompt uses it today;</p>
 <p>report tables stay English. The full resolution order is in</p>
-<p>[<code>docs/specs/cli.md</code>](docs/specs/cli.md).</p>
+<p><a href="cli.html"><code>docs/specs/cli.md</code></a>.</p>
 <h2>What it covers</h2>
 <ul>
 <li><strong>Every configuration surface</strong> (skills, rules, agents, MCP servers,</li>
@@ -486,7 +486,7 @@ db = &quot;work.db&quot;   # relative to the config file&#x27;s directory
 <p><code>--frozen</code> and <code>sql</code> (read-only) never create it. Check the size with</p>
 <p><code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code>.</p>
 <ul>
-<li>Deliberately flat (see [<code>docs/specs/</code>](docs/specs/)): nesting of meta-skills</li>
+<li>Deliberately flat (see <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a>): nesting of meta-skills</li>
 </ul>
 <p>such as <code>loop</code> is not inferred. Transcripts carry no signal separating nesting</p>
 <p>from sequencing, so each invocation stays its own span.</p>

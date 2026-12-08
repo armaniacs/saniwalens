@@ -65,9 +65,22 @@ def page_shell(
     body: str,
     base: str = ".",
     current: str | None = None,
+    lang: str = "en",
 ) -> str:
+    if lang == "ja":
+        alternate = f'<link rel="alternate" hreflang="en" href="{base}/index.html">'
+        lang_toggle = (
+            f'<a class="lang-toggle" href="{base}/index.html"'
+            ' hreflang="en" lang="en">English</a>'
+        )
+    else:
+        alternate = f'<link rel="alternate" hreflang="ja" href="{base}/index_ja.html">'
+        lang_toggle = (
+            f'<a class="lang-toggle" href="{base}/index_ja.html"'
+            ' hreflang="ja" lang="ja">日本語</a>'
+        )
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -82,7 +95,7 @@ def page_shell(
   </script>
   <link rel="icon" type="image/svg+xml" href="{base}/assets/favicon.svg">
   <meta name="theme-color" content="#1a1a24">
-  <link rel="alternate" hreflang="ja" href="{base}/index_ja.html">
+  {alternate}
   <link rel="stylesheet" href="{base}/styles.css">
   <script defer src="{base}/app.js"></script>
 </head>
@@ -112,7 +125,7 @@ def page_shell(
         </ul>
       </nav>
 
-      <a class="lang-toggle" href="{base}/index_ja.html" hreflang="ja" lang="ja">日本語</a>
+      {lang_toggle}
 
       <button
         id="theme-toggle"
@@ -141,21 +154,38 @@ def page_shell(
 """
 
 
-def inline_md(text: str) -> str:
-    """Inline markdown: `code`, **bold**, [links](...), leaving the rest escaped."""
+_LINK_OR_IMG_RE = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+
+
+def _inline_basic(text: str) -> str:
+    """`code` and **bold** on escaped text; no link matching."""
     parts: list[str] = []
-    # Split out inline code first so its contents are never linkified.
-    tokens = re.split(r"(`[^`]+`)", text)
-    for i, tok in enumerate(tokens):
+    for i, tok in enumerate(re.split(r"(`[^`]+`)", text)):
         if i % 2 == 1:
             parts.append(f"<code>{html.escape(tok[1:-1])}</code>")
             continue
         seg = html.escape(tok)
-        seg = re.sub(r"!\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", _img_repl, seg)
-        seg = re.sub(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", _link_repl, seg)
         seg = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", seg)
         parts.append(seg)
     return "".join(parts)
+
+
+def inline_md(text: str) -> str:
+    """Inline markdown: images, [`code`](links), `code`, **bold**."""
+    # Match links/images before splitting code spans so [`code`](url)
+    # labels stay links instead of decaying to [<code>…</code>](…).
+    out: list[str] = []
+    pos = 0
+    for m in _LINK_OR_IMG_RE.finditer(text):
+        out.append(_inline_basic(text[pos : m.start()]))
+        bang, label_md, href = m.group(1), m.group(2), m.group(3)
+        if bang:
+            out.append(_img_repl_raw(label_md, href))
+        else:
+            out.append(_link_repl_raw(label_md, href))
+        pos = m.end()
+    out.append(_inline_basic(text[pos:]))
+    return "".join(out)
 
 
 SPEC_STEMS = {name[:-3] for name in SPEC_FILES}
@@ -173,15 +203,24 @@ def normalize_prose(fragment: str) -> str:
     )
 
 
-def _img_repl(m: re.Match[str]) -> str:
-    alt, src = m.group(1), m.group(2)
+def _strip_md(text: str) -> str:
+    """Best-effort plain text: drop `code`, **bold**, and [link](...) markup."""
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _img_repl_raw(alt_md: str, src: str) -> str:
     if src.startswith("./site/assets/"):
         src = "./assets/" + src[len("./site/assets/") :]
-    return f'<img src="{html.escape(src)}" alt="{alt}">'
+    alt = _strip_md(alt_md)
+    return f'<img src="{html.escape(src)}" alt="{html.escape(alt)}">'
 
 
-def _link_repl(m: re.Match[str]) -> str:
-    label, href = m.group(1), m.group(2)
+def _link_repl_raw(label_md: str, href: str) -> str:
+    label = _inline_basic(label_md)
     if href.endswith(".md") and "://" not in href:
         stem = href.split("/")[-1][:-3]
         if stem in SPEC_STEMS:
@@ -459,21 +498,59 @@ def build_cli() -> None:
     print(f"wrote site/cli.html ({len(blocks)} commands)")
 
 
+def _readme_meta(body_md: str) -> tuple[str, str]:
+    """Title from the h1, desc from the first real paragraph."""
+    title = "saniwalens"
+    m = re.search(r"^#\s+(.+)$", body_md, re.MULTILINE)
+    if m:
+        title = _strip_md(m.group(1))
+    desc = "saniwalens docs"
+    paras: list[str] = []
+    for line in body_md.splitlines():
+        s = line.strip()
+        if not s:
+            if paras:
+                break
+            continue
+        if (
+            s.startswith(("#", "|", "-", "*", ">", "```"))
+            or re.match(r"^\d+[.)]\s", s)
+            or "./README" in s  # language-switcher line, not a description
+        ):
+            if paras:
+                break
+            continue
+        paras.append(s)
+    if paras:
+        desc = _strip_md(" ".join(paras))[:300]
+    return title, desc
+
+
 def build_index() -> None:
-    for src, dst in [
-        (ROOT / "README.md", SITE_DIR / "index.html"),
-        (ROOT / "README.ja.md", SITE_DIR / "index_ja.html"),
+    for src, dst, lang in [
+        (ROOT / "README.md", SITE_DIR / "index.html", "en"),
+        (ROOT / "README.ja.md", SITE_DIR / "index_ja.html", "ja"),
     ]:
         body_md = src.read_text(encoding="utf-8")
+        title, desc = _readme_meta(body_md)
         # Drop the leading `# ` line so the shell's h1 is the single h1.
         if body_md.startswith("# "):
             body_md = "\n".join(body_md.splitlines()[1:])
         # README paths are repo-root-relative (./site/assets/...); from site/
         # the assets live at ./assets/.
         body_md = body_md.replace("./site/assets/", "./assets/")
+        # Cross-link the two READMEs to the two index pages (both directions).
+        body_md = body_md.replace("./README.ja.md", "./index_ja.html")
+        body_md = body_md.replace("./README.md", "./index.html")
         body = normalize_prose(md_to_html(body_md, demote=0))
         dst.write_text(
-            page_shell(title="saniwalens", desc="saniwalens docs", body=f"    <h1>saniwalens</h1>\n{body}", current="Home"),
+            page_shell(
+                title=title,
+                desc=desc,
+                body=f"    <h1>{html.escape(title)}</h1>\n{body}",
+                current="Home",
+                lang=lang,
+            ),
             encoding="utf-8",
         )
 

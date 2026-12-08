@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>saniwalens ― saniwalens</title>
-  <meta name="description" content="saniwalens docs">
+  <meta name="description" content="coding-agent の使い方を映すレンズです。saniwalens は agent のセッション 履歴（transcript）と現在の設定を読み、ローカルの SQLite ストアに取り込んで、">
   <meta name="color-scheme" content="light dark">
   <script>
     try {
@@ -14,7 +14,7 @@
   </script>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <meta name="theme-color" content="#1a1a24">
-  <link rel="alternate" hreflang="ja" href="./index_ja.html">
+  <link rel="alternate" hreflang="en" href="./index.html">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
 </head>
@@ -48,7 +48,7 @@
         </ul>
       </nav>
 
-      <a class="lang-toggle" href="./index_ja.html" hreflang="ja" lang="ja">日本語</a>
+      <a class="lang-toggle" href="./index.html" hreflang="en" lang="en">English</a>
 
       <button
         id="theme-toggle"
@@ -65,7 +65,7 @@
 
   <main id="main">
     <h1>saniwalens</h1>
-<p><a href="./README.md">English</a> | <strong>日本語</strong></p>
+<p><a href="./index.html">English</a> | <strong>日本語</strong></p>
 <blockquote>
 <p>この日本語版は、リリース（<code>vX.Y.Z</code> タグ）ごとに英語版へ追随します。</p>
 <p>食い違いがあれば英語版が正です。</p>
@@ -75,7 +75,7 @@
 <p><strong>時間・トークン・手間がどこで無駄になっているか、どう直せばよいか</strong>を示します。</p>
 <p>使われていない設定や重い設定、繰り返すツールの失敗、作業が行き詰まる箇所、</p>
 <p>そしてその背後にあるコストの全体像が分かります。</p>
-<p>設計意図は [<code>docs/specs/</code>](docs/specs/) にあります。この README は使い方の案内です。</p>
+<p>設計意図は <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a> にあります。この README は使い方の案内です。</p>
 <h2>インストール</h2>
 <pre><code class="language-sh">
 brew install armaniacs/saniwalens/saniwalens   # macOS / Linux
@@ -93,7 +93,7 @@ nix profile install github:armaniacs/saniwalens  # PATH に入れる（末尾に
 </code></pre>
 <p>Windows は、GitHub Release から自分のアーキテクチャ向けの</p>
 <p><code>-pc-windows-msvc</code> アーカイブを取るか、ソースからビルドします。ソースからの</p>
-<p>ビルドと開発用タスクは [<code>CONTRIBUTING.ja.md</code>](CONTRIBUTING.ja.md) を参照してください。</p>
+<p>ビルドと開発用タスクは <a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> を参照してください。</p>
 <h2>GUI ではじめる</h2>
 <p><img src="./assets/gui-doctor.png" alt="saniwalens-gui の doctor 画面"></p>
 <p><code>saniwalens-gui</code> がいちばん分かりやすい入口です。中身は CLI と同じストアを読み、同じ型付きペイロードを表示します。窓はネイティブ表示で、 network の待ち受けは開きません。</p>
@@ -219,7 +219,7 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 <p>（<code>APPDIR=/Applications make install-gui</code> でシステム側へ。削除は</p>
 <p><code>make uninstall-gui</code>）。Linux は先に WebKitGTK 系の</p>
 <p>開発パッケージを入れてください。開発環境の詳細は</p>
-<p>[<code>CONTRIBUTING.ja.md</code>](CONTRIBUTING.ja.md) を参照してください。</p>
+<p><a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> を参照してください。</p>
 <h2>コマンド</h2>
 <h3>パイプライン</h3>
 <div class="table-scroll" role="region" tabindex="0">
@@ -412,14 +412,14 @@ saniwalens optimize --harness kilocode
 <p><code>~/.config/opencode/</code>、<code>~/.config/kilo/</code>、各プロジェクトのファイル）を読むので、</p>
 <p>所見が混ざりません。<code>auto</code> を用意していないのは、複数の harness が入っている</p>
 <p>環境で推測すると、気づかないうちに別の harness の行として数えてしまうからです。</p>
-<p>harness ごとの契約は [<code>docs/specs/harness.md</code>](docs/specs/harness.md) にあり、</p>
+<p>harness ごとの契約は <a href="harness.html"><code>docs/specs/harness.md</code></a> にあり、</p>
 <p>各 harness がまだ報告できないこと（opencode / kilocode は subagent の内訳が</p>
 <p>出ない、opencode は <code>prompts</code> ビューが無い、など）も書いてあります。</p>
 <p>DSH（DeepSeek harness アプリ）とその他の harness は未対応です。次の候補は</p>
 <p>DSH です。新しい harness を足すための条件は</p>
-<p>[<code>CONTRIBUTING.ja.md</code>](CONTRIBUTING.ja.md) にあります。OpenAI 互換の endpoint が</p>
+<p><a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> にあります。OpenAI 互換の endpoint が</p>
 <p>あるだけでは足りず、transcript と設定の形式が観測でき、OSS で再現できる</p>
-<p>必要があります。セキュリティの報告は [<code>SECURITY.ja.md</code>](SECURITY.ja.md) の</p>
+<p>必要があります。セキュリティの報告は <a href="SECURITY.ja.md"><code>SECURITY.ja.md</code></a> の</p>
 <p>とおり非公開 advisory で受け付けます（公開 issue は使わないでください）。</p>
 <h2>設定ファイル</h2>
 <p><code>~/.config/saniwalens/config.toml</code> は任意です。無ければ上で説明した既定の</p>
@@ -447,7 +447,7 @@ db = &quot;work.db&quot;   # 設定ファイルのあるディレクトリが基
 <p><code>saniwalens --profile work doctor</code> で、その profile の設定で動きます。明示した</p>
 <p>フラグは常にファイルより優先されます。<code>language</code> は <code>--language</code>、ファイル直下の</p>
 <p><code>language</code>、英語の順に決まり、今は <code>optimize</code> の促し文にだけ使われます。表本体は</p>
-<p>常に英語です。解決順の詳細は [<code>docs/specs/cli.md</code>](docs/specs/cli.md) にあります。</p>
+<p>常に英語です。解決順の詳細は <a href="cli.html"><code>docs/specs/cli.md</code></a> にあります。</p>
 <h2>分かること</h2>
 <ul>
 <li><strong>設定 surface の全体像</strong>: skills、rules、agents、MCP servers、</li>
@@ -490,7 +490,7 @@ db = &quot;work.db&quot;   # 設定ファイルのあるディレクトリが基
 <p><code>sql</code>（読み取り専用）は作りません。大きさは</p>
 <p><code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code> で確認できます。</p>
 <ul>
-<li>意図的に flat にしています（[<code>docs/specs/</code>](docs/specs/) 参照）。<code>loop</code> など</li>
+<li>意図的に flat にしています（<a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a> 参照）。<code>loop</code> など</li>
 </ul>
 <p>meta-skill の入れ子は推定しません。transcript には入れ子と連続実行を区別する</p>
 <p>手がかりが無いため、各呼び出しはそれぞれ独立した span のまま扱います。</p>
