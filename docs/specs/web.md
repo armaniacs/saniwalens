@@ -270,7 +270,7 @@ same precedence chain as every other command (`cli.md`).
 - **`--no-open`**: Start the server and print the launch URL on stderr without
   launching the system browser (essential for SSH/headless/CI/tests).
 - **`--frozen`**: Skip startup auto-refresh and open the store read-only;
-  mutating endpoints (`POST /api/analyze`, `POST /api/config`,
+  mutating endpoints (`POST /api/analyze`,
   `POST /api/cleanup`, `POST /api/optimize/*`, Slices 3-4)
   return `409 Conflict` explaining that the server is running in frozen mode.
 - **Subcommand partition**: `web` carries no `--last` flag (time windows are
@@ -729,10 +729,11 @@ DNS rebinding) and local argv snooping:
   terminal command, and a `--db` lock offers to switch back to the pinned
   harness. A failed analyze retries, because every category an analyze is
   classified into is retryable. Before an analyze or its retry, an
-  unreadable `config.toml` (`config_error`, `fix_config`) makes Open Settings
-  the step, because Settings repairs it and the terminal route would fail on
-  the same file; `--frozen` still offers the terminal command first, since
-  its Settings cannot save. Once the store holds data the config banner
+  unreadable `config.toml` (`config_error`, `fix_config`) offers the terminal
+  command (copy), because the settings editor moved to the native GUI and
+  `saniwalens config` (PBI 15) and the terminal route would fail on
+  the same file only in the degraded-profiles sense; `--frozen` still offers
+  the terminal command first, since there is no persist route at all anymore. Once the store holds data the config banner
   carries the problem and the CTA follows the results. An
   unknown state reloads, because a reload re-derives every input. Nothing
   flagged leads to the dig tabs and then to Optimize, and on Optimize the
@@ -928,24 +929,15 @@ body).
   when the frame batches tool markers, and a plain
   English `text`), then `done` with the stats as `text/event-stream` frames
   (token in `X-Saniwalens-Token` header, never in the query).
-- `GET /api/config` & `POST /api/config` (Slice 3 Task 2 ― Landed): Inspect and
-  update `config.toml` (`default_harness`, `language`, `profiles`). `GET`
-  returns the file's own values plus the resolved effective defaults and is
-  allowed under `--frozen`. The `resolved_*` fields answer what the file
-  alone resolves to (same precedence, flags and locale aside); the startup
-  vote ― `--language`, the process locale ― lives in `GET /api/meta`.
-  Unlike `/api/meta`'s best-effort read, this surface is strict: a file
-  that cannot be read or parsed is a `500 internal_error`, because the
-  editing surface must not pretend a broken file exists. Both endpoints
-  read the file through the one shared loader (`config_file::load`).
-  `POST` (`Origin` + token, `512 KiB` cap,
-  `409 Conflict` under `--frozen`) validates every value before writing
-  (known harness / known language / `profile_name_is_valid` names, `400`
-  otherwise) and persists through the shared line-based TOML upsert in
-  `src/adapter/config_file.rs` ― the same implementation the guided TUI
-  (`src/cli/views/guide.rs`) uses ― so comments and unknown keys survive.
-  The header language toggle offers one-click "save this language as
-  default" (`src/web/assets/views.js`, `src/web/assets/app.js`).
+- `GET /api/config` & `POST /api/config` (Slice 3 Task 2 ― Landed, **retired
+  by PBI 15**): the routes, handlers, settings panel, and e2e coverage were
+  deleted when the editor moved to the native GUI (`get_config` /
+  `save_config` IPC, `docs/specs/gui.md`) and `saniwalens config`
+  (`docs/specs/cli.md`). The shared read (`read_config_data`) and the shared
+  save (`config_file::apply_config_update`, same validation wording, same
+  line-preserving upsert so comments and unknown keys survive) live on as
+  the CLI/GUI path; `GET /api/meta`'s best-effort profile read is unchanged.
+  The header language toggle is session-only since (no persist route).
 - `GET /api/cleanup` & `POST /api/cleanup` (Slice 3 Task 3 ― Landed): List
   and prune saved plans and backups through the existing `src/cli/cleanup.rs`
   seam (`collect_entries` for listing, `format_bytes` for sizes,
@@ -1165,10 +1157,10 @@ body).
   acceptance (`202` + job id, `409` on double-start / `--frozen` / `--db`
   lock), SSE progress-before-completion with per-event flush, reads served
   during an open stream, and sub-second `ServerHandle::shutdown` with a stream
-  open; plus Slice 3 Task 2 coverage: `POST /api/config` validation (`400`
-  on unknown harness / language / profile name), a comment- and
-  unknown-key-preserving round trip over a synthetic `XDG_CONFIG_HOME`,
-  one-click language-default save, and `409 Conflict` under `--frozen`;
+  open; plus Slice 3 Task 2 coverage (retired by PBI 15 with the route — the
+  validation, comment- and unknown-key-preserving round trip, and
+  `--frozen` refusal now live as `config_file`/`cli::config` unit tests and
+  the GUI IPC pins instead);
   plus Slice 3 Task 3 coverage: `GET /api/cleanup` listing (names, sizes,
   update times, totals) through `src/cli/cleanup.rs`, `POST /api/cleanup`
   keep-boundary validation (`400` on negative / non-integer / missing `keep`

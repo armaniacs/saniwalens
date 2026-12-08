@@ -7,7 +7,6 @@ import {
   exchangeCode,
   extractAndScrubExchangeCode,
   fetchCleanup,
-  fetchConfig,
   fetchDoctor,
   fetchFailures,
   fetchInventory,
@@ -28,7 +27,6 @@ import {
   probeServer,
   restoreStoredSession,
   runSqlQuery,
-  saveConfig,
 } from "/assets/api.js";
 import { lostAllBriefingHeadings } from "/assets/briefing-diff.js";
 import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
@@ -102,14 +100,6 @@ const state = {
     sortBy: null,
     sortDir: "desc",
   },
-  settingsOpen: false,
-  settingsLoading: false,
-  settingsSaving: false,
-  settingsConfig: null,
-  settingsError: null,
-  settingsStatus: null,
-  settingsDraft: null,
-  langSaveMsg: null,
   cleanupOpen: false,
   cleanup: null,
   optimize: {
@@ -811,46 +801,6 @@ function showError(err) {
   rerender();
 }
 
-function draftFromConfig(config, lang) {
-  const rawProfiles = config && config.profiles && typeof config.profiles === "object"
-    ? config.profiles
-    : {};
-  const profiles = Object.entries(rawProfiles).map(([name, p]) => ({
-    name,
-    harness: (p && p.harness) || "claude",
-  }));
-  profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return {
-    defaultHarness:
-      (config && config.default_harness) || (config && config.resolved_default_harness) || "claude",
-    language: (config && config.language) || lang,
-    profiles,
-    newName: "",
-    newHarness: "claude",
-  };
-}
-
-async function loadSettings() {
-  state.settingsLoading = true;
-  state.settingsError = null;
-  state.settingsStatus = null;
-  rerender();
-  try {
-    const config = await fetchConfig();
-    state.settingsConfig = config;
-    state.settingsDraft = draftFromConfig(config, state.lang);
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      state.settingsOpen = false;
-      handleError(err);
-      return;
-    }
-    state.settingsError = err && err.message ? err.message : String(err);
-  }
-  state.settingsLoading = false;
-  rerender();
-}
-
 async function loadCleanup() {
   if (!state.cleanup) {
     state.cleanup = { keepRaw: "2" };
@@ -972,32 +922,6 @@ const actions = {
   onLanguageChange(lang) {
     if (state.lang === lang) return;
     state.lang = lang;
-    state.langSaveMsg = null;
-    rerender();
-  },
-  async onSaveDefaultLanguage() {
-    state.langSaveMsg = null;
-    rerender();
-    try {
-      await saveConfig({ language: state.lang });
-      state.langSaveMsg = t(state.lang, "controls.lang_saved", { lang: state.lang });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      const detail = err && err.message ? `: ${err.message}` : "";
-      state.langSaveMsg = `${t(state.lang, "controls.lang_save_failed")}${detail}`;
-    }
-    rerender();
-  },
-  onSettingsToggle() {
-    state.settingsOpen = !state.settingsOpen;
-    state.settingsStatus = null;
-    if (state.settingsOpen && !state.settingsConfig && !state.settingsLoading) {
-      loadSettings();
-      return;
-    }
     rerender();
   },
   onCleanupToggle() {
@@ -1130,74 +1054,6 @@ const actions = {
       state.cleanup.status = {
         ok: false,
         text: `${t(state.lang, "cleanup.failed")}${detail}`,
-      };
-    }
-    rerender();
-  },  onSettingsDraftChange(field, value) {
-    if (!state.settingsDraft) return;
-    state.settingsDraft[field] = value;
-    rerender();
-  },
-  onSettingsNameInput(value) {
-    if (!state.settingsDraft) return;
-    state.settingsDraft.newName = value;
-  },
-  onSettingsAddProfile() {
-    const draft = state.settingsDraft;
-    if (!draft) return;
-    const name = (draft.newName || "").trim();
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
-      state.settingsStatus = { ok: false, text: t(state.lang, "settings.invalid_name") };
-      rerender();
-      return;
-    }
-    const harness = draft.newHarness || "claude";
-    const existing = draft.profiles.find((p) => p.name === name);
-    if (existing) {
-      existing.harness = harness;
-    } else {
-      draft.profiles.push({ name, harness });
-      draft.profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    }
-    draft.newName = "";
-    state.settingsStatus = null;
-    rerender();
-  },
-  async onSettingsSave() {
-    const draft = state.settingsDraft;
-    if (!draft || state.settingsSaving) return;
-    state.settingsSaving = true;
-    state.settingsStatus = null;
-    rerender();
-    try {
-      const profiles = {};
-      for (const p of draft.profiles) {
-        profiles[p.name] = p.harness;
-      }
-      const config = await saveConfig({
-        default_harness: draft.defaultHarness,
-        language: draft.language,
-        profiles,
-      });
-      state.settingsConfig = config;
-      state.settingsSaving = false;
-      const path = (config && config.path) || "";
-      state.settingsStatus = { ok: true, text: t(state.lang, "settings.saved", { path }) };
-      try {
-        state.meta = await fetchMeta(state.filter.harness || undefined);
-      } catch {
-        // Keep the saved config visible even if the meta refresh fails.
-      }
-    } catch (err) {
-      state.settingsSaving = false;
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      const detail = err && err.message ? `: ${err.message}` : "";
-      state.settingsStatus = {
-        ok: false,
-        text: `${t(state.lang, "settings.save_failed")}${detail}`,
       };
     }
     rerender();

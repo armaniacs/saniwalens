@@ -303,12 +303,13 @@ test("an escape-encoded U+2014 is decoded before the check", () => {
 });
 
 // Per-family floors for the jaDisplayEntries walk, pinned to the counts of
-// the 2026-12-03 tiny-fix round (t2). They are minimums: adding ja copy only
-// grows a family past its floor, so floors need no edit on additions. Lower
-// a floor only in the same change that deliberately removes copy below it,
-// and update the reduced-count fixture test below to the new numbers.
+// the 2026-12-03 tiny-fix round (t2), as amended by PBI 15 (web settings
+// editor removal: DICTIONARIES 527 → 505). They are minimums: adding ja copy
+// only grows a family past its floor, so floors need no edit on additions.
+// Lower a floor only in the same change that deliberately removes copy below
+// it, and update the reduced-count fixture test below to the new numbers.
 const JA_FAMILY_MINIMUMS = {
-  DICTIONARIES: 527,
+  DICTIONARIES: 505,
   GLOSSARY: 30,
   MISSING_LABEL_COPY: 1,
   ELAPSED_COPY: 4,
@@ -335,7 +336,7 @@ test("a family below its floor or vanished fails the guard (reduced synthetic)",
   const counts = jaFamilyCounts([["DICTIONARIES.ja.a.ja", "テスト"]]);
   const shortfalls = jaFamilyShortfalls(counts);
   assert.equal(shortfalls.length, 8, shortfalls.join(", "));
-  assert.ok(shortfalls.includes("DICTIONARIES 1 < 527"), shortfalls.join(", "));
+  assert.ok(shortfalls.includes("DICTIONARIES 1 < 505"), shortfalls.join(", "));
   assert.ok(shortfalls.includes("GLOSSARY 0 < 30"), shortfalls.join(", "));
 });
 

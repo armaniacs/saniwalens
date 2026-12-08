@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use crate::adapter::config_file::{ConfigUpdate, apply_config_update, validate_config_update};
 use crate::adapter::harness::{Harness, HarnessCapabilities};
 use crate::cli::cleanup::{collect_entries, format_bytes, select_victims, sweep_area};
 use crate::cli::views::doctor::{DoctorPayload, GlobalFindingsPayload, build_doctor_payload};
@@ -287,9 +286,9 @@ fn open_store_for_harness(
 /// by contract: `/api/meta` drives the whole page load and must survive a
 /// broken config, so a missing file is the normal empty case and a broken
 /// one degrades to empty after being recorded — never silently. The strict
-/// counterpart is `read_config_response`, which surfaces the same failures
-/// as a 500 because the editing surface must not pretend a broken file
-/// exists.
+/// counterpart is the shared `read_config_data` the CLI and the GUI read
+/// through, which surfaces the same failures as an error because an editing
+/// surface must not pretend a broken file exists.
 fn read_profiles_best_effort(state: &WebState) -> (Vec<String>, Option<Failure>) {
     let Some(path) = config_path_for(state) else {
         return (Vec::new(), None);
@@ -1109,7 +1108,8 @@ pub(crate) fn handle_analyze(
     Ok(RawResponse::new(202, "application/json", body))
 }
 
-/// One configured profile as exposed by `GET /api/config`.
+/// One configured profile as exposed by the shared `ConfigResponse` (served
+/// by `saniwalens config`, the GUI, and — until PBI 15 — the web).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ConfigProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1118,8 +1118,10 @@ pub struct ConfigProfile {
     pub db: Option<String>,
 }
 
-/// Typed response returned by `GET /api/config` and `POST /api/config`:
-/// the file's own values plus the resolved effective defaults.
+/// Typed response returned by the shared `read_config_data`: the file's own
+/// values plus the resolved effective defaults. Served by `saniwalens
+/// config --format json`, the GUI `get_config` IPC, and — until PBI 15 —
+/// the web's config endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ConfigResponse {
     pub exists: bool,
@@ -1146,10 +1148,9 @@ fn config_path_for(state: &WebState) -> Option<PathBuf> {
 ///
 /// The `saniwalens config` read path calls this directly, so a CLI
 /// `--format json` and this endpoint's body are the same struct serialized
-/// twice — never two shapes paraphrasing each other.
-pub(crate) fn read_config_data(
-    env: &crate::session_env::SessionEnv,
-) -> anyhow::Result<ConfigResponse> {
+/// twice — never two shapes paraphrasing each other. Since PBI 15 the GUI
+/// `get_config` IPC reads through it too.
+pub fn read_config_data(env: &crate::session_env::SessionEnv) -> anyhow::Result<ConfigResponse> {
     let path = crate::session_env::config_file_path(env.config_home, env.home);
     let file = match &path {
         Some(path) => crate::adapter::config_file::load(path)?,
@@ -1188,73 +1189,6 @@ pub(crate) fn read_config_data(
         resolved_language: resolved.language.label(),
         language_source: resolved.language_source.label(),
     })
-}
-
-fn read_config_response(state: &WebState) -> Result<ConfigResponse, WebError> {
-    read_config_data(&state.session_env()).map_err(WebError::Internal)
-}
-
-/// Return the current `config.toml` content (`GET /api/config`, Slice 3
-/// Task 2). Read-only: allowed under `--frozen`.
-pub(crate) fn handle_config_get(
-    state: &WebState,
-    _req: &RawRequest<'_>,
-) -> Result<RawResponse, WebError> {
-    RawResponse::json(&read_config_response(state)?)
-}
-
-/// Validate and persist `config.toml` edits (`POST /api/config`, Slice 3
-/// Task 2). Every value is validated before anything is written; the write
-/// itself is a byte-preserving line upsert, so existing comments and
-/// unknown keys survive the round trip.
-pub(crate) fn handle_config_post(
-    state: &WebState,
-    req: &RawRequest<'_>,
-) -> Result<RawResponse, WebError> {
-    if state.frozen {
-        return Err(WebError::Conflict {
-            code: "frozen_mode",
-            message: "server is running with --frozen; config editing is disabled".to_string(),
-        });
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct ConfigUpdateRequest {
-        #[serde(default)]
-        default_harness: Option<String>,
-        #[serde(default)]
-        language: Option<String>,
-        #[serde(default)]
-        profiles: Option<BTreeMap<String, String>>,
-    }
-
-    let body: ConfigUpdateRequest =
-        serde_json::from_slice(req.body).map_err(|_| WebError::BadRequest {
-            code: "invalid_json",
-            message: "expected JSON body like {\"default_harness\": \"claude\"}".to_string(),
-        })?;
-
-    // One validation with the CLI `config --set` path: the wording and the
-    // codes stay shared, never paraphrased per surface.
-    let update = ConfigUpdate {
-        default_harness: body.default_harness,
-        language: body.language,
-        profiles: body.profiles,
-    };
-    validate_config_update(&update).map_err(|error| WebError::BadRequest {
-        code: error.code(),
-        message: error.to_string(),
-    })?;
-
-    let path = config_path_for(state).ok_or_else(|| WebError::Conflict {
-        code: "config_unavailable",
-        message: "no config file location (no XDG_CONFIG_HOME or HOME)".to_string(),
-    })?;
-    // One save with the CLI path: validate (again, already green above),
-    // upsert onto the bytes on disk, persist atomically.
-    apply_config_update(&path, &update).map_err(WebError::Internal)?;
-    RawResponse::json(&read_config_response(state)?)
 }
 
 /// One listed cleanup generation: a plan file or one backup generation dir.
@@ -1539,7 +1473,9 @@ mod tests {
     use crate::scratch::ScratchDir;
     use crate::session_env::{EnvRoots, LanguageSource};
     use crate::store::{IngestBatch, OpenMode, SessionMeta, Store};
-    use crate::web::api::{broken_config_record, sanitize_sql_error, sanitize_sql_error_with_home};
+    use crate::web::api::{
+        broken_config_record, read_config_data, sanitize_sql_error, sanitize_sql_error_with_home,
+    };
     use crate::web::{
         CSP_HEADER_VALUE, EXCHANGE_TTL, ExchangeStore, MAX_BODY_BYTES, Method, RawRequest,
         RawResponse, SessionToken, WebState, config_db_for_harness, handle_request_at,
@@ -1943,16 +1879,18 @@ mod tests {
         assert!(cause.contains("line 1"), "the headline survives: {cause}");
     }
 
-    /// PBI 2026-11-30-23: `/api/meta` and `/api/config` read the same
-    /// `config.toml` through one loader and one documented policy:
+    /// PBI 2026-11-30-23, as amended by PBI 15 (web `/api/config` removal):
+    /// `/api/meta` and the shared `read_config_data` the CLI and GUI serve
+    /// read the same `config.toml` through one loader and one documented
+    /// policy:
     /// - meta is best-effort (the page must load without a config file) but
     ///   never silent — a broken file degrades to empty profiles and is
-    ///   recorded, while config GET is strict (500) because the editing
-    ///   surface must not pretend a broken file exists;
-    /// - on success both endpoints report the same profile set;
+    ///   recorded, while the shared read is strict (an error) because an
+    ///   editing surface must not pretend a broken file exists;
+    /// - on success both report the same profile set;
     /// - language: meta carries the startup vote (`--language`), while
-    ///   config's `resolved_*` answers what the file alone resolves to —
-    ///   a documented division, not an accident.
+    ///   the shared read's `resolved_*` answers what the file alone resolves
+    ///   to — a documented division, not an accident.
     #[test]
     fn meta_and_config_read_config_toml_with_one_documented_policy() {
         let dir = ScratchDir::new("saniwalens-web", "meta-config-policy");
@@ -1978,7 +1916,7 @@ mod tests {
         let token = state.token.to_hex();
         let t0 = Instant::now();
 
-        // -- Success: one profile set reported by both endpoints. -----------
+        // -- Success: one profile set reported by both readers. -----------
         let meta = handle_request_at(&state, &get_req("/api/meta", "", Some(&token)), t0);
         assert_eq!(meta.status, 200);
         let meta_json: serde_json::Value = serde_json::from_slice(&meta.body).unwrap();
@@ -1990,25 +1928,21 @@ mod tests {
         assert_eq!(meta_json["language"], "ja");
         assert_eq!(meta_json["language_source"], "flag");
 
-        let config = handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
-        assert_eq!(config.status, 200);
-        let config_json: serde_json::Value = serde_json::from_slice(&config.body).unwrap();
-        let config_profiles: Vec<String> = config_json["profiles"]
-            .as_object()
-            .expect("config profiles object")
-            .keys()
-            .cloned()
-            .collect();
+        // ...while the shared read resolves the file alone (the struct the
+        // CLI `config` and the GUI `get_config` serve, read directly now
+        // that the web route is gone).
+        let config = read_config_data(&state.session_env()).expect("the shared read works");
+        let mut config_profiles: Vec<String> = config.profiles.keys().cloned().collect();
+        config_profiles.sort();
         assert_eq!(
             serde_json::json!(config_profiles),
             meta_json["profiles"],
-            "both endpoints must report the same profile set"
+            "both readers must report the same profile set"
         );
-        // ...while config resolves the file alone.
-        assert_eq!(config_json["language"], "en");
-        assert_eq!(config_json["resolved_language"], "en");
+        assert_eq!(config.language.as_deref(), Some("en"));
+        assert_eq!(config.resolved_language, "en");
 
-        // -- Broken file: meta degrades (with a record); config is strict. --
+        // -- Broken file: meta degrades (with a record); the shared read is strict. --
         std::fs::write(&config_path, "not [ valid toml").unwrap();
         let meta_broken = handle_request_at(&state, &get_req("/api/meta", "", Some(&token)), t0);
         assert_eq!(
@@ -2031,20 +1965,12 @@ mod tests {
         );
         assert!(meta_json.get("config_error").is_none());
 
-        let config_broken =
-            handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
-        assert_eq!(
-            config_broken.status, 500,
-            "the editing surface must not pretend a broken file exists"
-        );
-        let err_json: serde_json::Value = serde_json::from_slice(&config_broken.body).unwrap();
-        assert_eq!(err_json["error"]["code"], "internal_error");
-        assert_eq!(err_json["error"]["failure"]["category"], "internal");
-        assert_eq!(err_json["error"]["failure"]["action"], "retry");
-        assert_eq!(
-            err_json["error"]["failure"]["cause"],
-            "internal server error"
-        );
+        // The shared read refuses a broken file instead of pretending it
+        // exists — the strictness the retired endpoint used to carry as a
+        // 500.
+        let broken = read_config_data(&state.session_env()).expect_err("a broken file is an error");
+        let rendered = format!("{broken:#}");
+        assert!(rendered.contains("parse"), "was: {rendered}");
 
         let record = broken_config_record(&config_path, &anyhow::anyhow!("parse failed"));
         assert!(
@@ -3625,218 +3551,6 @@ mod tests {
         assert_eq!(locked.status, 409);
         let v: serde_json::Value = serde_json::from_slice(&locked.body).unwrap();
         assert_eq!(v["error"]["code"], "harness_locked");
-    }
-
-    fn post_config_req<'a>(
-        body: &'a [u8],
-        origin: Option<&'a str>,
-        token: Option<&'a str>,
-    ) -> RawRequest<'a> {
-        RawRequest {
-            method: Method::Post,
-            path: "/api/config",
-            query: "",
-            host: Some("127.0.0.1:4567"),
-            origin,
-            token,
-            body,
-            body_too_large: false,
-        }
-    }
-
-    fn config_path_of(state: &WebState) -> PathBuf {
-        let env = state.session_env();
-        crate::session_env::config_file_path(env.config_home, env.home).unwrap()
-    }
-
-    #[test]
-    fn config_get_reports_missing_file_with_resolved_defaults() {
-        let dir = ScratchDir::new("saniwalens-web", "config-missing");
-        let state = test_state(Some(&dir.join("state")), Some(&dir.join("config")), None);
-        let token = state.token.to_hex();
-        let t0 = Instant::now();
-
-        let resp = handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
-        assert_eq!(resp.status, 200);
-        let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
-        assert_eq!(json["exists"], false);
-        assert!(
-            json["path"]
-                .as_str()
-                .unwrap()
-                .ends_with("saniwalens/config.toml")
-        );
-        assert!(json["default_harness"].is_null());
-        assert!(json["language"].is_null());
-        assert_eq!(json["profiles"], serde_json::json!({}));
-        assert_eq!(json["resolved_default_harness"], "claude");
-        assert_eq!(json["resolved_language"], "en");
-    }
-
-    #[test]
-    fn config_post_rejects_unknown_harness_language_and_profile_names() {
-        let dir = ScratchDir::new("saniwalens-web", "config-invalid");
-        let state = test_state(Some(&dir.join("state")), Some(&dir.join("config")), None);
-        let token = state.token.to_hex();
-        let origin = "http://127.0.0.1:4567";
-        let t0 = Instant::now();
-
-        for (body, code) in [
-            (r#"{"default_harness":"borg"}"#, "invalid_harness"),
-            (r#"{"default_harness":""}"#, "invalid_harness"),
-            (r#"{"language":"fr"}"#, "invalid_language"),
-            (r#"{"language":"EN"}"#, "invalid_language"),
-            (r#"{"profiles":{"bad name":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"a/b":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"..":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"x]y":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"tab\there":"claude"}}"#, "invalid_profile"),
-            (r#"{"profiles":{"work":"borg"}}"#, "invalid_harness"),
-            (r#"{"bogus":1}"#, "invalid_json"),
-            (r#"not json"#, "invalid_json"),
-        ] {
-            let resp = handle_request_at(
-                &state,
-                &post_config_req(body.as_bytes(), Some(origin), Some(&token)),
-                t0,
-            );
-            assert_eq!(resp.status, 400, "body={body}");
-            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
-            assert_eq!(json["error"]["code"], code, "body={body}");
-        }
-        // Nothing was written: no config file appeared.
-        assert!(!config_path_of(&state).exists());
-    }
-
-    #[test]
-    fn config_post_round_trip_preserves_comments_and_unknown_keys() {
-        let dir = ScratchDir::new("saniwalens-web", "config-roundtrip");
-        let state = test_state(Some(&dir.join("state")), Some(&dir.join("config")), None);
-        let token = state.token.to_hex();
-        let origin = "http://127.0.0.1:4567";
-        let t0 = Instant::now();
-        let path = config_path_of(&state);
-
-        let seed = "# hand-kept comment\nunknown_key = true\ndefault_harness = \"claude\"\n\n[profiles.work]\nharness = \"opencode\"\n";
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, seed).unwrap();
-
-        let body =
-            br#"{"default_harness":"kilocode","language":"ja","profiles":{"home":"kilocode"}}"#;
-        let resp = handle_request_at(
-            &state,
-            &post_config_req(body.as_slice(), Some(origin), Some(&token)),
-            t0,
-        );
-        assert_eq!(resp.status, 200);
-        let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
-        assert_eq!(json["exists"], true);
-        assert_eq!(json["default_harness"], "kilocode");
-        assert_eq!(json["language"], "ja");
-        assert_eq!(json["profiles"]["work"]["harness"], "opencode");
-        assert_eq!(json["profiles"]["home"]["harness"], "kilocode");
-        assert_eq!(json["resolved_default_harness"], "kilocode");
-        assert_eq!(json["resolved_language"], "ja");
-
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written.contains("# hand-kept comment\n"), "{written}");
-        assert!(written.contains("unknown_key = true\n"), "{written}");
-        assert!(
-            written.contains("default_harness = \"kilocode\"\n"),
-            "{written}"
-        );
-        assert!(written.contains("language = \"ja\"\n"), "{written}");
-        assert!(
-            written.contains("[profiles.work]\nharness = \"opencode\"\n"),
-            "{written}"
-        );
-        assert!(
-            written.contains("[profiles.home]\nharness = \"kilocode\"\n"),
-            "{written}"
-        );
-        // Re-saving the same values is byte-identical.
-        let again = handle_request_at(
-            &state,
-            &post_config_req(body.as_slice(), Some(origin), Some(&token)),
-            t0,
-        );
-        assert_eq!(again.status, 200);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
-
-        // GET sees the persisted file.
-        let got = handle_request_at(&state, &get_req("/api/config", "", Some(&token)), t0);
-        assert_eq!(got.status, 200);
-        let got_json: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
-        assert_eq!(got_json, json);
-
-        // No temp sibling is left behind by the atomic write.
-        let residue: Vec<String> = std::fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".toml.tmp"))
-            .collect();
-        assert!(residue.is_empty(), "temp residue: {residue:?}");
-    }
-
-    #[test]
-    fn config_post_is_rejected_under_frozen_and_by_route_guards() {
-        let dir = ScratchDir::new("saniwalens-web", "config-guards");
-        let mut frozen = test_state(Some(&dir.join("state")), Some(&dir.join("config")), None);
-        frozen.frozen = true;
-        let frozen_token = frozen.token.to_hex();
-        let origin = "http://127.0.0.1:4567";
-        let t0 = Instant::now();
-
-        let denied = handle_request_at(
-            &frozen,
-            &post_config_req(
-                br#"{"language":"ja"}"#.as_slice(),
-                Some(origin),
-                Some(&frozen_token),
-            ),
-            t0,
-        );
-        assert_eq!(denied.status, 409);
-        let denied_json: serde_json::Value = serde_json::from_slice(&denied.body).unwrap();
-        assert_eq!(denied_json["error"]["code"], "frozen_mode");
-        // Frozen still allows the read.
-        let readable = handle_request_at(
-            &frozen,
-            &get_req("/api/config", "", Some(&frozen_token)),
-            t0,
-        );
-        assert_eq!(readable.status, 200);
-
-        let open = test_state(Some(&dir.join("state")), Some(&dir.join("config")), None);
-        let open_token = open.token.to_hex();
-
-        // Missing Origin -> 403, missing token -> 401, wrong method -> 405.
-        let no_origin = handle_request_at(
-            &open,
-            &post_config_req(br#"{}"#.as_slice(), None, Some(&open_token)),
-            t0,
-        );
-        assert_eq!(no_origin.status, 403);
-        let no_token = handle_request_at(
-            &open,
-            &post_config_req(br#"{}"#.as_slice(), Some(origin), None),
-            t0,
-        );
-        assert_eq!(no_token.status, 401);
-        let put = RawRequest {
-            method: Method::Other("PUT".to_string()),
-            ..post_config_req(b"{}", Some(origin), Some(&open_token))
-        };
-        assert_eq!(handle_request_at(&open, &put, t0).status, 405);
-
-        // Over-cap body -> 413 via the shared route guard.
-        let big_body = vec![b'x'; MAX_BODY_BYTES + 1];
-        let big = RawRequest {
-            body: &big_body,
-            ..post_config_req(b"", Some(origin), Some(&open_token))
-        };
-        assert_eq!(handle_request_at(&open, &big, t0).status, 413);
     }
 
     fn post_cleanup_req<'a>(

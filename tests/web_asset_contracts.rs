@@ -201,12 +201,9 @@ fn cleanup_keep_change_retires_the_stale_preview_and_apply_verifies_the_previewe
 
     // apply: the parsed keep must equal the preview's own keep before the
     // destructive POST goes out, so the banner count always equals the
-    // deleted count.
-    let apply = between(
-        src.as_str(),
-        "async onCleanupApply()",
-        "onSettingsDraftChange",
-    );
+    // deleted count. The region ends at the next action (the settings
+    // draft action retired with PBI 15, so the tab switch bounds it now).
+    let apply = between(src.as_str(), "async onCleanupApply()", "onTabChange(tab)");
     assert!(
         apply.contains("keep !== state.cleanup.preview.keep")
             || apply.contains("keep === state.cleanup.preview.keep"),

@@ -122,7 +122,7 @@ export function tokenHeader() {
   return { "X-Saniwalens-Token": sessionToken };
 }
 
-/** POST a JSON body with the session token; mirrors `saveConfig` guards. */
+/** POST a JSON body with the session token (401 clears it, like every mutating call). */
 export async function apiPostJson(path, body, signal) {
   if (!hasSessionToken()) {
     throw new ApiError(401, "unauthorized", "No active session token");
@@ -387,35 +387,6 @@ export function fetchPrompts(filter, signal) {
 
 export function fetchSqlSchema(harness, signal) {
   return apiGet("/api/sql/schema", harness ? { harness } : {}, signal);
-}
-
-/** GET /api/config: current config.toml content and resolved defaults. */
-export function fetchConfig(signal) {
-  return apiGet("/api/config", {}, signal);
-}
-/** POST /api/config: validate and persist config.toml edits. */
-export async function saveConfig(payload, signal) {
-  if (!hasSessionToken()) {
-    throw new ApiError(401, "unauthorized", "No active session token");
-  }
-  const res = await fetch("/api/config", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Saniwalens-Token": sessionToken,
-    },
-    body: JSON.stringify(payload),
-    signal,
-  });
-  const parsed = await parseJsonSafe(res);
-  if (!res.ok) {
-    if (res.status === 401) {
-      clearSessionToken();
-    }
-    const errObj = parsed && parsed.error ? parsed.error : {};
-    throw apiErrorFrom(res.status, errObj);
-  }
-  return parsed;
 }
 
 /** GET /api/cleanup: saved plans/backups generations with sizes and totals. */

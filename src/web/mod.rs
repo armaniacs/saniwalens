@@ -212,15 +212,6 @@ fn route_request(
             }
             return api::handle_analyze(state, req);
         }
-        if req.path == "/api/config" {
-            if req.method == Method::Get {
-                return api::handle_config_get(state, req);
-            }
-            if req.method == Method::Post {
-                return api::handle_config_post(state, req);
-            }
-            return Err(WebError::MethodNotAllowed);
-        }
         if req.path == "/api/cleanup" {
             if req.method == Method::Get {
                 return api::handle_cleanup_get(state);

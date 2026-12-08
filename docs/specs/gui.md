@@ -162,6 +162,13 @@ instead of surfacing an error (Task 2, 2026-12-04).
 
 The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/web/api.rs`, which are `pub` and shared with the GUI). Writes are rejected with the same message path as the CLI.
 
+### IPC API (config editor, PBI 15)
+
+| Command | Signature (shape) | Notes |
+| --- | --- | --- |
+| `get_config` | `() -> ConfigPayload` | The live `config.toml` plus the resolved effective defaults through the shared `read_config_data` the CLI serves (`ConfigUpdate`/`validate_config_update`/`apply_config_update`/`read_config_data` are `pub` for this). Read-only: allowed under `--frozen`, like the retired web `GET`. |
+| `save_config` | `(default_harness?, language?, profiles?) -> ConfigPayload` | Validates first (the CLI's values-before-location order) then persists through the shared `apply_config_update` — same refusal wording, same line-preserving upsert — and re-reads. Absent and blank args alike leave the file alone. Refuses while `frozen`, mirroring the retired web `POST`'s 409. |
+
 ## Frontend Contract (`gui/dist/`)
 
 Zero-build, ES modules, talking to Tauri v2's global bridge
@@ -263,11 +270,11 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
 - **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
   Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
   configured silently.
-- **Deliberately web-only**: the config.toml editor and CSV/JSON/HTML
-  export (web Slices 2-3) stay web-only with no GUI roadmap entry;
-  revisit only if the owner explicitly asks. (Exception: the read-only
-  SQL explorer has been ported to the GUI per IPC API (SQL panel);
-  `web.md` is EOL/frozen.)
+- **Deliberately web-only**: CSV/JSON/HTML export (web Slices 2-3) stays
+  web-only with no GUI roadmap entry; revisit only if the owner explicitly
+  asks. (The config.toml editor has been ported to the GUI per IPC API
+  (config editor, PBI 15), and the read-only SQL explorer per IPC API
+  (SQL panel); `web.md` is EOL/frozen.)
 
 ## Roadmap
 
@@ -289,8 +296,8 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
   picked root owned by the window and the backend stateless. The en/ja
   dictionary holds 144 keys per language at landing with key symmetry
   enforced by the web-check gate (plus a boot-time console check); the
-  CP932 gate's `gui` family floor has since moved with the copy (195 after
-  the Slice 3b optimize + cleanup screens).
+  CP932 gate's `gui` family floor has since moved with the copy (227 after
+  the PBI 15 config editor).
 - **Slice 3b (landed)**: the optimize workflow (plan preview → inline
   confirm → apply with per-generation backups, plus the cleanup screen for
   saved plans and backups), wired through the four change IPC
@@ -299,5 +306,12 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
   sweep. The browser translation held: no web-only state (session storage,
   SSE jobs) crossed over — the window reuses the progress event, the rail
   controls, and the `cli::cleanup` seam instead.
+- **PBI 15 (landed)**: the config.toml editor as the twelfth rail tab,
+  wired through the two config IPC (`get_config` / `save_config`) reusing
+  the PBI-10 shared lib path (validation wording and line-preserving
+  upsert identical to `saniwalens config --set`); refusals classify into
+  en/ja dictionary copy while the form and its draft survive in a panel
+  notice. The web's config route, settings panel, and config e2e retired
+  in the same change.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).

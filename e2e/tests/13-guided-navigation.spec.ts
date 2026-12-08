@@ -68,9 +68,9 @@ test.describe("nextStep and friends (pure, table-driven)", () => {
       ["failed, retryable", { status: "failed", failure: { retryable: true, action: "wait_and_retry" } }, { id: "retry_analyze", step: "prepare", kind: "action" }],
       ["failed, no structured failure", { status: "failed", failure: null }, { id: "retry_analyze", step: "prepare", kind: "action" }],
       ["failed, --db locked", { status: "failed", blocked: "harness_locked" }, { id: "switch_harness", step: "prepare", kind: "action" }],
-      ["failed, broken config.toml", { status: "failed", configError: true }, { id: "open_settings", step: "prepare", kind: "action" }],
-      ["no store, broken config.toml", { status: "no_store", configError: true }, { id: "open_settings", step: "prepare", kind: "action" }],
-      ["empty store, broken config.toml", { status: "empty", configError: true }, { id: "open_settings", step: "prepare", kind: "action" }],
+      ["failed, broken config.toml", { status: "failed", configError: true }, { id: "copy_cli", step: "prepare", kind: "action" }],
+      ["no store, broken config.toml", { status: "no_store", configError: true }, { id: "copy_cli", step: "prepare", kind: "action" }],
+      ["empty store, broken config.toml", { status: "empty", configError: true }, { id: "copy_cli", step: "prepare", kind: "action" }],
       ["no store, frozen, broken config.toml", { status: "no_store", blocked: "frozen", configError: true }, { id: "copy_cli", step: "prepare", kind: "action" }],
       ["findings, broken config.toml", { status: "findings", tab: "overview", configError: true }, { id: "open_optimize", step: "optimize", kind: "action" }],
       ["done", { status: "done", tab: "overview" }, { id: "open_health", step: "read", kind: "action" }],
@@ -482,7 +482,7 @@ test("a plan generated after an unread re-analyze becomes the next step", async 
   }
 });
 
-test("a config.toml broken while the server runs makes Settings the next step", async ({
+test("a config.toml broken while the server runs makes the terminal command the next step", async ({
   page,
 }) => {
   const home = await opencodeHome("guided-broken-config", 1);
@@ -494,11 +494,13 @@ test("a config.toml broken while the server runs makes Settings the next step", 
     await fs.writeFile(join(configDir, "config.toml"), "this is = = not toml\n");
     await gotoWithExchange(page, srv.launchUrl);
 
+    // The settings editor moved to the native GUI and `saniwalens config`
+    // (PBI 15): a broken file routes to the copyable terminal command, and
+    // no settings panel opens.
     const cta = page.locator(".workflow-cta");
     await expect(cta).toHaveCount(1);
-    await expect(cta).toHaveText("Open Settings");
-    await cta.click();
-    await expect(page.locator(".settings-panel")).toBeVisible();
+    await expect(cta).toHaveText("Copy the analyze command");
+    await expect(page.locator(".settings-panel")).toHaveCount(0);
   } finally {
     await stopWeb(srv);
   }

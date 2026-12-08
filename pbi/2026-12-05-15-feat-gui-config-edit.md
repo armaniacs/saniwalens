@@ -48,14 +48,48 @@ Scenario: 対応する web 経路が消える
 
 ## 受け入れ基準
 
-- [ ] config 読書の IPC と UI（表示＋編集＋保存＋検証通知）がある。
+- [x] config 読書の IPC と UI（表示＋編集＋保存＋検証通知）がある。
   実体は PBI 10 と同一の lib 経路（複製なし）
-- [ ] 検証拒否が CLI と同一文言経路で通知される（en/ja 辞書キー化）
-- [ ] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+  - 証拠: `get_config`/`save_config` IPC（`gui/src-tauri/src/lib.rs`、
+    `read_config_data`/`apply_config_update`/`validate_config_update` を
+    呼ぶのみ）＋ Config タブ＋`renderConfigPanel`（`gui/dist/app.js`）。
+    `ConfigUpdate`/`ConfigUpdateError`/`validate_`/`apply_`/`read_config_data`
+    を `pub` 化して GUI クレートから再利用。単体 6 件＋smoke 249 件緑
+- [x] 検証拒否が CLI と同一文言経路で通知される（en/ja 辞書キー化）
+  - 証拠: `build_config_update` が共有 `Display` を
+    `format_gui_error("save config", …)` で包む（`unknown harness 'borg'
+    (claude | opencode | kilocode)` 等を pin）。窓側 `mapConfigError` が
+    `config.error.*` 辞書キーへ分類し、通知に留めてフォームと draft を
+    維持。smoke で 6 腕を実行確認
+- [x] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
+  - 証拠: `gui-parity`＋smoke 対称検査緑。`gui` ファミリ 195→227
+    （RED `gui 227 < 229` を記録して 227 に着地）。web 側
+    `DICTIONARIES` 527→505（RED `DICTIONARIES 505 < 527` を記録）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` 全て緑（証拠: 実行結果）
-- [ ] web の config 経路の削除（API＋資産＋e2e 該当部。共有部は残す）
-- [ ] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: workspace 全緑（1177 件等、後述の既存失敗 1 件を除く）、
+    e2e-gui 8/8、node --check OK、bash -n OK、web-check 緑（73 件）。
+    既存失敗: `no_harvested_transcripts_or_databases_in_tree` が
+    `scratch/e2e/store.db`（2026-10-31）と
+    `.vulnhunter-fix/tier_judgment.jsonl`（2026-11-16）に反応。
+    いずれも本 PBI 以前の残骸で、本差分は触れていない
+    （`git status`＋mtime で確認）。`cargo fmt --check` も本差分は
+    clean（`tests/site_pages.rs` の差分は base から存在）
+- [x] web の config 経路の削除（API＋資産＋e2e 該当部。共有部は残す）
+  - 証拠: `handle_config_get/post`＋`read_config_response`＋mod.rs 経路＋
+    web ハンドラテスト 4 件＋TCP テスト 2 件＋`web_asset_contracts` の
+    旧マーカーを更新。資産: `fetchConfig`/`saveConfig`、settings 状態・
+    関数・パネル・言語既定保存ボタン、workflow `open_settings`（guide は
+    `copy_cli` へ転送）、i18n 23 キー削除＋`optimize.language` 新設
+    （`optimize.js` の流用先）。e2e: 04 の往復部→404 断言、13 の表 3 行→
+    `copy_cli`・ブラウザ検証を CTA へ更新。共有部は残置:
+    `ConfigResponse`/`read_config_data`（CLI/GUI が使用）、
+    `read_profiles_best_effort`/`config_path_for`（meta が使用）、
+    検証・保存経路（CLI/GUI が使用）
+- [x] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: gui.md に IPC API (config editor) 節＋Roadmap PBI 15＋
+    web-only 文言修正＋floor 227。README.md/ja に Config タブ 2 段落。
+    web.md は経路削除を retired 記録（EOL 凍結下の明示同期）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,8 +143,27 @@ grep -rn "config" gui/dist/app.js | head       # GUI 未実装の確認
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
+  - 読む: `config_payload_maps_the_shared_response_to_camel_case`＋
+    `config_save_round_trip_writes_and_rereads_through_the_shared_path`
+    （正常永続化）。書く・拒否:
+    `config_save_refuses_{unknown_harness,…}` 3 件＋
+    `config_save_refuses_before_touching_the_disk_and_under_frozen`
+    （無書込・frozen 拒否）。経路削除:
+    04-actions の 404 断言＋workspace 全緑（削除のコンパイル級担保）。
+    実窓の目視は e2e-gui.sh の方針通り省略（privacy 規則）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
+  - 証拠は受入基準 4 箱目と同じ（既存失敗 1 件の注記つき）
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+  - 自己レビュー実施: 差分全走査。共有 helper の振る舞い変更なし
+    （`dataTable` 非改変・プロファイル表は手組み）、未使用キー 2 件を
+    削除（`config.loading`/`loadFailed`）、frozen 拒否は web 409 の
+    文言方針を踏襲。`tests/site_pages.rs` の fmt 差分は base 由来のため
+    不干渉。残置した死に CSS（`.settings-*` は cleanup が共用）は報告
+    に記録
+- [x] グリーン後のリファクタリング完了
+  - `mapConfigError` をキー返却の純粋関数に保ち呼び出し側で `t()`、
+    `configSelect` で harness/language の重複 select 生成を一本化、
+    `between` マーカー更新（`web_asset_contracts`）のみ。以後の
+    抽出に値する重複なし
+- [x] README（両言語）と spec gui.md の同期済み

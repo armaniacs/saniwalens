@@ -152,23 +152,24 @@ pub fn profile_name_is_valid(name: &str) -> bool {
 }
 
 /// One validated config change: the fields `POST /api/config` and
-/// `saniwalens config --set` both accept. Every field is optional; `None`
-/// leaves the file's value alone. `profiles` upserts each entry, so an
-/// empty map still counts as touched (the web endpoint's rule), while a
-/// `None` map leaves profiles alone.
+/// `saniwalens config --set` accept, and since PBI 15 the GUI `save_config`
+/// IPC too. Every field is optional; `None` leaves the file's value alone.
+/// `profiles` upserts each entry, so an empty map still counts as touched
+/// (the web endpoint's rule), while a `None` map leaves profiles alone.
 #[derive(Debug, Default)]
-pub(crate) struct ConfigUpdate {
+pub struct ConfigUpdate {
     pub default_harness: Option<String>,
     pub language: Option<String>,
     pub profiles: Option<BTreeMap<String, String>>,
 }
 
 /// Why a config change was refused: the single wording source both the web
-/// endpoint's error codes and the CLI's stderr render from, so the two
-/// surfaces can never drift apart. The messages stay byte-identical to what
-/// `POST /api/config` has always returned (the web tests pin them).
+/// endpoint's error codes and the CLI's stderr render from, and since PBI 15
+/// the GUI IPC's refusal text too, so the three surfaces can never drift
+/// apart. The messages stay byte-identical to what `POST /api/config` has
+/// always returned (the CLI and GUI tests pin them).
 #[derive(Debug, PartialEq)]
-pub(crate) enum ConfigUpdateError {
+pub enum ConfigUpdateError {
     UnknownHarness {
         harness: String,
         profile: Option<String>,
@@ -182,9 +183,11 @@ pub(crate) enum ConfigUpdateError {
 }
 
 impl ConfigUpdateError {
-    /// The web endpoint's error code for this refusal; the CLI renders the
-    /// message and fails the invocation instead.
-    pub(crate) fn code(&self) -> &'static str {
+    /// This refusal's error code: the retired web endpoint's code, still
+    /// pinned by the CLI and shared-path tests as the stable vocabulary
+    /// every surface's refusal maps to. The CLI renders the message and
+    /// fails the invocation instead.
+    pub fn code(&self) -> &'static str {
         match self {
             Self::UnknownHarness { .. } => "invalid_harness",
             Self::UnknownLanguage { .. } => "invalid_language",
@@ -222,8 +225,9 @@ impl std::fmt::Display for ConfigUpdateError {
 }
 
 /// Check every supplied value against the vocabulary the file parses: the
-/// single validation both save paths run before touching the disk.
-pub(crate) fn validate_config_update(update: &ConfigUpdate) -> Result<(), ConfigUpdateError> {
+/// single validation every save path (web, CLI, GUI) runs before touching
+/// the disk.
+pub fn validate_config_update(update: &ConfigUpdate) -> Result<(), ConfigUpdateError> {
     if let Some(harness) = &update.default_harness
         && Harness::parse(harness).is_none()
     {
@@ -256,16 +260,13 @@ pub(crate) fn validate_config_update(update: &ConfigUpdate) -> Result<(), Config
 }
 
 /// Validate `update`, upsert each supplied field onto the bytes on disk, and
-/// atomically persist — the one save path the web endpoint and the CLI
-/// share, so neither duplicates the validation wording nor the
-/// line-preserving upsert. Returns the re-loaded file. An untouched update
+/// atomically persist — the one save path the web endpoint, the CLI, and
+/// since PBI 15 the GUI share, so no surface duplicates the validation
+/// wording nor the line-preserving upsert. Returns the re-loaded file. An untouched update
 /// writes nothing (the web endpoint's touched rule); comments, unknown keys,
 /// line endings, and file permissions keep the `write_config_file_atomically`
 /// contract.
-pub(crate) fn apply_config_update(
-    path: &Path,
-    update: &ConfigUpdate,
-) -> Result<Option<FileConfig>> {
+pub fn apply_config_update(path: &Path, update: &ConfigUpdate) -> Result<Option<FileConfig>> {
     validate_config_update(update).map_err(|error| anyhow::anyhow!("{error}"))?;
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),

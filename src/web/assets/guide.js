@@ -19,7 +19,6 @@ const STEP_OF = {
   reanalyze: "prepare",
   wait_analyze: "prepare",
   retry_analyze: "prepare",
-  open_settings: "prepare",
   copy_cli: "prepare",
   switch_harness: "prepare",
   reload: "prepare",
@@ -80,12 +79,15 @@ function analyzeDetour(blocked) {
 
 /**
  * Before (re-)analyzing: a frozen server's terminal command comes first (its
- * Settings cannot save), then a broken `config.toml`, which Settings repairs
- * and which would otherwise fail the CLI route and leave profiles unread.
+ * language toggle cannot persist a default), then a broken `config.toml`,
+ * which the web no longer repairs in place (the settings editor moved to
+ * the native GUI and `saniwalens config` with PBI 15): the terminal command
+ * still analyzes, and profiles simply resolve degraded until the file is
+ * fixed outside the page.
  */
 function prepareStep(blocked, configError, fallback) {
   if (blocked === "frozen") return "copy_cli";
-  if (configError) return "open_settings";
+  if (configError) return "copy_cli";
   return analyzeDetour(blocked) || fallback;
 }
 

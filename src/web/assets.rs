@@ -651,7 +651,8 @@ mod tests {
                     .collect(),
             ),
             // guide.js next-step ids (nextStep + emptyStateAction), rendered
-            // by workflow.js as `next.${id}`
+            // by workflow.js as `next.${id}` (open_settings retired with
+            // PBI 15: the settings editor moved out of the web).
             (
                 "next.",
                 [
@@ -659,7 +660,6 @@ mod tests {
                     "reanalyze",
                     "wait_analyze",
                     "retry_analyze",
-                    "open_settings",
                     "copy_cli",
                     "switch_harness",
                     "open_health",
