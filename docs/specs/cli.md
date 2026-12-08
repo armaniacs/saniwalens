@@ -147,7 +147,7 @@ ranking.
 
 | View | Answers |
 | --- | --- |
-| `doctor` | The entry point: a one-screen health check **written for someone who has never seen saniwalens's vocabulary** ― every item says what happened, why it costs, and what to do. Sections: `WHAT TO FIX FIRST` (recurring problems as a prioritized to-do list, each routed to the owning config layer with the follow-up command), `COST` (the session-start context and output totals in plain words, humanized units, naming the agent types behind the subagent figure ― and, when the named rows cover only part of that figure, saying so first; see *Reporting honesty*), `CONFIG WORTH PRUNING` (dead or heavy config per owner), `LOOKS HEALTHY` (what explicitly needs no action). `--scope` narrows to one layer; the text form leads with actions, never a stats dump. |
+| `doctor` | The entry point: a one-screen health check **written for someone who has never seen saniwalens's vocabulary** ― every item says what happened, why it costs, and what to do. Sections: `WHAT TO FIX FIRST` (recurring problems as a prioritized to-do list, each routed to the owning config layer with the follow-up command), `COST` (the session-start context and output totals in plain words, humanized units, naming the agent types behind the subagent figure ― and, when the named rows cover only part of that figure, saying so first; see *Reporting honesty*), `CONFIG WORTH PRUNING` (dead or heavy config per owner), `LOOKS HEALTHY` (what explicitly needs no action). `--scope` narrows to one layer; the text form leads with actions, never a stats dump. The text form follows the resolved advisor language (`--language` > config `language` > locale > English, the same order `optimize` uses): in `ja` the headings and descriptions render in Japanese while numbers, scope names, command names, and the `--format json` keys stay language-independent (an untranslated key falls back to English). Every other view's text form stays English unconditionally. |
 | `inventory` | The catalog×usage join per surface **row** (scope and owning project shown; usage attributed under per-project shadowing ― `surfaces.md`): startup cost, static cost, load mode, usage. `--scope` filters to one layer; orphaned usage (no scope to filter on) appears in the unfiltered view only. |
 | `usage` | Skill event rollups: per skill, or per time bucket (`--by`): frequency, tokens, `ctx_growth`, duration. Leads with a token-destination line (main-thread skill output vs subagent total), then splits the subagent half **per agent type** (runs and output tokens, costliest first), because the aggregate is usually the larger number and the split is the actionable part. Split coverage is reported per *Reporting honesty*. A section with no rows is omitted rather than rendered as bare headers. |
 | `models` | Where the tokens went, by model: main-thread usage events and subagent runs grouped per model, costliest first. `tool_error` rows are excluded (their `model` is the originating tool, not a model); missing models bundle as `unknown` (bundled, never dropped). A `note` calls out a model holding four fifths or more of the window. The curated logic beyond one `sql` line: the unknown bundling, the tool exclusion, the deterministic order, and the concentration note. |
@@ -239,8 +239,10 @@ the resolved advisor language ― the same resolution `optimize` uses, so
 `--language en` shows an English dialog and `--language ja` (or a Ja locale)
 shows the Japanese wording byte-for-byte. The dialog vocabulary is
 the store's `GuideText` (`cli/views/guide.rs`); the flow code never branches on
-the language itself. Report output is unaffected (it is English-only by
-contract above).
+the language itself. Other report output is unaffected (every view except
+`doctor` is English-only by contract); `doctor`'s text form follows the same
+resolved language through its own `DoctorText` catalog (`cli/views/doctor.rs`),
+while its `--format json` keys stay language-independent.
 
 **Next step.** `optimize` is not a menu item, but after each report the guide
 prints a next-step line with the matching scope (`saniwalens optimize --scope
@@ -567,8 +569,8 @@ raw-input pointers name the harness whose rows the briefing renders.
 
 **Language.** `--language en|ja` (and the `language` config key, with the
 locale fallback beneath) switches the user-facing language for the `optimize`
-advisor prompt, the `guide` TUI dialog, and the initial Web GUI (`web.md`);
-CLI report tables stay English. The advisor instruction is one sentence from a
+advisor prompt, the `guide` TUI dialog, the `doctor` text form, and the initial
+Web GUI (`web.md`); other CLI report tables stay English. The advisor instruction is one sentence from a
 single source (`AdvisorLanguage::instruction_sentence` in `core::optimize`,
 carried on `HarnessCopy`); the briefing, headless, and apply instructions and
 the launch pointer all route through `instructions_for`, so every
@@ -580,7 +582,11 @@ the `y`/`n`/`q` choice lines, the display-recovery line, and the headless
 proposal-only status line, so the `y`/`n`/`q` parse contract is
 language-independent. `optimize --verbose` names the deciding layer on stderr
 (`language: <en|ja> (decided by flag|config|locale|default)`), so prompt bytes
-are identical with or without the flag.
+are identical with or without the flag. The browser GUI keeps its own JS
+dictionary (`src/web/assets/i18n.js`): the Rust CLI catalog and the JS
+dictionary share no source across runtimes (each layer owns its wording), so
+doctor's CLI `DoctorText` and the GUI dictionary are documented as separate —
+this PBI covers doctor's CLI text form only.
 
 ### The briefing
 

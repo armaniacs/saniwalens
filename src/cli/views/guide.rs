@@ -639,6 +639,7 @@ pub(crate) fn run_guide<R: BufRead, W: Write>(
                     &filter,
                     windowed.window,
                     windowed.format,
+                    language,
                 )?;
                 filter
             }
