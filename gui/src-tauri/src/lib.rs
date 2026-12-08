@@ -1246,6 +1246,86 @@ async fn save_config(
     .map_err(|err| format_gui_error("save config", err))?
 }
 
+/// The GUI-shaped counterpart of the redacted bundle `saniwalens export`
+/// writes: the harness that was read, the destination file, and its byte
+/// length for the result notice.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportBundlePayload {
+    pub harness: &'static str,
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// Validate the `save_export_bundle` destination: a trimmed non-empty path.
+/// The window picks it through the native save dialog (cancel resolves to
+/// null and never reaches the IPC), so an empty arg is a bug, not a
+/// default — fail loudly instead of writing somewhere surprising.
+fn validate_export_dest(path: Option<&str>) -> Result<String, String> {
+    let trimmed = path.unwrap_or_default().trim();
+    if trimmed.is_empty() {
+        return Err(format_gui_error("save export", "path is empty"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Assemble the PBI-11 redacted bundle over the harness store and write it
+/// to the window-chosen destination as the same pretty JSON the CLI prints
+/// (`emit_json`). Read-only throughout: the store opens read-only and a
+/// missing store refuses instead of materializing — without analysis there
+/// is nothing to share.
+fn save_export_bundle_data(
+    env: &SessionEnv,
+    harness: Option<&str>,
+    dest: Option<&str>,
+) -> Result<ExportBundlePayload, String> {
+    let dest = validate_export_dest(dest)?;
+    let (target, db_path, store) = resolve_sql_store(harness, env)?;
+    let Some(store) = store else {
+        return Err(format_gui_error(
+            "save export",
+            format!("no analyzed store for harness '{}'", target.label()),
+        ));
+    };
+    // The store is already open (read-only) and harness-guarded by the
+    // shared resolution above; wrap it in the `Session` the CLI builder
+    // reads so the bundle value is literally the CLI's, never a
+    // reimplementation.
+    let sess = Session {
+        harness: target,
+        db_path: db_path.clone(),
+        store,
+        language: AdvisorLanguage::default(),
+        language_source: saniwalens::session_env::LanguageSource::Default,
+    };
+    let bundle = saniwalens::cli::export::build_export_bundle(&sess, &target, env)
+        .map_err(|err| format_gui_error("save export", err))?;
+    let text = serde_json::to_string_pretty(&bundle)
+        .map_err(|err| format_gui_error("save export", err))?;
+    std::fs::write(&dest, &text).map_err(|err| format_gui_error("save export", err))?;
+    Ok(ExportBundlePayload {
+        harness: target.label(),
+        path: dest,
+        bytes: text.len() as u64,
+    })
+}
+
+/// Write the redacted shareable bundle to the window-chosen file: the same
+/// value `saniwalens export --format json` prints, through the same builder.
+#[tauri::command]
+async fn save_export_bundle(
+    harness: Option<String>,
+    path: Option<String>,
+) -> Result<ExportBundlePayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        save_export_bundle_data(&env, harness.as_deref(), path.as_deref())
+    })
+    .await
+    .map_err(|err| format_gui_error("save export", err))?
+}
+
 /// The per-OS reveal command: `open -R` on macOS, `explorer /select,` on
 /// Windows, nothing elsewhere (cfg'd, per the backend contract).
 fn reveal_argv(path: &str) -> Option<(&'static str, Vec<String>)> {
@@ -2169,7 +2249,7 @@ async fn run_cleanup_keep(
     .map_err(|err| format_gui_error("sweep cleanup", err))?
 }
 
-/// Build the Tauri app and run its event loop: the thirteen IPC commands and
+/// Build the Tauri app and run its event loop: the fourteen IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -2185,6 +2265,7 @@ pub fn run() {
             run_sql_query,
             get_config,
             save_config,
+            save_export_bundle,
             reveal_store,
             run_optimize_plan,
             apply_optimize,
@@ -3361,10 +3442,137 @@ mod tests {
         );
     }
 
-    // ---- PBI 15 (gui-config-edit): config read/write through the PBI-10 lib path ----
+    // ---- PBI 14 (gui-export): the bundle lands on disk through the PBI-11
+    // lib path — RED: `save_export_bundle_data` does not exist yet, so this
+    // module must fail to compile until the IPC layer lands (GREEN).
+
+    #[test]
+    fn export_bundle_refuses_an_empty_destination_before_touching_the_store() {
+        let state = temp_root("export-refused-state");
+        let home = temp_root("export-refused-home");
+        let home_str = home.display().to_string();
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: Some(home_str.as_str()),
+            config_home: None,
+        };
+        for dest in [None, Some(""), Some("   ")] {
+            let error = save_export_bundle_data(&env, None, dest).expect_err("empty refuses");
+            assert!(error.contains("path is empty"), "was: {error}");
+            assert!(error.starts_with("save export: "), "was: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn export_bundle_without_a_store_fails_instead_of_inventing_rows() {
+        let state = temp_root("export-nostore-state");
+        let home = temp_root("export-nostore-home");
+        let home_str = home.display().to_string();
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: Some(home_str.as_str()),
+            config_home: None,
+        };
+        let dest = state.join("bundle.json");
+        let error = save_export_bundle_data(&env, None, Some(dest.to_str().unwrap()))
+            .expect_err("a missing store refuses");
+        assert!(
+            error.contains("no analyzed store for harness 'claude'"),
+            "was: {error}"
+        );
+        assert!(!dest.exists(), "a refused export creates no file");
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn export_bundle_file_matches_the_cli_bundle_value_exactly() {
+        // BDD "CLI と同じ redaction バンドル": the file the GUI writes is
+        // the PBI-11 builder's own value (strict equality), so the two
+        // surfaces can never drift — the redaction pin lives in
+        // `src/cli/export.rs`, this test only pins the shared path.
+        use saniwalens::store::IngestBatch;
+
+        let state = temp_root("export-state");
+        let home = temp_root("export-home");
+        let home_str = home.display().to_string();
+        let env = SessionEnv {
+            state_home: Some(&state),
+            home: Some(home_str.as_str()),
+            config_home: None,
+        };
+        let db_path =
+            Session::resolve_frozen_path(&Harness::Claude, None, None, &env).expect("store path");
+        std::fs::create_dir_all(db_path.parent().unwrap()).expect("store parent");
+        let mut store = Store::open(&db_path, OpenMode::ReadWrite).expect("open store");
+        let project_dir = home.join("projects").join("synth-alpha");
+        let meta = saniwalens::store::SessionMeta {
+            id: "ses_alpha_1".to_string(),
+            project: project_dir.display().to_string(),
+            slug: "-Users-shared-projects-synth-alpha".to_string(),
+            root: project_dir.display().to_string(),
+            source_path: "synth".to_string(),
+            sub_tokens: 0,
+            sub_agent_count: 0,
+            start: None,
+        };
+        store
+            .ingest(IngestBatch::new(&meta, &[], &[]))
+            .expect("ingest one session");
+        drop(store);
+
+        let dest = state.join("saniwalens-claude-bundle.json");
+        let payload = save_export_bundle_data(&env, None, Some(dest.to_str().unwrap()))
+            .expect("export writes the bundle");
+        assert_eq!(payload.harness, "claude");
+        assert_eq!(payload.path, dest.display().to_string());
+
+        let text = std::fs::read_to_string(&dest).expect("bundle file reads");
+        assert_eq!(payload.bytes, text.len() as u64);
+        // The CLI prints the same pretty JSON (`emit_json`); the file is
+        // that shape without the trailing newline.
+        let reopened = Store::open(&db_path, OpenMode::ReadOnly).expect("reopen store");
+        let sess = Session {
+            harness: Harness::Claude,
+            db_path: db_path.clone(),
+            store: reopened,
+            language: AdvisorLanguage::default(),
+            language_source: saniwalens::session_env::LanguageSource::Default,
+        };
+        let cli_bundle =
+            saniwalens::cli::export::build_export_bundle(&sess, &Harness::Claude, &env)
+                .expect("the CLI builder runs");
+        assert_eq!(
+            text,
+            serde_json::to_string_pretty(&cli_bundle).expect("pretty bundle"),
+            "the file is the CLI builder's own value"
+        );
+        let file_value: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(file_value["meta"]["redacted"], true);
+        assert!(
+            !text.contains(&home_str),
+            "no home hierarchy leaks: {}",
+            &text[..text.len().min(200)]
+        );
+        assert!(
+            !text.contains("-Users-shared-projects-synth"),
+            "no folded user slug leaks"
+        );
+        assert!(
+            text.contains("synth-alpha"),
+            "a share-safe tail survives: {}",
+            &text[..text.len().min(200)]
+        );
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&home);
+    }
     //
     // RED: `build_config_update` does not exist yet — this module must
     // fail to compile until the IPC layer lands (GREEN).
+
+    // ---- PBI 15 (gui-config-edit): config read/write through the PBI-10 lib path ----
 
     #[test]
     fn config_save_refuses_unknown_harness_with_the_cli_wording() {

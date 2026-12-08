@@ -25,7 +25,7 @@ pub(crate) mod briefing;
 pub(crate) mod cleanup;
 pub(crate) mod config;
 pub(crate) mod deliver;
-pub(crate) mod export;
+pub mod export; // `pub` so the GUI export IPC reuses the CLI builder (PBI 14).
 pub(crate) mod handoff;
 pub(crate) mod headless;
 pub mod heartbeat;

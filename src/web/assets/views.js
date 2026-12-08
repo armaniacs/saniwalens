@@ -418,19 +418,6 @@ function renderTopBar(state, actions) {
     controls.append(btn);
   }
 
-  // Single-file HTML snapshot export
-  {
-    const btn = el(
-      "button",
-      "btn-secondary export-btn",
-      state.exporting ? t(lang, "export.preparing") : t(lang, "export.button"),
-    );
-    btn.type = "button";
-    btn.disabled = Boolean(state.exporting) || !meta || !meta.store_exists;
-    btn.addEventListener("click", () => actions.onExport());
-    controls.append(btn);
-  }
-
   // EN / JA Toggle (session-only: persisting the default moved to the
   // native GUI and `saniwalens config` with the web config route's removal)
   {

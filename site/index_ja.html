@@ -139,6 +139,8 @@ saniwalens optimize --scope global
 <h2>デスクトップ GUI</h2>
 <p>同じレンズをネイティブウィンドウで。<code>saniwalens-gui</code> は Tauri のデスクトップ アプリで、<code>saniwalens web</code> と同じストアを読み、同じ型付きペイロードを描画 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts）を表で示し、trend タブには インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて います。進捗が流れる Analyze、transcript の場所の指定（フォルダ選択か ドロップで上書きし、消すまで保持。再解析で反映）、en/ja の切り替えを、ダブルクリックで開ける アプリに載せました。ネットワーク接続は一切行いません。同じレールに最適化の 流れも載せました。プランのプレビュー（適用可能と提案のみの区分）、画面内の確認、 世代ごとのバックアップ付き適用、保存済みプランとバックアップの整理画面 （新しい世代を残し、削除は明示操作のみ）です。<strong>開発中</strong>のため、 画面やオプションはリリース間で変わります。</p>
 <p>SQL Explorer パネルは同じストアに読取専用クエリを実行します（<code>SELECT</code> のみ。行ウィンドウ／上限／タイムアウトは <code>saniwalens sql</code> と同一です）。</p>
+<p>Config タブはツール自身の <code>config.toml</code>（既定のハーネス・表示言語・名前付き プロファイル）を <code>saniwalens config --set</code> と同じ検証経路で編集します。 不正な値は同じ文言で拒否され、保存してもコメントや未知のキーは保持されます。</p>
+<p>書き出しボタンは redaction 済みの共有バンドルを、保存ダイアログで選んだ 場所に書き込みます。<code>saniwalens export --format json</code> と同じ内容なので、 CLI とウィンドウのバンドルは常に一致します。</p>
 <p><a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> から OS に 合ったアーカイブを展開してください。macOS は <code>saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip</code>、Windows は <code>saniwalens-gui-&lt;tag&gt;-x86_64-pc-windows-msvc.zip</code> です。アーカイブは CLI と 同じ checksum と build provenance の対象です:</p>
 <pre><code class="language-sh">
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing

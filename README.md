@@ -94,6 +94,10 @@ language, named profiles) through the same validated path as
 `saniwalens config --set`: invalid values are refused with the same
 wording, and saving preserves comments and unknown keys.
 
+An Export button writes the redacted shareable bundle to a file you pick
+in the native save dialog: the same value `saniwalens export --format json`
+prints, so the CLI and the window always share the same bundle.
+
 Download the archive for your OS from a
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip
 it: `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip` (macOS) or

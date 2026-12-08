@@ -783,24 +783,15 @@ DNS rebinding) and local argv snooping:
   - **SQL results**: Download query results as RFC 4180 CSV (CRLF rows, with
     spreadsheet formula-injection neutralization prefixing leading `=`, `+`,
     `-`, `@`, `\t`, or `\r` string cells with `'`) or rows-as-objects JSON.
-  - **Single-file HTML snapshot**: Download the current loaded dashboard views
-    as a self-contained, escaped, script-free HTML file
-    (`saniwalens-<harness>-<YYYY-MM-DD>.html`). Every string entering the
-    snapshot is redacted to strip session tokens, exchange codes, token header
-    names, loopback hosts, and absolute URLs so the file is safe to share.
-  - **Shareable project names**: Project strings are transcript-derived ―
-    absolute/`~`/drive-letter paths (opencode session directories) or
-    home-folded dash slugs (`-Users-<user>-…`, claude) ― and both carry the
-    local user name. One pure rule (`shareableProjectName`) owns the
-    share-safe form applied at every project emit point (waste wedges,
-    failures, stuck episodes, sessions): concrete paths collapse to their
-    final segment (separators are unambiguous), home-folded slugs lose only
-    their home prefix (`-Users-alice-p-my-repo` → `p-my-repo`), and anything
-    else passes through untouched ― the slug remainder is never re-split,
-    because dashes double as in-name characters and splitting would invent a
-    name that was never the project's. (Limit: a user whose home directory
-    name contains dashes can leave a dash-joined residue; the remainder is
-    never guessed.)
+  - **Single-file HTML snapshot (retired with PBI 14)**: The dashboard
+    snapshot button, its `buildHtmlSnapshot` builder, and the snapshot
+    redaction policy (`redact`, `shareableProjectName`) are gone — the
+    redacted shareable bundle moved to `saniwalens export --format json`
+    (PBI 11, redaction policy in `src/cli/export.rs`) and the native GUI's
+    `save_export_bundle` IPC (PBI 14, same builder, same value). `export.js`
+    keeps only the shared SQL-result download helpers (`buildCsv` /
+    `buildJson` / `downloadText`); the export e2e retired with the button.
+    See `gui.md` (IPC API (export, PBI 14)) and `cli.md` for the live paths.
 
 ## Language & Explanation Model (`en` | `ja`)
 

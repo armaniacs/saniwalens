@@ -219,57 +219,14 @@ fn cleanup_keep_change_retires_the_stale_preview_and_apply_verifies_the_previewe
     );
 }
 
-// ---- PBI 2026-11-30-21: the exported snapshot is shareable as-is ----
-
-/// Project strings on the export path are transcript-derived paths or
-/// path-derived slugs; the snapshot may not carry a user name or a home
-/// hierarchy, and the dead `secrets` parameter must not linger as a false
-/// safety hook.
-#[test]
-fn snapshot_export_scrubs_project_paths_and_drops_the_dead_secrets_argument() {
-    let src = asset("/assets/export.js");
-
-    // One pure scrubber owns the share-safe rule, with its rules enumerated
-    // as constants.
-    assert_eq!(
-        src.matches("export function shareableProjectName").count(),
-        1,
-        "the share-safe rule must be defined exactly once"
-    );
-    for constant in ["SHARE_PATH", "SHARE_HOME_SLUG", "SHARE_ROOT_SLUG"] {
-        assert!(
-            src.contains(constant),
-            "the share-safe rules must be enumerated as constants ({constant})"
-        );
-    }
-
-    // It runs at every project emit point: waste wedges, failure categories,
-    // stuck episodes, and the sessions table.
-    for marker in [
-        "shareableProjectName(w.project)",
-        "shareableProjectName(f.project)",
-        "shareableProjectName(e.project)",
-        "shareableProjectName(s.slug || s.project)",
-    ] {
-        assert!(
-            src.contains(marker),
-            "project emit point must scrub: {marker}"
-        );
-    }
-
-    // The dead `secrets` parameter is gone: the only caller never passed it,
-    // and a safety hook nothing pulls is a trap for the next maintainer.
-    assert!(
-        !src.contains("secrets"),
-        "export.js must not carry the dead secrets parameter"
-    );
-
-    // Redaction order is unchanged: redact before HTML escape.
-    assert!(
-        src.contains("escapeHtml(redact(v))"),
-        "esc must still run redact before escaping"
-    );
-}
+// ---- Retired with PBI 14 (gui-export): the HTML snapshot exporter ----
+//
+// The web snapshot (redacted single-file HTML) moved to `saniwalens export`
+// and the native GUI's save_export_bundle IPC, with the redaction policy now
+// in `src/cli/export.rs`. `export.js` keeps only the shared SQL-result
+// download helpers (buildCsv / buildJson / downloadText); the snapshot
+// builder, its redaction policy, and the dashboard export button retired in
+// the same change, so there is no snapshot contract left to pin here.
 
 // ---- PBI 2026-11-30-10: a pasted CLI command is safe in the shell ----
 
