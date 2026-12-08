@@ -65,16 +65,9 @@
 
   <main id="main">
     <h1>Session Format Specification</h1>
-<p>This spec catalogues what the <strong>adapter layer</strong> knows about the Claude Code</p>
-<p><strong>transcript</strong> format ― the usage half of the catalog×usage model</p>
-<p>(<code>architecture.md</code>). Its sibling <code>config-format.md</code> covers the config half. Only</p>
-<p>the adapter may use the field names below; everything downstream sees the</p>
-<p>internal domain model (<code>.claude/rules/format-isolation.md</code>). This is one of the</p>
-<p>two specs most likely to change when Claude Code ships a new release.</p>
+<p>This spec catalogues what the <strong>adapter layer</strong> knows about the Claude Code <strong>transcript</strong> format ― the usage half of the catalog×usage model (<code>architecture.md</code>). Its sibling <code>config-format.md</code> covers the config half. Only the adapter may use the field names below; everything downstream sees the internal domain model (<code>.claude/rules/format-isolation.md</code>). This is one of the two specs most likely to change when Claude Code ships a new release.</p>
 <blockquote>
-<p>Observed against a real <code>~/.claude/projects/</code> tree (≒460 transcript files)</p>
-<p>on 2026-06-14, Claude Code transcript version <code>2.1.x</code>. Counts drift as</p>
-<p>sessions accumulate; the <strong>shapes</strong> are what matter.</p>
+<p>Observed against a real <code>~/.claude/projects/</code> tree (≒460 transcript files) on 2026-06-14, Claude Code transcript version <code>2.1.x</code>. Counts drift as sessions accumulate; the <strong>shapes</strong> are what matter.</p>
 </blockquote>
 <h2>File layout</h2>
 <pre><code>
@@ -97,107 +90,29 @@
 
 
 </code></pre>
-<p>The whole tree is optional: a fresh environment (new user, fresh CI runner,</p>
-<p>nix sandbox) has no <code>projects/</code> directory at all, and <code>analyze</code> treats that as</p>
-<p>zero sessions ― the run succeeds and creates an empty store</p>
-<p>(<code>adapter/claude.rs</code>). Any other read error on the directory (an unexpected</p>
-<p>mode, a vanished parent) still fails loudly with the path named.</p>
+<p>The whole tree is optional: a fresh environment (new user, fresh CI runner, nix sandbox) has no <code>projects/</code> directory at all, and <code>analyze</code> treats that as zero sessions ― the run succeeds and creates an empty store (<code>adapter/claude.rs</code>). Any other read error on the directory (an unexpected mode, a vanished parent) still fails loudly with the path named.</p>
 <ul>
-<li><code>&lt;cwd-slug&gt;</code> encodes the working directory (path separators → <code>-</code>). Worktree</li>
+<li><code>&lt;cwd-slug&gt;</code> encodes the working directory (path separators → <code>-</code>). Worktree directories appear as their own slugs (e.g. a <code>...--wt-feat-x</code> suffix); the store folds these to a parent project ― see <code>storage.md</code>.</li>
+<li>The slug is <strong>lossy</strong> (<code>-</code> in a path component is indistinguishable from a separator), so the real project root comes from the records themselves: most record types carry a <code>cwd</code> field with the absolute working directory. A session that changes directory stamps later records with the child path, so the adapter takes the <strong>first</strong> recorded <code>cwd</code> as the session root (<code>session_cwd</code> in <code>adapter/transcript.rs</code>) ― the directory the session started in, which is what the slug encodes. Sessions whose records carry no <code>cwd</code> have an unknown root; project-config scanning simply skips them (<code>config-format.md</code>).</li>
+<li>A <strong>main</strong> transcript and its <strong>subagent</strong> transcripts are separate files. This separation is load-bearing: a main transcript&#x27;s records describe only the main thread&#x27;s context, so main-thread metrics are computed from the main file alone, uncontaminated by subagent work.</li>
 </ul>
-<p>directories appear as their own slugs (e.g. a <code>...--wt-feat-x</code> suffix); the</p>
-<p>store folds these to a parent project ― see <code>storage.md</code>.</p>
-<ul>
-<li>The slug is <strong>lossy</strong> (<code>-</code> in a path component is indistinguishable from a</li>
-</ul>
-<p>separator), so the real project root comes from the records themselves: most</p>
-<p>record types carry a <code>cwd</code> field with the absolute working directory. A</p>
-<p>session that changes directory stamps later records with the child path, so</p>
-<p>the adapter takes the <strong>first</strong> recorded <code>cwd</code> as the session root</p>
-<p>(<code>session_cwd</code> in <code>adapter/transcript.rs</code>) ― the directory the session</p>
-<p>started in, which is what the slug encodes. Sessions whose records carry no</p>
-<p><code>cwd</code> have an unknown root; project-config scanning simply skips them</p>
-<p>(<code>config-format.md</code>).</p>
-<ul>
-<li>A <strong>main</strong> transcript and its <strong>subagent</strong> transcripts are separate files.</li>
-</ul>
-<p>This separation is load-bearing: a main transcript&#x27;s records describe only the</p>
-<p>main thread&#x27;s context, so main-thread metrics are computed from the main file</p>
-<p>alone, uncontaminated by subagent work.</p>
 <p>Each file is JSONL ― one JSON object per line, appended over the session&#x27;s life.</p>
 <h2>Records the adapter reads</h2>
-<p>Records carry a <code>type</code>. The adapter takes the listed fields and ignores the</p>
-<p>rest; unknown types are skipped.</p>
+<p>Records carry a <code>type</code>. The adapter takes the listed fields and ignores the rest; unknown types are skipped.</p>
 <h3><code>assistant</code> ― the source of all runtime cost</h3>
 <ul>
-<li><code>timestamp</code> ― ISO-8601, millisecond precision, <strong>UTC</strong> (<code>Z</code> suffix, e.g.</li>
+<li><code>timestamp</code> ― ISO-8601, millisecond precision, <strong>UTC</strong> (<code>Z</code> suffix, e.g. <code>2026-05-14T22:40:06.133Z</code>). Parsed to a UTC instant; timezone presentation happens later (<code>cli.md</code>).</li>
+<li><code>message.id</code> ― the API response id. One response is written as <strong>several lines, one per content block</strong> (<code>thinking</code>, <code>text</code>, <code>tool_use</code>); every line repeats <code>message.model</code> and carries a <code>message.usage</code>, and the id ties them back to one response. The lines take two shapes: on the main thread each line&#x27;s <code>output_tokens</code> is the response&#x27;s final value repeated; in a subagent transcript it is a running total that only grows, the last line carrying the whole response. The adapter reconciles both at parse time (<code>adapter::transcript::assistant_records</code>) by emitting, per line, only the output not yet reported under that id: the whole value on the first line and zero on a repeat, or each step of a running total. That is the per-id maximum spread over the lines that first observed it, so the core can sum records and count each response once (<code>events.md</code>). Keeping the *first* line&#x27;s value instead would under-count subagents badly, and <code>stop_reason</code> is no substitute: every main-thread line carries one, and some subagent responses carry it on no line. A line with no id reports its value as is.</li>
+<li><code>message.model</code> ― e.g. <code>claude-opus-4-7</code>. May be the sentinel <code>&lt;synthetic&gt;</code> for locally-generated turns; excluded when choosing an event&#x27;s representative model (<code>events.md</code>).</li>
+<li><code>message.usage</code> ― token accounting: <code>input_tokens</code>, <code>cache_read_input_tokens</code>, <code>cache_creation_input_tokens</code>, <code>output_tokens</code>. Each field is clamped at the ingestion boundary to a realistic per-field ceiling (<code>MAX_REALISTIC_TOKENS</code>, 10^9, <code>adapter/transcript.rs</code>): a corrupt or hostile transcript cannot overflow the token arithmetic (a wrap would make the measured context lie) nor fail the whole analyze at the <code>INTEGER</code> bind. A field over the ceiling reads as 0 and the run warns once on stderr; fields at or under it are byte-identical to before. Type-invalid values (negative, float, out-of-range) follow the same fate: the field reads as 0, the drop is counted, and the line itself keeps its events. A line whose JSONL bytes are not valid UTF-8 is skipped and counted with a stderr warning ― a corrupt file degrades the session it lives in instead of failing the whole analyze. These resiliency rules ship with <code>analyzer_version</code> 11 for the Claude route (the earlier version left type-invalid lines silently absent, so stores must re-analyze to see the healed rows). A transcript file over 512 MiB (<code>TRANSCRIPT_MAX_BYTES</code>, <code>adapter/claude.rs</code>) is refused at the discovery stage (stat only ― the file is never read) with a stderr warning naming the constant and the file; it is not stamped, so the warning repeats and a later trim resumes ordinary ingestion.</li>
+<li><strong>Prompt size</strong> at a request (the full context handed to the model) is <code>input_tokens + cache_read_input_tokens + cache_creation_input_tokens</code>. It is <strong>not monotonic</strong>: at the context limit Claude Code compacts and the next request&#x27;s prompt size drops sharply (observed ~1,000,000 → ~49,000). The context metric is defined to survive this (<code>events.md</code>).</li>
+<li><code>message.content[]</code> ― blocks; the adapter inspects <code>tool_use</code> blocks for skill invocations, subagent spawns, and tool usage (below).</li>
 </ul>
-<p><code>2026-05-14T22:40:06.133Z</code>). Parsed to a UTC instant; timezone presentation</p>
-<p>happens later (<code>cli.md</code>).</p>
-<ul>
-<li><code>message.id</code> ― the API response id. One response is written as **several</li>
-</ul>
-<p>lines, one per content block** (<code>thinking</code>, <code>text</code>, <code>tool_use</code>); every line</p>
-<p>repeats <code>message.model</code> and carries a <code>message.usage</code>, and the id ties them</p>
-<p>back to one response. The lines take two shapes: on the main thread each</p>
-<p>line&#x27;s <code>output_tokens</code> is the response&#x27;s final value repeated; in a subagent</p>
-<p>transcript it is a running total that only grows, the last line carrying the</p>
-<p>whole response. The adapter reconciles both at parse time</p>
-<p>(<code>adapter::transcript::assistant_records</code>) by emitting, per line, only the</p>
-<p>output not yet reported under that id: the whole value on the first line and</p>
-<p>zero on a repeat, or each step of a running total. That is the per-id maximum</p>
-<p>spread over the lines that first observed it, so the core can sum records and</p>
-<p>count each response once (<code>events.md</code>). Keeping the *first* line&#x27;s value</p>
-<p>instead would under-count subagents badly, and <code>stop_reason</code> is no substitute:</p>
-<p>every main-thread line carries one, and some subagent responses carry it on no</p>
-<p>line. A line with no id reports its value as is.</p>
-<ul>
-<li><code>message.model</code> ― e.g. <code>claude-opus-4-7</code>. May be the sentinel <code>&lt;synthetic&gt;</code></li>
-</ul>
-<p>for locally-generated turns; excluded when choosing an event&#x27;s representative</p>
-<p>model (<code>events.md</code>).</p>
-<ul>
-<li><code>message.usage</code> ― token accounting: <code>input_tokens</code>,</li>
-</ul>
-<p><code>cache_read_input_tokens</code>, <code>cache_creation_input_tokens</code>, <code>output_tokens</code>.</p>
-<p>Each field is clamped at the ingestion boundary to a realistic per-field</p>
-<p>ceiling (<code>MAX_REALISTIC_TOKENS</code>, 10^9, <code>adapter/transcript.rs</code>): a corrupt or</p>
-<p>hostile transcript cannot overflow the token arithmetic (a wrap would make the</p>
-<p>measured context lie) nor fail the whole analyze at the <code>INTEGER</code> bind. A field</p>
-<p>over the ceiling reads as 0 and the run warns once on stderr; fields at or</p>
-<p>under it are byte-identical to before. Type-invalid values (negative, float,</p>
-<p>out-of-range) follow the same fate: the field reads as 0, the drop is counted,</p>
-<p>and the line itself keeps its events. A line whose JSONL bytes are not valid</p>
-<p>UTF-8 is skipped and counted with a stderr warning ― a corrupt file degrades</p>
-<p>the session it lives in instead of failing the whole analyze. These resiliency</p>
-<p>rules ship with <code>analyzer_version</code> 11 for the Claude route (the earlier</p>
-<p>version left type-invalid lines silently absent, so stores must re-analyze to</p>
-<p>see the healed rows). A transcript file over 512 MiB</p>
-<p>(<code>TRANSCRIPT_MAX_BYTES</code>, <code>adapter/claude.rs</code>) is refused at the discovery</p>
-<p>stage (stat only ― the file is never read) with a stderr warning naming the</p>
-<p>constant and the file; it is not stamped, so the warning repeats and a later</p>
-<p>trim resumes ordinary ingestion.</p>
-<ul>
-<li><strong>Prompt size</strong> at a request (the full context handed to the model) is</li>
-</ul>
-<p><code>input_tokens + cache_read_input_tokens + cache_creation_input_tokens</code>. It</p>
-<p>is <strong>not monotonic</strong>: at the context limit Claude Code compacts and the next</p>
-<p>request&#x27;s prompt size drops sharply (observed ~1,000,000 → ~49,000). The</p>
-<p>context metric is defined to survive this (<code>events.md</code>).</p>
-<ul>
-<li><code>message.content[]</code> ― blocks; the adapter inspects <code>tool_use</code> blocks for skill</li>
-</ul>
-<p>invocations, subagent spawns, and tool usage (below).</p>
 <h3><code>user</code> ― human turns and slash invocations</h3>
 <ul>
-<li>A <strong>human turn</strong> is a <code>user</code> record that is not <code>isMeta</code> and whose content is</li>
+<li>A <strong>human turn</strong> is a <code>user</code> record that is not <code>isMeta</code> and whose content is real input (not solely a <code>tool_result</code>). Human turns delimit event ends (<code>events.md</code>).</li>
+<li>A <strong>slash-command invocation</strong> appears as <code>&lt;command-name&gt;/NAME&lt;/command-name&gt;</code> in the content.</li>
 </ul>
-<p>real input (not solely a <code>tool_result</code>). Human turns delimit event ends</p>
-<p>(<code>events.md</code>).</p>
-<ul>
-<li>A <strong>slash-command invocation</strong> appears as <code>&lt;command-name&gt;/NAME&lt;/command-name&gt;</code></li>
-</ul>
-<p>in the content.</p>
 <h3><code>system</code> ― structural signals</h3>
 <p><code>system</code> records carry a <code>subtype</code>. Several are directly useful:</p>
 <div class="table-scroll" role="region" tabindex="0">
@@ -223,8 +138,7 @@
 </tr>
 </tbody></table></div>
 <h2>Usage signals the adapter extracts</h2>
-<p>The transcript yields <strong>events</strong> of several kinds (see <code>events.md</code> for how each</p>
-<p>becomes an event). The adapter recognises at least:</p>
+<p>The transcript yields <strong>events</strong> of several kinds (see <code>events.md</code> for how each becomes an event). The adapter recognises at least:</p>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
 <th scope="col">Signal</th>
@@ -267,52 +181,17 @@
 <td><code>system</code> <code>subtype == compact_boundary</code></td>
 </tr>
 </tbody></table></div>
-<p>These map to configuration surfaces (<code>surfaces.md</code>): a <code>Skill</code> invocation to a</p>
-<p><code>skill</code> surface, an MCP <code>tool_use</code> to an <code>mcp_tool</code>/<code>mcp_server</code> surface, and so</p>
-<p>on. New surface kinds are added by recognising new signals here ― additively,</p>
-<p>without disturbing existing extraction.</p>
-<p><strong>Detection is structural, not substring.</strong> A skill invocation is a real</p>
-<p><code>tool_use</code> block (<code>name == &quot;Skill&quot;</code>) or a <code>&lt;command-name&gt;</code> in an actual</p>
-<p><code>user</code>/<code>local_command</code> command field ― never a <code>&lt;command-name&gt;</code> or <code>Skill</code></p>
-<p>string appearing anywhere in content. Quoted text (a transcript that discusses</p>
-<p>skills, a prompt containing the literal tags) must not be mis-read as an</p>
-<p>invocation. The adapter matches on record structure and field position.</p>
-<p><strong>Not every surface emits a usage signal.</strong> <code>rule</code> and <code>claude_md</code> have no</p>
-<p>discrete invocation in the transcript: they are injected context, not events.</p>
-<p>They appear in the catalog (<code>config-format.md</code>) but acquire no events;</p>
-<p><code>surfaces.md</code> classifies surface kinds as usage-measurable vs catalog-only so the</p>
-<p>join does not mistake &quot;no event possible&quot; for &quot;unused&quot;. The permission-denial</p>
-<p>signal above is the one partly heuristic signal, and is flagged as</p>
-<p>lower-confidence wherever it is used.</p>
+<p>These map to configuration surfaces (<code>surfaces.md</code>): a <code>Skill</code> invocation to a <code>skill</code> surface, an MCP <code>tool_use</code> to an <code>mcp_tool</code>/<code>mcp_server</code> surface, and so on. New surface kinds are added by recognising new signals here ― additively, without disturbing existing extraction.</p>
+<p><strong>Detection is structural, not substring.</strong> A skill invocation is a real <code>tool_use</code> block (<code>name == &quot;Skill&quot;</code>) or a <code>&lt;command-name&gt;</code> in an actual <code>user</code>/<code>local_command</code> command field ― never a <code>&lt;command-name&gt;</code> or <code>Skill</code> string appearing anywhere in content. Quoted text (a transcript that discusses skills, a prompt containing the literal tags) must not be mis-read as an invocation. The adapter matches on record structure and field position.</p>
+<p><strong>Not every surface emits a usage signal.</strong> <code>rule</code> and <code>claude_md</code> have no discrete invocation in the transcript: they are injected context, not events. They appear in the catalog (<code>config-format.md</code>) but acquire no events; <code>surfaces.md</code> classifies surface kinds as usage-measurable vs catalog-only so the join does not mistake &quot;no event possible&quot; for &quot;unused&quot;. The permission-denial signal above is the one partly heuristic signal, and is flagged as lower-confidence wherever it is used.</p>
 <h3>Why a denial is read from its marker, not its words</h3>
-<p>A denied call carries <code>toolDenialKind</code> ― <code>permission-rule</code>, <code>user-rejected</code>,</p>
-<p><code>automode-blocked</code> ― on the entry, one level above the <code>tool_result</code> block it</p>
-<p>explains. Reading it is not an optimization but the only reliable route: the text</p>
-<p>below a hook denial is written by the <strong>user&#x27;s own hook</strong>, so its wording and its</p>
-<p>*language* are arbitrary, and no keyword list can converge on it. The marker is</p>
-<p>upstream&#x27;s fixed vocabulary, so it classifies a denial identically whatever the</p>
-<p>hook chose to say. <code>permission-rule</code> and <code>automode-blocked</code> are blocks the user&#x27;s</p>
-<p>config could relax; <code>user-rejected</code> is the user answering no.</p>
-<p>The field is optional in both directions: older transcripts predate it, and not</p>
-<p>every refusal carries one (a built-in guard may simply return an error). An</p>
-<p>unrecognised kind falls through to the text classifier rather than overriding it,</p>
-<p>so a kind added upstream degrades to today&#x27;s behavior instead of erasing it.</p>
-<p>The marker is scoped to the <strong>entry</strong>, not to a block, so it is only attributed</p>
-<p>when the entry holds exactly one failed <code>tool_result</code> ― every transcript observed</p>
-<p>writes one per entry. Were upstream to batch several, a shared marker could not</p>
-<p>say which of them it denied, so it is dropped and the text classifier decides for</p>
-<p>all. Both fallbacks follow the same rule: where the marker cannot be attributed</p>
-<p>with certainty, it does not get to assert anything.</p>
+<p>A denied call carries <code>toolDenialKind</code> ― <code>permission-rule</code>, <code>user-rejected</code>, <code>automode-blocked</code> ― on the entry, one level above the <code>tool_result</code> block it explains. Reading it is not an optimization but the only reliable route: the text below a hook denial is written by the <strong>user&#x27;s own hook</strong>, so its wording and its *language* are arbitrary, and no keyword list can converge on it. The marker is upstream&#x27;s fixed vocabulary, so it classifies a denial identically whatever the hook chose to say. <code>permission-rule</code> and <code>automode-blocked</code> are blocks the user&#x27;s config could relax; <code>user-rejected</code> is the user answering no.</p>
+<p>The field is optional in both directions: older transcripts predate it, and not every refusal carries one (a built-in guard may simply return an error). An unrecognised kind falls through to the text classifier rather than overriding it, so a kind added upstream degrades to today&#x27;s behavior instead of erasing it.</p>
+<p>The marker is scoped to the <strong>entry</strong>, not to a block, so it is only attributed when the entry holds exactly one failed <code>tool_result</code> ― every transcript observed writes one per entry. Were upstream to batch several, a shared marker could not say which of them it denied, so it is dropped and the text classifier decides for all. Both fallbacks follow the same rule: where the marker cannot be attributed with certainty, it does not get to assert anything.</p>
 <h3>Skill invocation has two distinct paths</h3>
-<p><code>slash</code> (the human typed it) and <code>tool</code> (the model invoked it) are **not</p>
-<p>duplicates of one event** ― empirically a <code>slash</code> is not shadowed by a matching</p>
-<p><code>tool</code> call. The adapter emits both, tagged with their <code>source</code>; the core does</p>
-<p><strong>not</strong> deduplicate them.</p>
+<p><code>slash</code> (the human typed it) and <code>tool</code> (the model invoked it) are <strong>not duplicates of one event</strong> ― empirically a <code>slash</code> is not shadowed by a matching <code>tool</code> call. The adapter emits both, tagged with their <code>source</code>; the core does <strong>not</strong> deduplicate them.</p>
 <h2>Subagent linkage</h2>
-<p>Subagent cost is attributed back to the event that spawned the work, but a</p>
-<p>subagent&#x27;s tokens live in a separate file, and its own transcript never names</p>
-<p>the <strong>agent type</strong> that ran. Both facts come from the sidecar; <code>promptId</code> is the</p>
-<p>fallback when there is none.</p>
+<p>Subagent cost is attributed back to the event that spawned the work, but a subagent&#x27;s tokens live in a separate file, and its own transcript never names the <strong>agent type</strong> that ran. Both facts come from the sidecar; <code>promptId</code> is the fallback when there is none.</p>
 <p>Each <code>agent-&lt;agentId&gt;.jsonl</code> has a sibling <code>agent-&lt;agentId&gt;.meta.json</code>:</p>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
@@ -342,39 +221,16 @@
 </tbody></table></div>
 <p>The transcript side of the same join:</p>
 <ul>
-<li>A subagent transcript&#x27;s records carry <code>agentId</code>, <code>sessionId</code>, and <code>promptId</code>;</li>
+<li>A subagent transcript&#x27;s records carry <code>agentId</code>, <code>sessionId</code>, and <code>promptId</code>; the file is <code>agent-&lt;agentId&gt;.jsonl</code>.</li>
+<li>The same <code>promptId</code> appears on the parent session&#x27;s records for the spawning turn. It is inherited by the <strong>whole</strong> subagent tree, so a nested run&#x27;s <code>promptId</code> is still the top-level turn&#x27;s ― it identifies the turn, never the spawn.</li>
+<li>Several subagents share one <code>promptId</code> (parallel spawn, and every nested run), so <code>promptId</code> alone makes per-event attribution approximate. <code>toolUseId</code> does not: it names one call. The adapter therefore keeps the <code>Agent</code> block&#x27;s <code>id</code> on the spawn record and prefers that join, falling back to <code>promptId</code> only when a sidecar is missing ― see <code>events.md</code>.</li>
 </ul>
-<p>the file is <code>agent-&lt;agentId&gt;.jsonl</code>.</p>
-<ul>
-<li>The same <code>promptId</code> appears on the parent session&#x27;s records for the spawning</li>
-</ul>
-<p>turn. It is inherited by the <strong>whole</strong> subagent tree, so a nested run&#x27;s</p>
-<p><code>promptId</code> is still the top-level turn&#x27;s ― it identifies the turn, never the</p>
-<p>spawn.</p>
-<ul>
-<li>Several subagents share one <code>promptId</code> (parallel spawn, and every nested run),</li>
-</ul>
-<p>so <code>promptId</code> alone makes per-event attribution approximate. <code>toolUseId</code> does</p>
-<p>not: it names one call. The adapter therefore keeps the <code>Agent</code> block&#x27;s <code>id</code></p>
-<p>on the spawn record and prefers that join, falling back to <code>promptId</code> only</p>
-<p>when a sidecar is missing ― see <code>events.md</code>.</p>
-<p><strong>Nested runs exist only here.</strong> An agent spawned by an agent has no <code>Agent</code></p>
-<p><code>tool_use</code> anywhere in the main transcript, so the main thread&#x27;s spawn count is</p>
-<p>not the number of subagent runs; the <code>subagents/</code> directory is. Observed on a</p>
-<p>real tree: roughly half of all runs were nested, and one agent type ran seven</p>
-<p>times more often than the main transcript alone suggested.</p>
+<p><strong>Nested runs exist only here.</strong> An agent spawned by an agent has no <code>Agent</code> <code>tool_use</code> anywhere in the main transcript, so the main thread&#x27;s spawn count is not the number of subagent runs; the <code>subagents/</code> directory is. Observed on a real tree: roughly half of all runs were nested, and one agent type ran seven times more often than the main transcript alone suggested.</p>
 <blockquote>
-<p>The sidecar was observed on transcript versions <code>2.1.220</code>-<code>2.1.246</code>, present</p>
-<p>for every subagent transcript in the tree. Earlier releases may not write it,</p>
-<p>so every field is read as optional and an absent sidecar degrades to the</p>
-<p><code>promptId</code> join with an unknown agent type ― never to a guessed one.</p>
+<p>The sidecar was observed on transcript versions <code>2.1.220</code>-<code>2.1.246</code>, present for every subagent transcript in the tree. Earlier releases may not write it, so every field is read as optional and an absent sidecar degrades to the <code>promptId</code> join with an unknown agent type ― never to a guessed one.</p>
 </blockquote>
 <h2>Subagents do not invoke skills</h2>
-<p>Empirically, subagent transcripts contain no <code>Skill</code> <code>tool_use</code> and no</p>
-<p><code>&lt;command-name&gt;</code> ― subagents are not given the Skill tool. So every skill</p>
-<p>invocation originates in a main transcript; subagent files are read only to</p>
-<p><strong>attribute tokens</strong> to the main-thread event that spawned them. If a future</p>
-<p>release gives subagents skills, this assumption is the first thing to revisit.</p>
+<p>Empirically, subagent transcripts contain no <code>Skill</code> <code>tool_use</code> and no <code>&lt;command-name&gt;</code> ― subagents are not given the Skill tool. So every skill invocation originates in a main transcript; subagent files are read only to <strong>attribute tokens</strong> to the main-thread event that spawned them. If a future release gives subagents skills, this assumption is the first thing to revisit.</p>
     <nav aria-label="Spec pages">
       <ul class="prev-next">
       <li><a rel="prev" href="./harness.html">← Harness Specification</a></li>

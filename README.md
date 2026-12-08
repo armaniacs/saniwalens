@@ -24,6 +24,16 @@ On Windows, download the `-pc-windows-msvc` archive for your architecture from
 the GitHub Release, or build from source. For building from source and the dev
 tasks, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+## Start with the GUI
+
+![saniwalens-gui doctor view](./site/assets/gui-doctor.png)
+
+`saniwalens-gui` is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads as `saniwalens web`, in a native window that opens no network socket.
+
+1. Download the archive for your OS from a [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip it.
+2. First launch takes one extra step (binaries are unsigned): macOS 15+ uses System Settings → Privacy & Security → Open Anyway (`xattr -dr com.apple.quarantine /Applications/saniwalens.app` if it says damaged); Windows uses SmartScreen → More info → Run anyway.
+3. Press Analyze, then open doctor. All ten read views plus the trend chart are tabs; the language toggles en/ja.
+
 ## Quick start
 
 ```sh
@@ -77,6 +87,8 @@ apply with per-generation backups, and a cleanup screen for saved plans
 and backups (newest kept per area, explicit delete only). **In development**;
 its screens and options may change between releases.
 
+The SQL Explorer panel runs read-only queries against the same store (`SELECT` only, with the same row window/ceiling/timeout bounds as `saniwalens sql`).
+
 Download the archive for your OS from a
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip
 it: `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip` (macOS) or
@@ -121,6 +133,8 @@ Linux needs the WebKitGTK dev packages first;
 | `saniwalens optimize` | Hand the findings to an advisor session to act on. |
 | `saniwalens web` | Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to `127.0.0.1`. **End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`).** |
 | `saniwalens cleanup` | List (`--list`, the default) or prune (`--keep [N]`, default 10) saved `--apply` plans and backups. Needs no store. |
+| `saniwalens config [--set KEY=VALUE]` | Read or rewrite the tool's own `config.toml` (validated, no store). |
+| `saniwalens export [--format json]` | Export a redacted, shareable bundle of the analyzed store. |
 
 ### Guided entry
 
@@ -178,6 +192,19 @@ saniwalens sql "SELECT sql FROM sqlite_master"   # discover the schema
 ```
 
 The `tool_errors` view exposes `category`, `excerpt`, `tool`, and `project`.
+
+### `config`: read and rewrite the tool's own config file
+
+```sh
+saniwalens config                  # print the effective config
+saniwalens config --set language=ja   # rewrite one key, validated
+```
+
+### `export`: share a redacted bundle of the analyzed store
+
+```sh
+saniwalens export --format json > bundle.json   # redacted, shareable
+```
 
 ### `optimize`
 

@@ -65,34 +65,14 @@
 
   <main id="main">
     <h1>Config Format Specification</h1>
-<p>This spec catalogues what the <strong>adapter layer</strong> knows about Claude Code **config</p>
-<p>files** ― the catalog half of the catalog×usage model (<code>architecture.md</code>). Its</p>
-<p>sibling <code>session-format.md</code> covers the usage half. Reading config answers *what</p>
-<p>is installed and what does it cost to have installed*; the transcript answers</p>
-<p>*what was actually used*. Only the adapter uses the paths and shapes below</p>
-<p>(<code>.claude/rules/format-isolation.md</code>). Like <code>session-format.md</code>, this is a spec</p>
-<p>that tracks an upstream format and will drift.</p>
+<p>This spec catalogues what the <strong>adapter layer</strong> knows about Claude Code <strong>config files</strong> ― the catalog half of the catalog×usage model (<code>architecture.md</code>). Its sibling <code>session-format.md</code> covers the usage half. Reading config answers *what is installed and what does it cost to have installed*; the transcript answers *what was actually used*. Only the adapter uses the paths and shapes below (<code>.claude/rules/format-isolation.md</code>). Like <code>session-format.md</code>, this is a spec that tracks an upstream format and will drift.</p>
 <blockquote>
 <p>Observed against a real <code>~/.claude/</code> tree on 2026-06-14, Claude Code <code>2.1.x</code>.</p>
 </blockquote>
 <h2>Where config lives</h2>
-<p>Config exists at two scopes; project overrides or extends global. The adapter</p>
-<p>scans both and records the scope on each surface: <code>Scope::Project</code> carries the</p>
-<p>owning project&#x27;s normalized slug, since many projects coexist in one catalog</p>
-<p>(<code>storage.md</code>).</p>
-<p>Which project roots get scanned is driven by the *sessions*. <code>analyze</code> collects</p>
-<p>the distinct real session roots (<code>session-format.md</code>: the records&#x27; <code>cwd</code>,</p>
-<p>worktree folded onto the parent checkout) and hands them to the one traversal,</p>
-<p><code>catalog_surfaces(harness, roots)</code> (<code>adapter::harness</code>), which builds each</p>
-<p>scope, owns the symlink-dedup set, and skips a root deleted since its sessions</p>
-<p>ran. What a harness scans is its <strong>site rows</strong> (<code>Site</code>: a path plus a loader,</p>
-<p>listed per harness as <code>global_sites</code> / <code>project_sites</code>), so a new surface kind is</p>
-<p>a row and a loader, never an edit to that traversal. <code>read_project_surfaces</code> in</p>
-<p><code>adapter/config.rs</code> remains the direct single-root entry point the tests drive.</p>
-<p><code>~/.claude</code> throughout this document means <code>$CLAUDE_CONFIG_DIR</code> when that</p>
-<p>variable names a non-empty path, because Claude Code relocates the whole tree</p>
-<p>under it (<code>claude_config_dir</code> in <code>adapter/config.rs</code>); an empty value is treated</p>
-<p>as unset.</p>
+<p>Config exists at two scopes; project overrides or extends global. The adapter scans both and records the scope on each surface: <code>Scope::Project</code> carries the owning project&#x27;s normalized slug, since many projects coexist in one catalog (<code>storage.md</code>).</p>
+<p>Which project roots get scanned is driven by the *sessions*. <code>analyze</code> collects the distinct real session roots (<code>session-format.md</code>: the records&#x27; <code>cwd</code>, worktree folded onto the parent checkout) and hands them to the one traversal, <code>catalog_surfaces(harness, roots)</code> (<code>adapter::harness</code>), which builds each scope, owns the symlink-dedup set, and skips a root deleted since its sessions ran. What a harness scans is its <strong>site rows</strong> (<code>Site</code>: a path plus a loader, listed per harness as <code>global_sites</code> / <code>project_sites</code>), so a new surface kind is a row and a loader, never an edit to that traversal. <code>read_project_surfaces</code> in <code>adapter/config.rs</code> remains the direct single-root entry point the tests drive.</p>
+<p><code>~/.claude</code> throughout this document means <code>$CLAUDE_CONFIG_DIR</code> when that variable names a non-empty path, because Claude Code relocates the whole tree under it (<code>claude_config_dir</code> in <code>adapter/config.rs</code>); an empty value is treated as unset.</p>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
 <th scope="col">Surface kind</th>
@@ -135,94 +115,22 @@
 <td>―</td>
 </tr>
 </tbody></table></div>
-<p><code>CLAUDE.md</code> and <code>AGENTS.md</code> are two names for the same always-on context. A repo</p>
-<p>serving both agent conventions typically ships <code>AGENTS.md</code> as a symlink to</p>
-<p><code>CLAUDE.md</code>, and Claude Code injects that content once, so the adapter weighs it</p>
-<p>once: <code>read_claude_md_surfaces</code> resolves each candidate and keeps the first</p>
-<p>surface per resolved file, which reports the pair under <code>CLAUDE.md</code>. The</p>
-<p>deduplication key is the resolved path, not the content: two independently</p>
-<p>maintained files are two real always-on surfaces even when their text coincides.</p>
-<p>Getting this wrong doubles the project&#x27;s <code>startup_full</code> total, which the</p>
-<p>always-on floor is reconciled against (<code>surfaces.md</code>).</p>
-<p><strong>Imports.</strong> A <code>CLAUDE.md</code> can pull other files in with <code>@path</code>, and Claude Code</p>
-<p>injects the imported text every session just like the file&#x27;s own. Weighing only</p>
-<p>the importing file would book a config made of import lines as nearly free and</p>
-<p>push the real always-on cost into the unattributed residual, inverting the</p>
-<p>&quot;always-on heavy&quot; wedge. So <code>read_claude_md_surfaces</code> follows the imports and</p>
-<p>records **each imported file as its own <code>claude_md</code> surface** (<code>startup_full</code>,</p>
-<p>id <code>@&lt;path&gt;</code>, relative to the importing top-level file&#x27;s directory when inside</p>
-<p>it): the cost lands on the file that carries it, and each can be pruned on its</p>
-<p>own. The rules mirror Claude Code&#x27;s documented behavior:</p>
+<p><code>CLAUDE.md</code> and <code>AGENTS.md</code> are two names for the same always-on context. A repo serving both agent conventions typically ships <code>AGENTS.md</code> as a symlink to <code>CLAUDE.md</code>, and Claude Code injects that content once, so the adapter weighs it once: <code>read_claude_md_surfaces</code> resolves each candidate and keeps the first surface per resolved file, which reports the pair under <code>CLAUDE.md</code>. The deduplication key is the resolved path, not the content: two independently maintained files are two real always-on surfaces even when their text coincides. Getting this wrong doubles the project&#x27;s <code>startup_full</code> total, which the always-on floor is reconciled against (<code>surfaces.md</code>).</p>
+<p><strong>Imports.</strong> A <code>CLAUDE.md</code> can pull other files in with <code>@path</code>, and Claude Code injects the imported text every session just like the file&#x27;s own. Weighing only the importing file would book a config made of import lines as nearly free and push the real always-on cost into the unattributed residual, inverting the &quot;always-on heavy&quot; wedge. So <code>read_claude_md_surfaces</code> follows the imports and records **each imported file as its own <code>claude_md</code> surface** (<code>startup_full</code>, id <code>@&lt;path&gt;</code>, relative to the importing top-level file&#x27;s directory when inside it): the cost lands on the file that carries it, and each can be pruned on its own. The rules mirror Claude Code&#x27;s documented behavior:</p>
 <ul>
-<li>An import is an <code>@</code> opening a whitespace-separated word (an e-mail address is</li>
+<li>An import is an <code>@</code> opening a whitespace-separated word (an e-mail address is not one), ignored inside code spans and fenced blocks.</li>
+<li>It resolves relative to the importing file, <code>~/</code> to the home directory, or as an absolute path. Recursion stops after five hops, and an import naming no readable file is skipped.</li>
+<li>Every import is confined to the importing top-level file&#x27;s directory: a target canonicalizing outside it (<code>..</code> escapes, absolute paths, <code>~/</code>, symlink hops) is skipped with a warning, so a cloned repo cannot pull host files outside its root into the catalog.</li>
+<li>Resolved-path deduplication applies across the whole import graph: a file imported twice, imported in a cycle, or imported *and* read as a top-level <code>AGENTS.md</code> is weighed once, with the top-level name winning.</li>
 </ul>
-<p>not one), ignored inside code spans and fenced blocks.</p>
-<ul>
-<li>It resolves relative to the importing file, <code>~/</code> to the home directory, or as</li>
-</ul>
-<p>an absolute path. Recursion stops after five hops, and an import naming no</p>
-<p>readable file is skipped.</p>
-<ul>
-<li>Every import is confined to the importing top-level file&#x27;s directory: a target</li>
-</ul>
-<p>canonicalizing outside it (<code>..</code> escapes, absolute paths, <code>~/</code>, symlink hops)</p>
-<p>is skipped with a warning, so a cloned repo cannot pull host files outside its</p>
-<p>root into the catalog.</p>
-<ul>
-<li>Resolved-path deduplication applies across the whole import graph: a file</li>
-</ul>
-<p>imported twice, imported in a cycle, or imported *and* read as a top-level</p>
-<p><code>AGENTS.md</code> is weighed once, with the top-level name winning.</p>
-<p><code>settings.json</code> carries two surface kinds at once: <code>permissions</code> (allow/deny) and</p>
-<p><code>hooks</code> (matcher → command); the adapter splits one file into several surfaces.</p>
-<p>Each hook entry becomes a <code>hook</code> surface named <code>Event:Matcher</code> (bare event when</p>
-<p>no matcher is declared) ― the same name the transcript stamps on a firing</p>
-<p>(<code>hookName</code>), so firings join their surface. Firing is measured per window;</p>
-<p>a hook with no firings reads unused, which is exactly the dead-hook signal</p>
-<p>(<code>docs/specs/surfaces.md</code>).</p>
-<p>MCP servers are <strong>not</strong> in <code>settings.json</code> ― they live in a separate <code>mcp.json</code></p>
-<p>(verified: <code>~/.claude/settings.json</code> has no <code>mcpServers</code> key; <code>~/.claude/mcp.json</code></p>
-<p>holds them). If a future Claude Code version also accepts inline <code>mcpServers</code> in</p>
-<p><code>settings.json</code>, the adapter reads both ― but <code>mcp.json</code> is the source of record.</p>
+<p><code>settings.json</code> carries two surface kinds at once: <code>permissions</code> (allow/deny) and <code>hooks</code> (matcher → command); the adapter splits one file into several surfaces. Each hook entry becomes a <code>hook</code> surface named <code>Event:Matcher</code> (bare event when no matcher is declared) ― the same name the transcript stamps on a firing (<code>hookName</code>), so firings join their surface. Firing is measured per window; a hook with no firings reads unused, which is exactly the dead-hook signal (<code>docs/specs/surfaces.md</code>). MCP servers are <strong>not</strong> in <code>settings.json</code> ― they live in a separate <code>mcp.json</code> (verified: <code>~/.claude/settings.json</code> has no <code>mcpServers</code> key; <code>~/.claude/mcp.json</code> holds them). If a future Claude Code version also accepts inline <code>mcpServers</code> in <code>settings.json</code>, the adapter reads both ― but <code>mcp.json</code> is the source of record.</p>
 <h2>Static cost</h2>
-<p>A surface&#x27;s <strong>static cost</strong> is the token weight of the text it injects into the</p>
-<p>model&#x27;s context. It is computed by the adapter from the file content; it is an</p>
-<p><strong>approximation</strong> (a ranking signal, not a billing figure ― <code>architecture.md</code>),</p>
-<p>so a tokenizer that is *close* and *consistent* is sufficient. The exact</p>
-<p>tokenizer is a tuning choice (see open question) injected into the weighing</p>
-<p>function, not hard-wired.</p>
-<p>A surface is weighed <strong>twice</strong>, because one number cannot answer both questions</p>
-<p>a reader has. <code>static_tokens</code> is the whole definition ― for a skill or agent,</p>
-<p>what its body costs *when invoked*. <code>startup_tokens</code> is the part every session</p>
-<p>pays for merely having it installed: the whole text for an always-on file, the</p>
-<p>frontmatter <code>description</code> alone for a skill or agent, nothing for a body that</p>
-<p>waits (a path-conditional rule), and *unknown* for an MCP server. Only the second</p>
-<p>is what deleting the surface reclaims, and reporting the first as if it were the</p>
-<p>saving is a promise the deletion cannot keep (<code>surfaces.md</code>, &quot;Ranking by what</p>
-<p>removal actually saves&quot;). Only the description text is weighed for the startup</p>
-<p>half ― the listing scaffolding Claude Code wraps it in is upstream&#x27;s, not the</p>
-<p>config&#x27;s, so counting it would be inventing a figure.</p>
-<p><strong>Static cost is a config-side estimate, not a measured runtime component.</strong> The</p>
-<p>transcript exposes only a *total* prompt size, never a per-surface breakdown</p>
-<p>(<code>session-format.md</code>), so <code>static_tokens</code> is never validated, on its own, as the</p>
-<p>exact number of tokens that surface contributes at runtime. Two things are</p>
-<p>therefore inherently uncertain and must not be presented as fact: the tool&#x27;s</p>
-<p>tokenizer differs from Claude Code&#x27;s, and whether the text is actually injected</p>
-<p>(and when) depends on <code>load_mode</code>, which is itself an assumption (below). The one</p>
-<p>honest empirical check the tool *can* make is reconciliation against observed</p>
-<p>context ― see <code>surfaces.md</code> &quot;always-on reconciliation&quot;. Reports present</p>
-<p><code>static_tokens</code> as an estimate, labelled as such.</p>
+<p>A surface&#x27;s <strong>static cost</strong> is the token weight of the text it injects into the model&#x27;s context. It is computed by the adapter from the file content; it is an <strong>approximation</strong> (a ranking signal, not a billing figure ― <code>architecture.md</code>), so a tokenizer that is *close* and *consistent* is sufficient. The exact tokenizer is a tuning choice (see open question) injected into the weighing function, not hard-wired.</p>
+<p>A surface is weighed <strong>twice</strong>, because one number cannot answer both questions a reader has. <code>static_tokens</code> is the whole definition ― for a skill or agent, what its body costs *when invoked*. <code>startup_tokens</code> is the part every session pays for merely having it installed: the whole text for an always-on file, the frontmatter <code>description</code> alone for a skill or agent, nothing for a body that waits (a path-conditional rule), and *unknown* for an MCP server. Only the second is what deleting the surface reclaims, and reporting the first as if it were the saving is a promise the deletion cannot keep (<code>surfaces.md</code>, &quot;Ranking by what removal actually saves&quot;). Only the description text is weighed for the startup half ― the listing scaffolding Claude Code wraps it in is upstream&#x27;s, not the config&#x27;s, so counting it would be inventing a figure.</p>
+<p><strong>Static cost is a config-side estimate, not a measured runtime component.</strong> The transcript exposes only a *total* prompt size, never a per-surface breakdown (<code>session-format.md</code>), so <code>static_tokens</code> is never validated, on its own, as the exact number of tokens that surface contributes at runtime. Two things are therefore inherently uncertain and must not be presented as fact: the tool&#x27;s tokenizer differs from Claude Code&#x27;s, and whether the text is actually injected (and when) depends on <code>load_mode</code>, which is itself an assumption (below). The one honest empirical check the tool *can* make is reconciliation against observed context ― see <code>surfaces.md</code> &quot;always-on reconciliation&quot;. Reports present <code>static_tokens</code> as an estimate, labelled as such.</p>
 <h3>Load mode is an assumption table, versioned against the release</h3>
-<p><code>load_mode</code> is <strong>not read from anything</strong> ― it is the adapter&#x27;s model of how</p>
-<p>Claude Code loads each surface kind, maintained as a table pinned to the observed</p>
-<p>release (<code>2.1.x</code>). It drives the most consequential wedge (&quot;always-on heavy&quot;) and</p>
-<p>its suggested moves, so when the table is wrong every wedge built on it is wrong.</p>
-<p>It belongs in the &quot;will drift&quot; caveat alongside field names: a release that, say,</p>
-<p>lazy-loads <code>CLAUDE.md</code> invalidates the <code>startup_full</code> assumption silently. The</p>
-<p>stored enum uses underscores (<code>startup_full</code>, <code>path_conditional</code>, …); the prose</p>
-<p>labels below use hyphens for readability ― same values.</p>
-<p>What counts as &quot;the injected text&quot; differs by surface and is the crucial</p>
-<p>distinction for optimization, because <strong>always-on cost is the expensive kind</strong>:</p>
+<p><code>load_mode</code> is <strong>not read from anything</strong> ― it is the adapter&#x27;s model of how Claude Code loads each surface kind, maintained as a table pinned to the observed release (<code>2.1.x</code>). It drives the most consequential wedge (&quot;always-on heavy&quot;) and its suggested moves, so when the table is wrong every wedge built on it is wrong. It belongs in the &quot;will drift&quot; caveat alongside field names: a release that, say, lazy-loads <code>CLAUDE.md</code> invalidates the <code>startup_full</code> assumption silently. The stored enum uses underscores (<code>startup_full</code>, <code>path_conditional</code>, …); the prose labels below use hyphens for readability ― same values.</p>
+<p>What counts as &quot;the injected text&quot; differs by surface and is the crucial distinction for optimization, because <strong>always-on cost is the expensive kind</strong>:</p>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
 <th scope="col">Load mode</th>
@@ -255,106 +163,26 @@
 <td>The tool definition injected into the system/tool context. MCP schemas can be very large (the deferred-tool catalog).</td>
 </tr>
 </tbody></table></div>
-<p>So a surface records its <strong>full static cost</strong> (whole definition), its</p>
-<p><strong>startup cost</strong> (the slice of that text the load mode actually injects at</p>
-<p>session start, per the table above), and its <strong>load mode</strong>, and the report</p>
-<p>distinguishes &quot;always-on&quot; tax from &quot;per-use&quot; cost. A skill whose body is huge but</p>
-<p>is invoked daily is a *body-trim* candidate; a <code>CLAUDE.md</code> that is huge is an</p>
-<p>*always-on* candidate; a rule that never fires is a *delete* candidate.</p>
+<p>So a surface records its <strong>full static cost</strong> (whole definition), its <strong>startup cost</strong> (the slice of that text the load mode actually injects at session start, per the table above), and its <strong>load mode</strong>, and the report distinguishes &quot;always-on&quot; tax from &quot;per-use&quot; cost. A skill whose body is huge but is invoked daily is a *body-trim* candidate; a <code>CLAUDE.md</code> that is huge is an *always-on* candidate; a rule that never fires is a *delete* candidate.</p>
 <h2>The MCP tool-schema hard case</h2>
-<p><code>mcp_tool</code> static cost is the one surface whose definition is not a file on disk</p>
-<p>― the schema is advertised by the running MCP server. Reading it statically</p>
-<p>requires either connecting to the server or finding a cached schema. The adapter</p>
-<p>treats this as best-effort: when a schema source is available it is weighed like</p>
-<p>any other surface; when it is not, the surface is recorded with an unknown</p>
-<p>static cost and the report flags it rather than reporting a false zero. The</p>
-<p>runtime side is unaffected ― MCP <code>tool_use</code> still shows up in <code>events</code>.</p>
-<p><strong>Investigated and found unmeasurable from local data (the honest limit).</strong> None</p>
-<p>of the would-be sources exist: <code>mcp.json</code> holds only launch config</p>
-<p>(<code>command</code>/<code>args</code>), no schema; there is no on-disk cache of advertised tool</p>
-<p>definitions (<code>mcp-needs-auth-cache.json</code> is auth state only); the transcript</p>
-<p>exposes only the tools that were *used*, so a server&#x27;s full tool count is unknown</p>
-<p>and an *unused* server ― exactly the one worth flagging ― yields no signal at</p>
-<p>all. A differential (baseline with vs without a server) is also unavailable</p>
-<p>because every project shares the global <code>mcp.json</code>. A &quot;tool count × average</p>
-<p>schema size&quot; estimate would therefore be a fabrication for the cases that matter,</p>
-<p>so the tool does <strong>not</strong> invent one. The honest substitutes it does provide:</p>
-<p>per-server <strong>call frequency</strong> (<code>inventory</code> / <code>waste</code> ― a used vs dead-weight</p>
-<p>signal), and the <strong>residual</strong> in <code>overhead</code> (an upper bound on system + built-in</p>
-<p>tools + all MCP schemas combined). Isolating one server&#x27;s cost would need runtime</p>
-<p>schema access this tool does not have.</p>
+<p><code>mcp_tool</code> static cost is the one surface whose definition is not a file on disk ― the schema is advertised by the running MCP server. Reading it statically requires either connecting to the server or finding a cached schema. The adapter treats this as best-effort: when a schema source is available it is weighed like any other surface; when it is not, the surface is recorded with an unknown static cost and the report flags it rather than reporting a false zero. The runtime side is unaffected ― MCP <code>tool_use</code> still shows up in <code>events</code>.</p>
+<p><strong>Investigated and found unmeasurable from local data (the honest limit).</strong> None of the would-be sources exist: <code>mcp.json</code> holds only launch config (<code>command</code>/<code>args</code>), no schema; there is no on-disk cache of advertised tool definitions (<code>mcp-needs-auth-cache.json</code> is auth state only); the transcript exposes only the tools that were *used*, so a server&#x27;s full tool count is unknown and an *unused* server ― exactly the one worth flagging ― yields no signal at all. A differential (baseline with vs without a server) is also unavailable because every project shares the global <code>mcp.json</code>. A &quot;tool count × average schema size&quot; estimate would therefore be a fabrication for the cases that matter, so the tool does <strong>not</strong> invent one. The honest substitutes it does provide: per-server <strong>call frequency</strong> (<code>inventory</code> / <code>waste</code> ― a used vs dead-weight signal), and the <strong>residual</strong> in <code>overhead</code> (an upper bound on system + built-in tools + all MCP schemas combined). Isolating one server&#x27;s cost would need runtime schema access this tool does not have.</p>
 <h2>Frontmatter the adapter reads</h2>
 <ul>
-<li><code>skill</code>: <code>name</code>, <code>description</code> (the startup-loaded text ― its weight *is*</li>
-</ul>
-<p><code>startup_tokens</code>), <code>argument-hint</code>, <code>allowed-tools</code>. Body length feeds the</p>
-<p>on-demand cost. The description is read defensively: a plain or quoted scalar,</p>
-<p>or a block scalar folded from its indented continuation lines; a skill</p>
-<p>declaring none simply costs nothing at startup.</p>
-<ul>
-<li><code>rule</code>: <code>paths:</code> (the load condition) and, when present, <code>description:</code>.</li>
-</ul>
-<p>Presence of <code>paths:</code> sets the load mode to path-conditional; its absence means</p>
-<p>the rule is always loaded. <code>description:</code> is frequently absent on real rules ―</p>
-<p>read it defensively, do not rely on it.</p>
-<ul>
+<li><code>skill</code>: <code>name</code>, <code>description</code> (the startup-loaded text ― its weight *is* <code>startup_tokens</code>), <code>argument-hint</code>, <code>allowed-tools</code>. Body length feeds the on-demand cost. The description is read defensively: a plain or quoted scalar, or a block scalar folded from its indented continuation lines; a skill declaring none simply costs nothing at startup.</li>
+<li><code>rule</code>: <code>paths:</code> (the load condition) and, when present, <code>description:</code>. Presence of <code>paths:</code> sets the load mode to path-conditional; its absence means the rule is always loaded. <code>description:</code> is frequently absent on real rules ― read it defensively, do not rely on it.</li>
 <li><code>agent</code>: <code>name</code>, <code>description</code> (weighed like a skill&#x27;s), <code>tools</code>, <code>model</code>.</li>
 </ul>
-<p>Parsing is defensive: unknown frontmatter keys are ignored, missing optional</p>
-<p>keys tolerated. A surface the adapter cannot fully parse is still catalogued</p>
-<p>(with what it could read) rather than dropped ― an unparseable surface is itself</p>
-<p>worth surfacing.</p>
+<p>Parsing is defensive: unknown frontmatter keys are ignored, missing optional keys tolerated. A surface the adapter cannot fully parse is still catalogued (with what it could read) rather than dropped ― an unparseable surface is itself worth surfacing.</p>
 <h2>Identity and the join</h2>
-<p>Each surface has a stable <code>(kind, id)</code> ― e.g. <code>(skill, git-commit)</code>,</p>
-<p><code>(mcp_server, playwright)</code>, <code>(rule, spec-sync)</code>. The same identity is what</p>
-<p><code>events</code> carries in <code>surface_kind</code> / <code>surface_id</code>, so the catalog×usage join</p>
-<p>(<code>surfaces.md</code>) is a key match. The adapter is responsible for deriving the same</p>
-<p>id from both sides: the <code>skill</code> surface id from the directory/<code>name</code>, and the</p>
-<p>matching event id from the invoked skill name in the transcript.</p>
-<p>A surface can exist at both global and project scope under one <code>(kind, id)</code>. The</p>
-<p>catalog stores both rows (keyed with <code>scope</code>), but the join resolves to the</p>
-<p><strong>effective surface</strong> ― project shadows global, mirroring Claude Code&#x27;s own</p>
-<p>override ― so one event never matches two surface rows. The full contract is in</p>
-<p><code>storage.md</code> &quot;Surface identity, scope, and the effective join&quot;.</p>
+<p>Each surface has a stable <code>(kind, id)</code> ― e.g. <code>(skill, git-commit)</code>, <code>(mcp_server, playwright)</code>, <code>(rule, spec-sync)</code>. The same identity is what <code>events</code> carries in <code>surface_kind</code> / <code>surface_id</code>, so the catalog×usage join (<code>surfaces.md</code>) is a key match. The adapter is responsible for deriving the same id from both sides: the <code>skill</code> surface id from the directory/<code>name</code>, and the matching event id from the invoked skill name in the transcript.</p>
+<p>A surface can exist at both global and project scope under one <code>(kind, id)</code>. The catalog stores both rows (keyed with <code>scope</code>), but the join resolves to the <strong>effective surface</strong> ― project shadows global, mirroring Claude Code&#x27;s own override ― so one event never matches two surface rows. The full contract is in <code>storage.md</code> &quot;Surface identity, scope, and the effective join&quot;.</p>
 <h2>The tool&#x27;s own <code>config.toml</code> ― save integrity</h2>
-<p>This section is about saniwalens&#x27;s <strong>own</strong> config file (<code>config_file.rs</code>), not</p>
-<p>the analyzed surfaces above: the same save helpers serve the guided TUI and</p>
-<p><code>saniwalens web</code>, so their contract is pinned once, here (PBI</p>
-<p>2026-11-30-17).</p>
-<p><strong>Line endings.</strong> The line-based upsert preserves the file&#x27;s majority line</p>
-<p>ending and its trailing-newline presence: re-saving an unchanged value is</p>
-<p>byte-identical for a CRLF or newline-less config, not just an LF one. The</p>
-<p>documented boundary is a mixed file: it normalizes to its majority side, and a</p>
-<p>tie falls to LF (the tool&#x27;s own convention). Unchanged saves of uniform files</p>
-<p>are the byte-for-byte guarantee; a mixed file is normalized, never silently</p>
-<p>half-rewritten.</p>
-<p><strong>Permissions.</strong> The web save path (<code>write_config_file_atomically</code>) creates its</p>
-<p>sibling temp file exclusively (<code>create_new</code>) at <code>0600</code>, chmods it to the</p>
-<p>existing file&#x27;s mode before the rename, and never widens or narrows what the</p>
-<p>user had. A first creation ― no file yet to inherit from ― is fixed at <code>0600</code></p>
-<p>by convention. This matches every other private-write path (<code>src/cli/deliver.rs</code>,</p>
-<p>the apply backups); the adapter repeats the few lines rather than reach above</p>
-<p>its layer. The temp file&#x27;s exclusive creation also means a path pre-planted</p>
-<p>under the temp name fails the save instead of capturing the write.</p>
-<p><strong>Symlinks.</strong> A symlink sitting at the config path itself refuses the save</p>
-<p>with a message naming the next step (remove the link, keeping the real file,</p>
-<p>then save again, or edit by hand). The rename would otherwise replace the</p>
-<p>link with a plain file; a planted link must not capture the write. A</p>
-<p>symlinked *parent directory* is not refused: it is not the rename&#x27;s</p>
-<p>replacement target.</p>
-<p><strong>Concurrent saves.</strong> In-process saves serialize on one lock, so two</p>
-<p>overlapping saves never interleave their temp-write and rename. A save whose</p>
-<p>disk content differs from what this process last saved (or last observed while</p>
-<p>refusing) fails with an explicit conflict instead of silently dropping the</p>
-<p>other writer&#x27;s edit, and the refusal adopts the observed bytes as the new</p>
-<p>baseline: the caller&#x27;s retry, whose own fresh read includes the external</p>
-<p>change, merges and succeeds. The accepted gaps, both spec&#x27;d: a first save by</p>
-<p>this process has no baseline and cannot detect an edit that predates it, and</p>
-<p>an in-process save whose render was read before another in-process save&#x27;s</p>
-<p>write still wins (the web handler is the only in-process writer and re-reads</p>
-<p>per request). A file deleted since the last save is recreated, not refused:</p>
-<p>there is nothing on disk to clobber. Kill safety is unchanged (atomic rename</p>
-<p>until the end); power-loss guarantees (fsync) remain out of scope.</p>
+<p>This section is about saniwalens&#x27;s <strong>own</strong> config file (<code>config_file.rs</code>), not the analyzed surfaces above: the same save helpers serve the guided TUI and <code>saniwalens web</code>, so their contract is pinned once, here (PBI 2026-11-30-17).</p>
+<p><strong>Line endings.</strong> The line-based upsert preserves the file&#x27;s majority line ending and its trailing-newline presence: re-saving an unchanged value is byte-identical for a CRLF or newline-less config, not just an LF one. The documented boundary is a mixed file: it normalizes to its majority side, and a tie falls to LF (the tool&#x27;s own convention). Unchanged saves of uniform files are the byte-for-byte guarantee; a mixed file is normalized, never silently half-rewritten.</p>
+<p><strong>Permissions.</strong> The web save path (<code>write_config_file_atomically</code>) creates its sibling temp file exclusively (<code>create_new</code>) at <code>0600</code>, chmods it to the existing file&#x27;s mode before the rename, and never widens or narrows what the user had. A first creation ― no file yet to inherit from ― is fixed at <code>0600</code> by convention. This matches every other private-write path (<code>src/cli/deliver.rs</code>, the apply backups); the adapter repeats the few lines rather than reach above its layer. The temp file&#x27;s exclusive creation also means a path pre-planted under the temp name fails the save instead of capturing the write.</p>
+<p><strong>Symlinks.</strong> A symlink sitting at the config path itself refuses the save with a message naming the next step (remove the link, keeping the real file, then save again, or edit by hand). The rename would otherwise replace the link with a plain file; a planted link must not capture the write. A symlinked *parent directory* is not refused: it is not the rename&#x27;s replacement target.</p>
+<p><strong>Concurrent saves.</strong> In-process saves serialize on one lock, so two overlapping saves never interleave their temp-write and rename. A save whose disk content differs from what this process last saved (or last observed while refusing) fails with an explicit conflict instead of silently dropping the other writer&#x27;s edit, and the refusal adopts the observed bytes as the new baseline: the caller&#x27;s retry, whose own fresh read includes the external change, merges and succeeds. The accepted gaps, both spec&#x27;d: a first save by this process has no baseline and cannot detect an edit that predates it, and an in-process save whose render was read before another in-process save&#x27;s write still wins (the web handler is the only in-process writer and re-reads per request). A file deleted since the last save is recreated, not refused: there is nothing on disk to clobber. Kill safety is unchanged (atomic rename until the end); power-loss guarantees (fsync) remain out of scope.</p>
     <nav aria-label="Spec pages">
       <ul class="prev-next">
       <li><a rel="prev" href="./session-format-kilocode.html">← Session Format Specification ― kilocode</a></li>

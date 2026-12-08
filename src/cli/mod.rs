@@ -341,7 +341,8 @@ enum Command {
     },
     /// Interactive local Web dashboard (visual health check, overhead, and
     /// catalog x usage explorer). Binds strictly to 127.0.0.1.
-    /// In development: screens and options may change between releases.
+    /// End-of-life: no new features; critical fixes only. New work goes to
+    /// the CLI and the native GUI (`saniwalens-gui`).
     Web(crate::web::WebArgs),
     /// Apply reviewed briefing items non-interactively: the scriptable
     /// counterpart to the `tui` guide and the web `POST
