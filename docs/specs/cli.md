@@ -813,3 +813,40 @@ naming the guarantee, never the bundle.
 - **No leakage by construction.** The bundle carries no store path, no home
   directory, and no token-shaped string; the pin is a seeded store test in
   the export's own module using the export e2e's seed shapes.
+
+## `apply` / `rollback` ― scriptable briefing/guide edits
+
+`saniwalens apply` and `saniwalens rollback` (`cli/briefing.rs`) are the
+non-interactive, scriptable route to the briefing/guide edit workflow the
+`tui` guide walks through as a dialog and the web optimize workflow serves
+as `POST /api/optimize/apply` (plus `dry_run`) and `POST
+/api/optimize/rollback` (`web.md`). Items arrive as JSON through an argument
+or, when omitted, stdin (the `sql` contract), so a generated batch pipes
+straight in. Both commands take no period flags (`WHOLE_HISTORY` in
+`tests/cli_help_golden.rs`); both open the store read-only and never
+auto-refresh, so a mutation can never smuggle an ingest into a write.
+
+- **Same transaction.** `apply` runs `dry_run_apply` / `apply_selected` and
+  `rollback` runs `rollback_generation` (`web::optimize_transact`) over the
+  same allowlist roots the endpoints build (`global_root_for` plus the
+  store's session roots through `adopt_project_roots`) — never a second
+  spelling of the checks. Refusal wording is the endpoints' verbatim (see
+  `map_apply_error` / `map_rollback_error`), and success JSON mirrors the
+  endpoint bodies (`dry_run` / `would_apply`, `applied` + `generation`,
+  `restored` + `generation`); `tests/cli_briefing_edit.rs` pins both arms
+  end to end on synthetic fixtures.
+- **Safe by default.** Without `--yes` nothing is written: `apply` only
+  validates (the shared dry run, so a refusal can never surface only in
+  production) and `rollback` only lists the generation's entries (read
+  through the shared manifest parser). With `--yes`, `apply` writes through
+  a fresh backup generation first — printed on success, restorable with
+  `rollback --yes --generation <dir>` — and `rollback` refuses drifted
+  files unless `--confirm-external` says to restore over them, like the
+  endpoint's confirm flag. A path that is not a directory is refused before
+  the boundary check, and a generation outside the backups root is refused
+  like the endpoint's `403`, both without touching a target.
+- **Role split.** The `tui` guide stays the interactive route (it explains
+  each step and asks before writing); these two are its scriptable
+  counterpart for runs no dialog can attend. `optimize --apply` is a
+  different handoff (it opens the harness's own session on a headless plan)
+  and shares nothing with these but the backups root.

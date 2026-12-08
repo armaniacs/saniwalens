@@ -21,6 +21,7 @@ use crate::session_env::{
 };
 use crate::store::{OpenMode, Store};
 
+pub(crate) mod briefing;
 pub(crate) mod cleanup;
 pub(crate) mod config;
 pub(crate) mod deliver;
@@ -342,6 +343,54 @@ enum Command {
     /// catalog x usage explorer). Binds strictly to 127.0.0.1.
     /// In development: screens and options may change between releases.
     Web(crate::web::WebArgs),
+    /// Apply reviewed briefing items non-interactively: the scriptable
+    /// counterpart to the `tui` guide and the web `POST
+    /// /api/optimize/apply` endpoint, running its very same transaction.
+    /// Items arrive as JSON (an argument, or stdin when omitted). Without
+    /// `--yes` this only validates and writes nothing; with `--yes` it
+    /// writes through a backup generation `rollback` restores.
+    /// See `docs/specs/cli.md`.
+    Apply {
+        /// The items to apply as JSON, e.g. `{"items": [{"path": ...,
+        /// "expected_sha256": ..., "new_body": ...}]}`. If omitted, the
+        /// JSON is read from stdin.
+        items: Option<String>,
+        /// Actually write the targets. Without it the command only
+        /// validates (dry run): no generation, no writes.
+        #[arg(long)]
+        yes: bool,
+        /// Output format: table | markdown | json.
+        #[command(flatten)]
+        format: FormatArgs,
+        /// Store path (default: $XDG_STATE_HOME/saniwalens/saniwalens.db).
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// Restore a backup generation `apply --yes` left behind: the
+    /// scriptable counterpart to the web `POST /api/optimize/rollback`
+    /// endpoint, running its very same transaction. Without `--yes` this
+    /// only lists what the generation would restore.
+    /// See `docs/specs/cli.md`.
+    Rollback {
+        /// The backup generation directory to restore (printed by
+        /// `apply --yes`).
+        #[arg(long)]
+        generation: String,
+        /// Restore even when a file changed since the apply, discarding
+        /// those later bytes.
+        #[arg(long)]
+        confirm_external: bool,
+        /// Actually restore. Without it the command only lists the
+        /// generation's entries: no writes.
+        #[arg(long)]
+        yes: bool,
+        /// Output format: table | markdown | json.
+        #[command(flatten)]
+        format: FormatArgs,
+        /// Store path (default: $XDG_STATE_HOME/saniwalens/saniwalens.db).
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
 }
 
 pub fn run() -> Result<()> {
@@ -619,6 +668,46 @@ pub fn run() -> Result<()> {
             }
             let entry = views::guide::Entry::preset(cli.harness, cli.profile, cli.language);
             views::guide::run_guide_entry(entry)
+        }
+        Command::Apply {
+            items,
+            yes,
+            format,
+            db,
+        } => {
+            let fmt = parse_format(format.as_deref())?;
+            briefing::run_apply(
+                briefing::EditCtx {
+                    harness: &harness,
+                    db,
+                    config_db: config_db.as_deref(),
+                    env: &env,
+                    format: fmt,
+                },
+                items,
+                yes,
+            )
+        }
+        Command::Rollback {
+            generation,
+            confirm_external,
+            yes,
+            format,
+            db,
+        } => {
+            let fmt = parse_format(format.as_deref())?;
+            briefing::run_rollback(
+                briefing::EditCtx {
+                    harness: &harness,
+                    db,
+                    config_db: config_db.as_deref(),
+                    env: &env,
+                    format: fmt,
+                },
+                &generation,
+                confirm_external,
+                yes,
+            )
         }
         Command::Web(args) => crate::web::run_web(
             args,
