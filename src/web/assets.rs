@@ -741,8 +741,10 @@ mod tests {
                 .collect(),
         ));
         // trend.dir_: the Direction wire values the template interpolates.
-        // `unavailable` never reaches the template — export.js special-cases
-        // it to the literal `trend.dir_na`, which the literal scan covers.
+        // `unavailable` never reaches the template — the chart renderer
+        // maps it to the literal `trend.dir_na` (the snapshot exporter that
+        // used to do the same retired with PBI 14), which the literal scan
+        // covers.
         families.push((
             "trend.dir_",
             [Direction::Up, Direction::Down, Direction::Same]

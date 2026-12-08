@@ -804,14 +804,15 @@ naming the guarantee, never the bundle.
 - **Same builders.** Every view is assembled through the builder the web
   endpoint serves (`cli/views/*`), whole-history and whole-store — never a
   second query path paraphrasing the first.
-- **Same policy.** Scrubbing ports the snapshot's two lists
-  (`src/web/assets/export.js`): `redact()` (credentials, loopback endpoints,
-  absolute URLs) and `shareableProjectName()` (no home hierarchy in project
+- **Same policy.** Scrubbing owns the snapshot's two rules outright
+  (`cli/export.rs`, the only copy since PBI 14 retired the web snapshot
+  exporter): `redact_export_str` (credentials, loopback endpoints,
+  absolute URLs) and `shareable_project_name` (no home hierarchy in project
   strings). Known locations (home, store path) scrub first for exact hits,
   then project shapes collapse like the snapshot's emit points, then leftover
   substrings, then secrets. Over-scrubbing prose is the accepted side; the
-  one deliberate difference from the JS (a hex run glued to a word character
-  still scrubs) is documented at the function.
+  one deliberate hardening over the retired JS (a hex run glued to a word
+  character still scrubs) is documented at the function.
 - **No leakage by construction.** The bundle carries no store path, no home
   directory, and no token-shaped string; the pin is a seeded store test in
   the export's own module using the export e2e's seed shapes.

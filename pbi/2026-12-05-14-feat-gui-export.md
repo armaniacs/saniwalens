@@ -43,15 +43,50 @@ Scenario: 対応する web 経路が消える
 
 ## 受け入れ基準
 
-- [ ] export の IPC と UI（保存先指定＋実行＋結果通知）がある。実体は
+- [x] export の IPC と UI（保存先指定＋実行＋結果通知）がある。実体は
   PBI 11 と同一の lib 経路（複製なし）
-- [ ] 保存先指定にネイティブダイアログを使う場合、capability は
+  - 証拠: `save_export_bundle` IPC（`gui/src-tauri/src/lib.rs`、
+    `cli::export::build_export_bundle` を呼ぶのみ。`mod export` と同関数
+    を `pub` 化して GUI クレートから再利用、shell 予算は 1240 維持で
+    tripwire 緑）＋ Export レールボタン＋結果通知
+    （`gui/dist/app.js` の `onExportClick`）。単体 3 件＋smoke 269 件緑
+- [x] 保存先指定にネイティブダイアログを使う場合、capability は
   必要最小限（`dialog:allow-save` 等の追加は理由付き。deny 通過）
-- [ ] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+  - 証拠: `capabilities/default.json` に `dialog:allow-save` を追加
+    （save のみ。message/ask/confirm は未配線のまま）。
+    `cargo deny check` exit 0（依存変更なし）
+- [x] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
+  - 証拠: `gui-parity`＋smoke 対称検査緑。`gui` ファミリ 227→231
+    （追加のみで下限 227 は据置）。web 側 `DICTIONARIES` 505→494
+    （RED `DICTIONARIES 495 < 505` を記録。snapshot 10 キー＋
+    snapshot 専用の `models.col_model` 1 キーの削除に合わせた引下げ）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` / `cargo deny check` が全て緑（証拠: 実行結果）
-- [ ] web の export 経路の削除（API＋資産＋e2e 該当部。共有部は残す）
-- [ ] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: workspace 全緑（後述の既存失敗 1 件を除く）、e2e-gui 8/8、
+    node --check OK、bash -n OK、web-check 緑、deny exit 0、
+    `cargo fmt --check` clean。
+    既存失敗: `no_harvested_transcripts_or_databases_in_tree` が
+    `scratch/e2e/store.db`（2026-10-31）と
+    `.vulnhunter-fix/tier_judgment.jsonl`（2026-11-16）に反応。
+    いずれも本 PBI 以前の残骸で、本差分は触れていない
+    （`git status`＋mtime で確認。PBI 15 が記録した既存失敗と同一）
+- [x] web の export 経路の削除（API＋資産＋e2e 該当部。共有部は残す）
+  - 証拠: サーバ API 経路なし（snapshot は純クライアント生成だったため
+    削除対象なし）。資産: `buildHtmlSnapshot`/`snapshotFileName`/
+    `redact`/`shareableProjectName` 等の snapshot 専用部を `export.js`
+    から除去（共有の `buildCsv`/`buildJson`/`downloadText` は SQL
+    ダウンロード用に残置）、`app.js` の `exportSnapshot`/`SNAPSHOT_KEYS`/
+    `onExport`、`views.js` の export ボタン、i18n 11 キー×2 言語を削除、
+    `web_asset_contracts` の snapshot pin を retired 記録へ置換。
+    e2e: `10-export-redaction.spec.ts` を削除（`git rm`）。
+    共有部は残置: SQL の CSV/JSON ダウンロード経路一式
+- [x] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: gui.md に IPC API (export) 節＋Roadmap PBI 14＋dialog 権限文言＋
+    web-only 文言修正＋floor 231。web.md は Export 節を retired 記録へ
+    書換。cli.md は policy 参照先を Rust 単一化へ更新（`export.rs`
+    モジュール文も同様）。README.md/ja に Export 1 段落ずつ。
+    `site/` は `pages-build.py` 再生成を同梱（PBI 15 未取込の config
+    編 regen を含む）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -105,8 +140,28 @@ grep -rn "save" gui/src-tauri/ --include="*.rs" | head     # save 未実装の�
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` / `cargo deny check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
+  - GUI 保存: `export_bundle_file_matches_the_cli_bundle_value_exactly`
+    （GUI 経由の保存ファイルが CLI builder 値と厳密一致。
+    redacted/meta/無漏洩も同梱）＋
+    `export_bundle_refuses_an_empty_destination_before_touching_the_store` /
+    `export_bundle_without_a_store_fails_instead_of_inventing_rows`
+    （空保存先・未解析の拒否）。キャンセル不変: smoke が
+    `coerceDialogSelection` 経由の早期 return を pin（root picker と同型）。
+    web 経路削除: `10-export-redaction.spec.ts` 削除＋workspace 全緑
+    （削除のコンパイル級担保）。実窓の目視は e2e-gui.sh の方針通り省略
+    （privacy 規則）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` / `cargo deny check` が全て緑
+  - 証拠は受入基準 4 箱目と同じ（既存失敗 1 件の注記つき）
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+  - 自己レビュー実施: 差分全走査。共有 helper の振る舞い変更なし
+    （`emit_json` 形状＝`to_string_pretty` を GUI も採用し CLI stdout と
+    同値、`dataTable`/`el` 非改変）。`plugin:dialog|save` の引数形状を
+    `{ options }` に修正（guest-js 実装で確認。open と同型）。
+    web 側の死に参照なし（`snapshot.`/`export.` キー全除去を grep 確認、
+    `models.col_model` の連れ dead key も除去）。`gen/schemas/` 不干渉
+- [x] グリーン後のリファクタリング完了
+  - `mod export` の可視化を 1 行化し shell 予算 tripwire（1240）を
+    維持、`mapExportError` をキー返却の純粋関数に保ち呼び出し側で `t()`。
+    以後の抽出に値する重複なし
+- [x] README（両言語）と spec gui.md の同期済み

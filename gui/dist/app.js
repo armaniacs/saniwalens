@@ -249,6 +249,10 @@ const DICTIONARIES = {
     "cleanup.removed": "Removed",
     "cleanup.kept": "Kept",
     "cleanup.skipped": "Skipped",
+    "export.open": "Export...",
+    "export.saved": "Saved bundle to {path}",
+    "export.saveFailed": "Could not save bundle",
+    "export.noStore": "Nothing to export yet. Run Analyze first.",
     "head.size": "Size",
     "head.modified": "Modified",
   },
@@ -479,6 +483,10 @@ const DICTIONARIES = {
     "cleanup.removed": "削除済み",
     "cleanup.kept": "保持",
     "cleanup.skipped": "スキップ",
+    "export.open": "書き出す...",
+    "export.saved": "バンドルを {path} に保存しました",
+    "export.saveFailed": "バンドルを保存できませんでした",
+    "export.noStore": "書き出すものがありません。先に解析してください。",
     "head.size": "サイズ",
     "head.modified": "更新日時",
   },
@@ -746,6 +754,7 @@ function setLang(next) {
   applyStaticI18n();
   renderStoreStatus();
   renderRoot();
+  renderExportNotice();
 }
 
 function initHarnessSelect(meta) {
@@ -2560,6 +2569,105 @@ async function onCleanupSweepClick() {
   }
 }
 
+// --- export (PBI 14) -----------------------------------------------------------
+//
+// Rail導線 into the redacted bundle download. The window only picks the
+// destination through the native save dialog and passes it to the
+// save_export_bundle IPC; the bundle value itself is the PBI-11 CLI
+// builder's, so the two surfaces can never drift. Like the root picker,
+// cancel (null) leaves every bit of state untouched.
+
+// The last destination a bundle was saved to, re-rendered on a language
+// switch; null paints the notice hidden.
+let lastExportPath = null;
+
+// The default bundle file name, mirroring the retired web snapshot naming
+// (harness + date) with the JSON bundle suffix. Pure so the smoke pins it.
+function exportBundleFileName(harness, date = new Date()) {
+  const safe = String(harness || "claude").replace(/[^a-z0-9_-]/gi, "-");
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return "saniwalens-" + safe + "-" + y + "-" + m + "-" + d + ".json";
+}
+
+// Route a backend export refusal into dictionary copy. The backend
+// prefixes every export refusal with "save export: " (lib.rs); only the
+// missing-store refusal has a notice — anything else (an unwritable
+// destination, an I/O failure) shows verbatim through textContent, so the
+// actual path stays visible. Pure so the smoke pins the routing.
+function mapExportError(message) {
+  const text = typeof message === "string" ? message : String(message);
+  if (text.includes("no analyzed store for harness")) {
+    return "export.noStore";
+  }
+  return null;
+}
+
+function setExportNotice(message) {
+  if (!dom.exportNotice) return;
+  dom.exportNotice.textContent = message === null || message === undefined ? "" : String(message);
+  dom.exportNotice.hidden = message === null || message === undefined || message === "";
+}
+
+function renderExportNotice() {
+  if (lastExportPath === null) {
+    setExportNotice(null);
+  } else {
+    setExportNotice(t("export.saved", { path: lastExportPath }));
+  }
+}
+
+// The save dialog: the dialog plugin's `save` through the window bridge,
+// falling back to the same plugin command by name (both covered by the one
+// dialog:allow-save grant). Cancel resolves to null and leaves every bit of
+// export state untouched.
+async function openExportSaveDialog() {
+  const options = {
+    defaultPath: exportBundleFileName(lastMeta && lastMeta.harness),
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  };
+  const dialog = bridge.dialog;
+  if (dialog && typeof dialog.save === "function") {
+    return dialog.save(options);
+  }
+  return invoke("plugin:dialog|save", { options });
+}
+
+// The one export path: without an analyzed store there is nothing to share,
+// so the button guides to Analyze; otherwise the picked destination rides
+// save_export_bundle and the notice names where the bundle landed.
+async function onExportClick() {
+  if (!lastMeta || !lastMeta.storeExists) {
+    showErrorPanel(t("export.noStore"));
+    return;
+  }
+  let selection;
+  try {
+    selection = await openExportSaveDialog();
+  } catch (err) {
+    showErrorPanel(errorText(err));
+    return;
+  }
+  // Cancel (null) is not a choice: state stays exactly as it was.
+  const picked = coerceDialogSelection(selection);
+  if (picked === null) return;
+  hideErrorPanel();
+  setExportNotice(null);
+  try {
+    const outcome = await invoke("save_export_bundle", {
+      harness: (lastMeta && lastMeta.harness) || undefined,
+      path: picked,
+    });
+    lastExportPath = outcome.path;
+    renderExportNotice();
+  } catch (err) {
+    const message = err && err.message !== undefined ? err.message : String(err);
+    const key = mapExportError(message);
+    showErrorPanel(key ? t(key) : message || t("export.saveFailed"));
+  }
+}
+
 // --- actions ------------------------------------------------------------------
 
 async function onAnalyzeClick() {
@@ -2695,6 +2803,7 @@ function bindEvents() {
   dom.cleanupBackButton.addEventListener("click", returnToViews);
   dom.cleanupRefreshButton.addEventListener("click", loadCleanup);
   dom.cleanupSweepButton.addEventListener("click", onCleanupSweepClick);
+  dom.exportOpenButton.addEventListener("click", onExportClick);
   dom.optimizeBackButton.addEventListener("click", returnToViews);
   dom.optimizePlanButton.addEventListener("click", onOptimizePlanClick);
   dom.optimizeApplyButton.addEventListener("click", onOptimizeApplyClick);
@@ -2778,6 +2887,8 @@ async function boot() {
   dom.cleanupPlans = byId("cleanup-plans");
   dom.cleanupBackups = byId("cleanup-backups");
   dom.cleanupResult = byId("cleanup-result");
+  dom.exportOpenButton = byId("export-open-button");
+  dom.exportNotice = byId("export-notice");
   dom.errorPanel = byId("error-panel");
   dom.errorMessage = byId("error-message");
   dom.emptyPanel = byId("empty-panel");

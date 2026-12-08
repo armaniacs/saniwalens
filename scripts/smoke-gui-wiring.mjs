@@ -966,6 +966,110 @@ check(
   "only the shared refusal wording routes, got " + JSON.stringify([mapConfigError("save config: boom")]),
 );
 
+// (17) PBI 14 export wiring: the rail導線 into the redacted bundle
+// download. The window only picks the destination through the native save
+// dialog (dialog:allow-save) and passes it to save_export_bundle; the bundle
+// value itself is the PBI-11 CLI builder's, so cancel must leave every bit
+// of state untouched and refusals classify into dictionary copy.
+for (const id of ["export-open-button", "export-notice"]) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    "no id=\"" + id + '" in index.html',
+  );
+}
+check(
+  "export button carries the dictionary label",
+  /id="export-open-button"[^>]*data-i18n="export\.open"/.test(html),
+  "the export button must render through data-i18n, never a hardcoded label",
+);
+check(
+  "export notice starts hidden ([hidden] contract)",
+  /id="export-notice"[^>]*hidden/.test(html),
+  "the export notice must hide until a bundle lands",
+);
+const EXPORT_DICT_KEYS = [
+  "export.open",
+  "export.saved",
+  "export.saveFailed",
+  "export.noStore",
+];
+for (const key of EXPORT_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "export runs through save_export_bundle with the picked path",
+  js.includes('"save_export_bundle"') && js.includes("path: picked"),
+  "no save_export_bundle invoke carrying the dialog destination",
+);
+check(
+  "export reaches the dialog save path",
+  js.includes("dialog.save") && js.includes("plugin:dialog|save"),
+  "neither the bridge dialog.save nor the plugin:dialog|save fallback",
+);
+check(
+  "save dialog suggests the harness-dated bundle name",
+  js.includes("exportBundleFileName(lastMeta"),
+  "the save dialog must open on the default bundle file name",
+);
+check(
+  "save dialog passes options through the plugin command shape",
+  js.includes('"plugin:dialog|save", { options }'),
+  "the save fallback must wrap args as { options } like the open one",
+);
+check(
+  "export without a store guides to Analyze, never to the dialog",
+  js.includes("!lastMeta.storeExists") && js.includes('t("export.noStore")'),
+  "a missing store must refuse before the save dialog opens",
+);
+check(
+  "save cancel leaves export state untouched",
+  /const picked = coerceDialogSelection\(selection\);\s*\n\s*if \(picked === null\) return;/.test(js),
+  "cancel must return before the IPC, exactly like the root picker",
+);
+check(
+  "export notice re-renders on a language switch",
+  js.includes("renderExportNotice()") && js.includes("setLang"),
+  "the saved-path notice must follow the live language",
+);
+
+// The default file name and the refusal classifier, executed through the
+// same extractor: harness + date shape, missing-store routing, verbatim
+// fallback for I/O failures (the path stays visible).
+const exportBundleFileName = loadPure("exportBundleFileName");
+check(
+  "bundle file names the harness and the date with a json suffix",
+  exportBundleFileName("opencode", new Date(2026, 11, 8)) === "saniwalens-opencode-2026-12-08.json",
+  "got " + JSON.stringify(exportBundleFileName("opencode", new Date(2026, 11, 8))),
+);
+check(
+  "bundle file name falls back to the default harness",
+  exportBundleFileName(null, new Date(2026, 0, 2)) === "saniwalens-claude-2026-01-02.json" &&
+    exportBundleFileName("", new Date(2026, 0, 2)) === "saniwalens-claude-2026-01-02.json",
+  "got " + JSON.stringify(exportBundleFileName(null, new Date(2026, 0, 2))),
+);
+check(
+  "bundle file name sanitizes harness metacharacters",
+  exportBundleFileName("a/b?c", new Date(2026, 5, 1)) === "saniwalens-a-b-c-2026-06-01.json",
+  "got " + JSON.stringify(exportBundleFileName("a/b?c", new Date(2026, 5, 1))),
+);
+const mapExportError = loadPure("mapExportError");
+check(
+  "missing store refusal maps to export.noStore",
+  mapExportError("save export: no analyzed store for harness 'claude'") === "export.noStore",
+  "got " + JSON.stringify(mapExportError("save export: no analyzed store")),
+);
+check(
+  "destination failures pass through unmapped (the path stays visible)",
+  mapExportError("save export: permission denied (os error 13)") === null &&
+    mapExportError("save export: path is empty") === null,
+  "only the missing-store wording routes, got " + JSON.stringify(mapExportError("save export: boom")),
+);
+
 for (const line of passes) console.log(line);
 if (failures.length > 0) {
   for (const line of failures) console.error(line);

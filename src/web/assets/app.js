@@ -29,7 +29,7 @@ import {
   runSqlQuery,
 } from "/assets/api.js";
 import { lostAllBriefingHeadings } from "/assets/briefing-diff.js";
-import { buildCsv, buildHtmlSnapshot, buildJson, downloadText, snapshotFileName } from "/assets/export.js";
+import { buildCsv, buildJson, downloadText } from "/assets/export.js";
 import { failureCopy, t } from "/assets/i18n.js";
 import {
   fetchPlanResult,
@@ -64,7 +64,6 @@ const state = {
   usageMetric: "count",
   sessionSort: "tokens",
   navFocus: null,
-  exporting: false,
   sql: {
     query: "",
     limit: 200,
@@ -594,7 +593,6 @@ const TAB_KEYS = {
   sql: ["sqlSchema"],
   optimize: [],
 };
-const SNAPSHOT_KEYS = ["trend", "failures", "stuck", "usage", "models", "sessions", "prompts"];
 
 function fetchTabKey(key, signal) {
   const f = state.filter;
@@ -666,58 +664,6 @@ function invalidateAndReload(keys) {
 
 function todayStamp() {
   return new Date().toISOString().slice(0, 10);
-}
-
-async function exportSnapshot() {
-  const seq = requestSeq;
-  const snapMeta = state.meta;
-  const snapFilter = { ...state.filter };
-  const snapLang = state.lang;
-  const snapshotViews = {
-    doctor: state.doctor,
-    overhead: state.overhead,
-    waste: state.waste,
-    inventory: state.inventory,
-  };
-  const missing = [];
-  for (const k of SNAPSHOT_KEYS) {
-    if (state.tabData[k] !== undefined) {
-      snapshotViews[k] = state.tabData[k];
-    } else {
-      missing.push(k);
-    }
-  }
-  state.exporting = true;
-  rerender();
-  try {
-    const settled = await Promise.all(
-      missing.map((k) =>
-        fetchTabKey(k, undefined).then(
-          (data) => ({ key: k, ok: true, data }),
-          () => ({ key: k, ok: false, data: null }),
-        ),
-      ),
-    );
-    for (const { key, ok, data } of settled) {
-      if (ok && data !== null && data !== undefined) {
-        snapshotViews[key] = data;
-        if (seq === requestSeq) {
-          state.tabData[key] = data;
-        }
-      }
-    }
-    const html = buildHtmlSnapshot({
-      meta: snapMeta,
-      views: snapshotViews,
-      filter: snapFilter,
-      lang: snapLang,
-    });
-    downloadText(snapshotFileName(snapFilter.harness), html, "text/html;charset=utf-8");
-  } catch (err) {
-    state.errorMsg = err && err.message ? err.message : String(err);
-  }
-  state.exporting = false;
-  rerender();
 }
 
 async function runSql(text) {
@@ -1165,9 +1111,6 @@ const actions = {
     } else {
       downloadText(`${stamp}.json`, buildJson(res.columns, res.rows), "application/json;charset=utf-8");
     }
-  },
-  onExport() {
-    exportSnapshot();
   },
   onOptimizeOpen(ctx) {
     const scope = (ctx && ctx.scope) || (state.filter && state.filter.scope) || "";

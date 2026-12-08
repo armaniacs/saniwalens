@@ -169,6 +169,12 @@ The SQL panel issues read-only queries through the same bounds the CLI shares (`
 | `get_config` | `() -> ConfigPayload` | The live `config.toml` plus the resolved effective defaults through the shared `read_config_data` the CLI serves (`ConfigUpdate`/`validate_config_update`/`apply_config_update`/`read_config_data` are `pub` for this). Read-only: allowed under `--frozen`, like the retired web `GET`. |
 | `save_config` | `(default_harness?, language?, profiles?) -> ConfigPayload` | Validates first (the CLI's values-before-location order) then persists through the shared `apply_config_update` — same refusal wording, same line-preserving upsert — and re-reads. Absent and blank args alike leave the file alone. Refuses while `frozen`, mirroring the retired web `POST`'s 409. |
 
+### IPC API (export, PBI 14)
+
+| Command | Signature (shape) | Notes |
+| --- | --- | --- |
+| `save_export_bundle` | `(harness?, path?) -> ExportBundlePayload` | Writes the PBI-11 redacted shareable bundle to the window-chosen file as the same pretty JSON `saniwalens export --format json` prints — one builder (`cli::export::build_export_bundle`, `pub` for this), two surfaces. The window picks the destination through the native save dialog (`dialog:allow-save`); cancel never reaches the IPC. Read-only throughout (a missing store refuses instead of materializing), so allowed under `--frozen`, like the retired web snapshot this replaces. |
+
 ## Frontend Contract (`gui/dist/`)
 
 Zero-build, ES modules, talking to Tauri v2's global bridge
@@ -211,8 +217,10 @@ Zero-build, ES modules, talking to Tauri v2's global bridge
 Native drag-and-drop and file dialogs were **not** in Slice 1 (see the
 roadmap); `tauri-plugin-dialog` was deliberately not a dependency yet, which
 kept the deny-checked graph smaller. Slice 3a adds exactly the one dialog
-command the root picker needs (`dialog:allow-open`, folder `open` only —
-save/message stay unwired) plus the window-level `tauri://drag-drop` path.
+command the root picker needs (`dialog:allow-open`, folder `open` only);
+PBI 14 adds exactly the one the export download needs (`dialog:allow-save`,
+file `save` only) — message/ask/confirm stay unwired — plus the
+window-level `tauri://drag-drop` path.
 - **Optimize workflow** (Slice 3b): a rail `Optimize...` button opens the
   plan → review flow in a `[hidden]` panel — directives textarea, `Run plan`
   through `run_optimize_plan` (harness/scope ride the shared rail controls),
@@ -270,11 +278,12 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
 - **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
   Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
   configured silently.
-- **Deliberately web-only**: CSV/JSON/HTML export (web Slices 2-3) stays
-  web-only with no GUI roadmap entry; revisit only if the owner explicitly
-  asks. (The config.toml editor has been ported to the GUI per IPC API
-  (config editor, PBI 15), and the read-only SQL explorer per IPC API
-  (SQL panel); `web.md` is EOL/frozen.)
+- **Deliberately web-only**: the SQL-result CSV/JSON downloads (web Slice 2)
+  stay web-only with no GUI roadmap entry; revisit only if the owner
+  explicitly asks. (The read-only SQL explorer, the config.toml editor, and
+  — per IPC API (export, PBI 14) — the redacted shareable bundle have been
+  ported to the GUI; the web's settings editor and HTML snapshot retired in
+  the same changes. `web.md` is EOL/frozen.)
 
 ## Roadmap
 
@@ -296,8 +305,8 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
   picked root owned by the window and the backend stateless. The en/ja
   dictionary holds 144 keys per language at landing with key symmetry
   enforced by the web-check gate (plus a boot-time console check); the
-  CP932 gate's `gui` family floor has since moved with the copy (227 after
-  the PBI 15 config editor).
+  CP932 gate's `gui` family floor has since moved with the copy (231 after
+  the PBI 14 export rail).
 - **Slice 3b (landed)**: the optimize workflow (plan preview → inline
   confirm → apply with per-generation backups, plus the cleanup screen for
   saved plans and backups), wired through the four change IPC
@@ -313,5 +322,13 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
   en/ja dictionary copy while the form and its draft survive in a panel
   notice. The web's config route, settings panel, and config e2e retired
   in the same change.
+- **PBI 14 (landed)**: the redacted bundle export as a thirteenth rail
+  control, wired through one export IPC (`save_export_bundle`) reusing the
+  PBI-11 shared builder (the file is the CLI's own pretty-JSON value, so
+  the two surfaces can never drift). The window picks the destination
+  through the native save dialog (`dialog:allow-save`); cancel leaves all
+  state untouched and a missing store guides to Analyze. The web's HTML
+  snapshot builder, its redaction policy, the dashboard export button, and
+  the export e2e retired in the same change.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).

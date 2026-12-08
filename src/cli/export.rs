@@ -1,13 +1,11 @@
 //! Read the store and emit a shareable redacted bundle (`docs/specs/cli.md`).
 //!
-//! The web snapshot (`src/web/assets/export.js`) embeds the typed view
-//! payloads after scrubbing them: `redact()` strips credentials, loopback
-//! endpoints, and absolute URLs, while `shareableProjectName()` takes the
-//! home hierarchy out of project strings. This command assembles the same
-//! payloads through the same builders the web endpoints use and scrubs them
-//! with the same policy ported here — the JS stays the policy reference
-//! until PBI 17 deletes it, and this module carries the policy forward, so
-//! the two never duplicate it long-term.
+//! The retired web snapshot (PBI 14) embedded the typed view payloads after
+//! scrubbing them; this command assembles the same payloads through the same
+//! builders the web endpoints use and scrubs them with the policy it owns
+//! outright since that retirement — `redact_export_str` and
+//! `shareable_project_name` below are the single copy, shared by the CLI
+//! and the GUI's `save_export_bundle` IPC alike.
 //!
 //! Three scrub layers, safest first: known locations (home, store path — the
 //! `failure::redact_paths` policy the failures endpoint already applies
@@ -36,11 +34,11 @@ use super::{Align, Format, TableSpec, emit_json};
 const BUNDLE_VIEWS: [&str; 5] = ["sessions", "overhead", "waste", "inventory", "failures"];
 
 /// Strip anything that could leak a credential or a loopback endpoint: the
-/// `REDACTIONS` policy of the web snapshot, ported literally and in order.
-/// The long-hex arm differs deliberately: the JS relies on regex backtracking
-/// that fails to match a hex run glued to a word character (a silent leak),
-/// while this port redacts any standalone run of 32 or more hex digits —
-/// strictly more scrubbing, never less.
+/// retired web snapshot's `REDACTIONS` policy, ported literally and in
+/// order. The long-hex arm differs deliberately from that JS: its regex
+/// backtracking failed to match a hex run glued to a word character (a
+/// silent leak), while this port redacts any standalone run of 32 or more
+/// hex digits — strictly more scrubbing, never less.
 pub(crate) fn redact_export_str(value: &str) -> String {
     let scrubbed = redact_urls(value);
     let scrubbed = redact_exchange(&scrubbed);
@@ -75,7 +73,7 @@ fn redact_exchange(value: &str) -> String {
     out
 }
 
-/// The share-safe form of a project name: the snapshot's
+/// The share-safe form of a project name: the retired snapshot's
 /// `shareableProjectName`, ported literally. Concrete paths collapse to their
 /// final segment; home-folded slugs lose only their home prefix, because
 /// dashes double as in-name characters.
@@ -304,7 +302,10 @@ fn scrub_bundle_value(
 /// Assemble the bundle: every view through its web-endpoint builder, scrubbed
 /// whole. The store opens read-only with no refresh — the caller analyzes
 /// first, like every other read command.
-pub(crate) fn build_export_bundle(
+///
+/// `pub` so the GUI's `save_export_bundle` IPC writes the same value the
+/// CLI prints (`docs/specs/gui.md` seam table): one builder, two surfaces.
+pub fn build_export_bundle(
     sess: &Session,
     harness: &Harness,
     env: &SessionEnv,

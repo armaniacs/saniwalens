@@ -95,6 +95,10 @@ Config タブはツール自身の `config.toml`（既定のハーネス・表�
 プロファイル）を `saniwalens config --set` と同じ検証経路で編集します。
 不正な値は同じ文言で拒否され、保存してもコメントや未知のキーは保持されます。
 
+書き出しボタンは redaction 済みの共有バンドルを、保存ダイアログで選んだ
+場所に書き込みます。`saniwalens export --format json` と同じ内容なので、
+CLI とウィンドウのバンドルは常に一致します。
+
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS に
 合ったアーカイブを展開してください。macOS は
 `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip`、Windows は
