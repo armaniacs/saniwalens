@@ -812,13 +812,29 @@ inventory, failures) as one redacted JSON bundle (`cli/export.rs`), for
 sharing and for CI. It needs no refresh: the store opens read-only, so the
 caller analyzes first, like every other read command. `--format` is the
 shared `table | markdown | json`; the JSON machine contract is the bundle
-itself (`meta` with the harness, the view names, and `redacted: true`, plus
-`views` with the five typed payloads). The table form is a short summary
-naming the guarantee, never the bundle.
+itself (`meta` with the contract version, the harness, the view names, and
+`redacted: true`, plus `views` with the five typed payloads). The table form
+is a short summary naming the guarantee (including the version), never the
+bundle.
 
+- **Stable contract.** The bundle's export contract version `1` rides in
+  `meta.version` (integer; `EXPORT_CONTRACT_VERSION` in `cli/export.rs` is the
+  single source). `meta` carries exactly `version`, `harness`, `views`, and
+  `redacted` (extra keys may be added later); `views` carries exactly the five
+  payloads above, each assembled through its web-endpoint builder. Consumers
+  (the AI advisor, external tools) must ignore fields they do not know, so an
+  additive change keeps old readers working. A breaking change — renaming or
+  removing a contracted field, changing a type — bumps `meta.version` instead,
+  and a build refuses a bundle newer than the version it knows with an error
+  pointing here (`parse_export_version`). The pin is `tests/export_contract.rs`:
+  it fails on a renamed or removed field, and it requires this paragraph to
+  name the current version, so a bump without a spec update fails like a
+  missing test.
 - **Same builders.** Every view is assembled through the builder the web
   endpoint serves (`cli/views/*`), whole-history and whole-store — never a
-  second query path paraphrasing the first.
+  second query path paraphrasing the first. The desktop GUI's
+  `save_export_bundle` IPC writes the same builder's value (`gui.md`), so the
+  CLI and the GUI cannot fork a second derivation.
 - **Same policy.** Scrubbing owns the snapshot's two rules outright
   (`cli/export.rs`, the only copy since PBI 14 retired the web snapshot
   exporter): `redact_export_str` (credentials, loopback endpoints,
