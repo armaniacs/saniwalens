@@ -245,6 +245,26 @@ group/other bits warns the same way. The posture is "warn, never silently
 inherit": the tool does not refuse to run (that would break the legitimate
 cross-user case above), but the privacy degradation is always visible.
 
+## Export redaction policy
+
+The store file above is owner-only, but owner-only is not shareable: project
+paths, error excerpts, and tool output inside still identify the user. The
+`export` bundle (`cli.md`) is therefore the only shareable form of the store,
+and its scrubbing is owned outright by `cli/export.rs` — the single copy
+since the web snapshot exporter retired, shared by the CLI and the GUI's
+`save_export_bundle` IPC alike, so no second derivation can drift.
+
+Three scrub layers, safest first: known locations (the bare home directory
+and the store path become `[home]` / `[store]`), project shapes (concrete
+paths collapse to their final segment, home-folded slugs lose only their
+home prefix), and secrets (absolute URLs, `#exchange=` tails, the
+`saniwalens` token header, loopback hosts, and standalone 32+ hex runs become
+`[redacted]`). Scrubbing walks every string in the assembled views while
+numbers, booleans, and nulls pass through untouched, so metrics stay numeric
+and no emit point is missed. Over-scrubbing prose is the accepted side of
+each ambiguity. The pin is the seeded-store test in the export's own module
+plus the leak assertions in `tests/export_contract.rs`.
+
 ## Surface identity, scope, and the effective join
 
 `surfaces` is keyed `(kind, id, scope, project)` because the same logical

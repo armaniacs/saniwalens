@@ -33,6 +33,13 @@ use super::{Align, Format, TableSpec, emit_json};
 /// export e2e pins as the leak vector.
 const BUNDLE_VIEWS: [&str; 5] = ["sessions", "overhead", "waste", "inventory", "failures"];
 
+/// The stable export contract version (`docs/specs/cli.md`, the export
+/// contract). A breaking change to the bundle — renaming or removing a
+/// contracted field, changing a type — bumps this; additive fields do not.
+/// Consumers ignore fields they do not know, so old readers keep working
+/// across additive changes.
+pub const EXPORT_CONTRACT_VERSION: u64 = 1;
+
 /// Strip anything that could leak a credential or a loopback endpoint: the
 /// retired web snapshot's `REDACTIONS` policy, ported literally and in
 /// order. The long-hex arm differs deliberately from that JS: its regex
@@ -299,6 +306,31 @@ fn scrub_bundle_value(
     }
 }
 
+/// Read a bundle's contract version without tripping over evolution: only
+/// `meta.version` is consulted, every other key — known or unknown — is
+/// ignored, so a bundle with additive fields still parses (forward compat).
+/// A missing or non-integer version is a contract violation, not a guessable
+/// default; a version newer than [`EXPORT_CONTRACT_VERSION`] is refused with
+/// a pointer at the spec, since its shape may carry fields this build does
+/// not understand.
+pub fn parse_export_version(bundle: &serde_json::Value) -> Result<u64> {
+    let version = bundle
+        .get("meta")
+        .and_then(|meta| meta.get("version"))
+        .ok_or_else(|| {
+            anyhow::anyhow!("export bundle has no meta.version (see docs/specs/cli.md)")
+        })?;
+    let version = version.as_u64().ok_or_else(|| {
+        anyhow::anyhow!("export bundle meta.version is not an integer (see docs/specs/cli.md)")
+    })?;
+    if version > EXPORT_CONTRACT_VERSION {
+        anyhow::bail!(
+            "export bundle version {version} is newer than this build's contract version {EXPORT_CONTRACT_VERSION} (see docs/specs/cli.md)"
+        );
+    }
+    Ok(version)
+}
+
 /// Assemble the bundle: every view through its web-endpoint builder, scrubbed
 /// whole. The store opens read-only with no refresh — the caller analyzes
 /// first, like every other read command.
@@ -338,6 +370,7 @@ pub fn build_export_bundle(
     let store_display = sess.db_path.display().to_string();
     let bundle = serde_json::json!({
         "meta": {
+            "version": EXPORT_CONTRACT_VERSION,
             "harness": harness.label(),
             "views": BUNDLE_VIEWS,
             "redacted": true,
@@ -368,6 +401,7 @@ pub(crate) fn run_export(
         headers: &["key", "value"],
         aligns: &[Align::Left, Align::Left],
         rows: vec![
+            vec!["version".to_string(), EXPORT_CONTRACT_VERSION.to_string()],
             vec!["harness".to_string(), harness.label().to_string()],
             vec!["views".to_string(), views],
             vec!["redacted".to_string(), "true".to_string()],
@@ -437,6 +471,59 @@ mod tests {
         assert_eq!(scrubbed["db"], "[store]");
         assert_eq!(scrubbed["token"], "[redacted]");
         assert_eq!(scrubbed["note"], "plain");
+    }
+
+    #[test]
+    fn export_version_parses_tolerantly_but_rejects_the_unknown() {
+        // The current contract reads back.
+        let current = serde_json::json!({"meta": {"version": EXPORT_CONTRACT_VERSION}});
+        assert_eq!(
+            parse_export_version(&current).unwrap(),
+            EXPORT_CONTRACT_VERSION
+        );
+        // Additive fields are ignored (forward compat), at top level and in meta.
+        let future_additive = serde_json::json!({
+            "meta": {"version": EXPORT_CONTRACT_VERSION, "note": "added later"},
+            "extra_view": {"rows": []},
+        });
+        assert_eq!(
+            parse_export_version(&future_additive).unwrap(),
+            EXPORT_CONTRACT_VERSION
+        );
+        // A missing version is a violation, never a guessed default.
+        let missing = serde_json::json!({"meta": {"harness": "claude"}});
+        assert!(parse_export_version(&missing).is_err());
+        let no_meta = serde_json::json!({"views": {}});
+        assert!(parse_export_version(&no_meta).is_err());
+        // A non-integer version is a violation.
+        let wrong_type = serde_json::json!({"meta": {"version": "1"}});
+        assert!(parse_export_version(&wrong_type).is_err());
+        // A newer contract is refused with a pointer at the spec.
+        let newer = serde_json::json!({"meta": {"version": EXPORT_CONTRACT_VERSION + 1}});
+        let err = parse_export_version(&newer).unwrap_err();
+        assert!(
+            err.to_string().contains("docs/specs/cli.md"),
+            "the refusal points at the spec: {err}"
+        );
+    }
+
+    #[test]
+    fn scrub_keeps_numbers_numeric() {
+        // Redact boundaries: metrics ride through scrubbing as JSON numbers
+        // and booleans, never re-typed into strings or markers.
+        let value = serde_json::json!({
+            "out_tokens": 42,
+            "ratio": 1.5,
+            "redacted": true,
+            "missing": null,
+            "rows": [1, 2],
+        });
+        let scrubbed = scrub_bundle_value(value, Some("/home/yaar"), Some("/db"));
+        assert_eq!(scrubbed["out_tokens"], 42);
+        assert_eq!(scrubbed["ratio"], 1.5);
+        assert_eq!(scrubbed["redacted"], true);
+        assert!(scrubbed["missing"].is_null());
+        assert_eq!(scrubbed["rows"], serde_json::json!([1, 2]));
     }
 
     #[test]
@@ -515,5 +602,6 @@ mod tests {
             "a share-safe tail survives: {text}"
         );
         assert_eq!(bundle["meta"]["redacted"], true);
+        assert_eq!(bundle["meta"]["version"], EXPORT_CONTRACT_VERSION);
     }
 }
