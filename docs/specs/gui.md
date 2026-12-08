@@ -50,9 +50,7 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
 
 - **Not a second analysis engine.** All domain logic stays in `core` and
   `store`; the GUI layer only translates IPC parameters into library calls.
-- **Not a replacement for `saniwalens web`.** The web GUI stays the answer for
-  browser access and SSH-adjacent workflows; the desktop GUI is the answer for
-  a resident window. Neither duplicates the other's transport.
+- **Not a replacement for browser access.** `saniwalens web` is end-of-life (critical fixes only); the desktop GUI is the resident-window answer. Neither duplicates the other's transport.
 - **Not a hosted or multi-tenant surface.** The window serves the single local
   user and their own stores.
 - **Not a chart engine yet.** Slice 1 shipped tables and numeric cards; Slice 2
@@ -80,9 +78,7 @@ flowchart LR
 
 ### Single Source of Truth for View Data
 
-The same rule as `web.md` applies verbatim: CLI `--format json`, web
-`/api/views/*`, and the GUI's `get_view` IPC command MUST derive from the same
-**typed `Serialize` payload structs** in `src/cli/views/*`. Builders that are
+CLI `--format json` and the GUI's `get_view` IPC command MUST derive from the same **typed `Serialize` payload structs** in `src/cli/views/*`. (`web.md` is end-of-life and frozen; new readers use the CLI and GUI pair.) Builders that are
 `pub(crate)` today are lifted to `pub` only additively (the `cargo
 semver-checks` gate proves no breaking change), and the web layer keeps its own
 HTTP-shaped response wrappers (`DoctorViewResponse`, …) ― the GUI defines its
@@ -161,6 +157,10 @@ read-write store materialization, while the GUI is read-only and has nothing
 to materialize. `get_meta` / `get_view` therefore answer with the web
 handlers' `store_exists: false` payloads and the window guides to Analyze
 instead of surfacing an error (Task 2, 2026-12-04).
+
+### IPC API (SQL panel)
+
+The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/web/api.rs`, now `pub` for the GUI). Writes are rejected with the same message path as the CLI.
 
 ## Frontend Contract (`gui/dist/`)
 
