@@ -160,7 +160,7 @@ instead of surfacing an error (Task 2, 2026-12-04).
 
 ### IPC API (SQL panel)
 
-The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/web/api.rs`, now `pub` for the GUI). Writes are rejected with the same message path as the CLI.
+The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/web/api.rs`, which are `pub` and shared with the GUI). Writes are rejected with the same message path as the CLI.
 
 ## Frontend Contract (`gui/dist/`)
 
@@ -263,9 +263,11 @@ save/message stay unwired) plus the window-level `tauri://drag-drop` path.
 - **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
   Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
   configured silently.
-- **Deliberately web-only**: the config.toml editor, read-only SQL explorer,
-  and CSV/JSON/HTML export (web Slices 2-3) stay web-only with no GUI
-  roadmap entry; revisit only if the owner explicitly asks.
+- **Deliberately web-only**: the config.toml editor and CSV/JSON/HTML
+  export (web Slices 2-3) stay web-only with no GUI roadmap entry;
+  revisit only if the owner explicitly asks. (Exception: the read-only
+  SQL explorer has been ported to the GUI per IPC API (SQL panel);
+  `web.md` is EOL/frozen.)
 
 ## Roadmap
 
