@@ -19,8 +19,10 @@
 //!   (mutual exclusion, trim-empty, byte cap - all `400`s).
 //! - `POST /api/optimize/apply` — validates the selected items and runs
 //!   `optimize_transact::apply_selected` (backup generation + atomic writes).
-//! - `POST /api/optimize/rollback` — restores one backup generation through
-//!   `optimize_transact::rollback_generation`.
+//!   (The `POST /api/optimize/rollback` restore route retired with PBI 16:
+//!   restores moved to the native GUI `rollback_optimize` IPC and the CLI
+//!   `rollback` command, through the same `rollback_generation`
+//!   transaction.)
 //!
 //! All decisions stay in `core::optimize_apply` and all transactions in
 //! `web::optimize_transact`; this layer only resolves per-request inputs
@@ -1481,126 +1483,6 @@ fn map_apply_error(err: crate::web::optimize_transact::ApplyError) -> WebError {
     }
 }
 
-// ---- POST /api/optimize/rollback ----
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RollbackRequest {
-    #[serde(default)]
-    harness: Option<String>,
-    generation: String,
-    #[serde(default)]
-    confirm_external: bool,
-}
-
-/// Restore one backup generation. The generation must sit inside the backups
-/// root (a path outside it is `403` before anything is read); an externally
-/// modified file without the confirm flag is `409`.
-pub(crate) fn handle_rollback(
-    state: &WebState,
-    req: &RawRequest<'_>,
-) -> Result<RawResponse, WebError> {
-    if state.frozen {
-        return Err(WebError::Conflict {
-            code: "frozen_mode",
-            message: "server is running with --frozen; rollback is disabled".to_string(),
-        });
-    }
-    let body: RollbackRequest =
-        serde_json::from_slice(req.body).map_err(|_| WebError::BadRequest {
-            code: "invalid_json",
-            message: "expected JSON body like {\"generation\": \"<dir>\"}".to_string(),
-        })?;
-    if body.generation.is_empty() {
-        return Err(WebError::BadRequest {
-            code: "invalid_generation",
-            message: "expected a backup generation directory".to_string(),
-        });
-    }
-    let harness = match body.harness.as_deref().filter(|s| !s.is_empty()) {
-        None => state.default_harness,
-        Some(value) => Harness::parse(value).ok_or_else(|| WebError::BadRequest {
-            code: "invalid_harness",
-            message: format!("unknown harness '{value}' ({})", Harness::label_list()),
-        })?,
-    };
-    check_harness_lock(state, harness)?;
-    let roots = allow_roots_for(state, harness)?;
-    let env = state.session_env();
-    let backups_root = crate::cli::handoff::backups_dir(env.state_home, env.home.map(Path::new))
-        .map_err(WebError::Internal)?;
-    let generation = PathBuf::from(&body.generation);
-    // Friendlier 404 first: a path that is not a directory cannot be a
-    // generation, whatever it names. The boundary check runs after, so a
-    // crafted outside path still gets `403` before anything is read.
-    if !generation.is_dir() {
-        return Err(WebError::ResourceNotFound {
-            code: "generation_not_found",
-            message: "no backup generation at that path".to_string(),
-        });
-    }
-    if !crate::cli::cleanup::is_within(&backups_root, &generation) {
-        return Err(WebError::Forbidden("not_allowed"));
-    }
-    match crate::web::optimize_transact::rollback_generation(
-        &generation,
-        &roots,
-        body.confirm_external,
-        state.frozen,
-    ) {
-        Ok(restored) => {
-            #[derive(serde::Serialize)]
-            struct RollbackResponse {
-                restored: Vec<String>,
-                generation: String,
-            }
-            RawResponse::json(&RollbackResponse {
-                restored: restored
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect(),
-                generation: body.generation,
-            })
-        }
-        Err(err) => Err(map_rollback_error(err)),
-    }
-}
-
-fn map_rollback_error(err: crate::web::optimize_transact::RollbackError) -> WebError {
-    use crate::web::optimize_transact::RollbackError as E;
-    match err {
-        E::Frozen => WebError::Conflict {
-            code: "frozen_mode",
-            message: "server is running with --frozen; rollback is disabled".to_string(),
-        },
-        E::GenerationMissing(_) => WebError::ResourceNotFound {
-            code: "generation_not_found",
-            message: "no backup generation at that path".to_string(),
-        },
-        E::ManifestInvalid(_) => WebError::Conflict {
-            code: "manifest_invalid",
-            message: "the backup manifest is missing or invalid; nothing was restored".to_string(),
-        },
-        E::BackupMissing(_) => WebError::Conflict {
-            code: "backup_missing",
-            message: "a backup copy is missing from the generation; nothing was restored"
-                .to_string(),
-        },
-        E::NotAllowed(_) => WebError::Forbidden("not_allowed"),
-        E::ExternallyModified(_) => WebError::Conflict {
-            code: "externally_modified",
-            message: "a file changed since the apply; pass the confirm flag to restore over it"
-                .to_string(),
-        },
-        E::RestoreFailed { .. } => {
-            WebError::Internal(anyhow::anyhow!("rollback restore failed: {err}"))
-        }
-        E::UnwindFailed { .. } => {
-            WebError::Internal(anyhow::anyhow!("rollback left files half-restored: {err}"))
-        }
-    }
-}
-
 /// Route one optimize request: every route here is an `/api/*` mutation or
 /// read requiring the token gate in `super::route_request`, plus the `Origin`
 /// and body-cap guards that gate already enforces. Kept as a helper so the
@@ -1632,12 +1514,6 @@ pub(crate) fn route_optimize(
             return Some(Err(WebError::MethodNotAllowed));
         }
         return Some(handle_apply(state, req));
-    }
-    if req.path == "/api/optimize/rollback" {
-        if req.method != Method::Post {
-            return Some(Err(WebError::MethodNotAllowed));
-        }
-        return Some(handle_rollback(state, req));
     }
     None
 }

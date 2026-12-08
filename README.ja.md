@@ -86,7 +86,8 @@ stuck / trend / models / sessions / prompts）を表で示し、trend タブに�
 アプリに載せました。ネットワーク接続は一切行いません。同じレールに最適化の
 流れも載せました。プランのプレビュー（適用可能と提案のみの区分）、画面内の確認、
 世代ごとのバックアップ付き適用、保存済みプランとバックアップの整理画面
-（新しい世代を残し、削除は明示操作のみ）です。**開発中**のため、
+（新しい世代を残し、削除は明示操作のみ。各バックアップ世代はプレビュー後の
+確認で復元でき、`saniwalens rollback` と同一トランザクションです）です。**開発中**のため、
 画面やオプションはリリース間で変わります。
 
 SQL Explorer パネルは同じストアに読取専用クエリを実行します（`SELECT` のみ。行ウィンドウ／上限／タイムアウトは `saniwalens sql` と同一です）。
@@ -232,7 +233,10 @@ saniwalens export --format json > bundle.json   # redacted 済みで共有でき
   写し、最後に適用した項目と提案のみの項目をまとめて表示します。
 
 溜まった計画と backup は `saniwalens cleanup --keep [N]` で整理できます。
-引数なしの `saniwalens cleanup` は一覧を出すだけです。
+引数なしの `saniwalens cleanup` は一覧を出すだけです。世代の復元は
+`saniwalens rollback --yes --generation <dir>`（`--yes` なしは一覧のみ）か
+GUI の整理画面で行います。`tui` は同じ流れの端末対話経路として残り、
+3 経路は同一トランザクションを共有します。
 
 ## 対応 harness
 

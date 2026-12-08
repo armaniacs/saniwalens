@@ -3,7 +3,8 @@
 //!
 //! `saniwalens apply` and `saniwalens rollback` are the scriptable,
 //! non-interactive counterparts to the `tui` guide and the web optimize
-//! workflow (`POST /api/optimize/apply`, `POST /api/optimize/rollback`):
+//! workflow (`POST /api/optimize/apply`; the `POST /api/optimize/rollback`
+//! restore route retired with PBI 16, its wording now owned by this CLI):
 //! items arrive as JSON via an argument or stdin, and both commands run the
 //! very same transaction the endpoints run
 //! (`web::optimize_transact::{dry_run_apply, apply_selected,
@@ -523,7 +524,7 @@ fn rollback_rejects_unknown_generations_like_the_web_endpoint() {
     );
     assert!(
         stderr_of(&out).contains("no backup generation at that path"),
-        "the refusal mirrors POST /api/optimize/rollback (generation_not_found): {}",
+        "the refusal carries the retired POST /api/optimize/rollback wording (generation_not_found): {}",
         stderr_of(&out)
     );
 }
@@ -555,7 +556,7 @@ fn rollback_rejects_external_generations_like_the_web_endpoint() {
     );
     assert!(
         stderr_of(&out).contains("not_allowed"),
-        "the refusal mirrors POST /api/optimize/rollback (forbidden/not_allowed): {}",
+        "the refusal carries the retired POST /api/optimize/rollback wording (forbidden/not_allowed): {}",
         stderr_of(&out)
     );
 }
@@ -606,7 +607,7 @@ fn rollback_refuses_drift_without_confirm_like_the_web_endpoint() {
     );
     assert!(
         stderr_of(&refused).contains("pass the confirm flag to restore over it"),
-        "the refusal mirrors POST /api/optimize/rollback (externally_modified): {}",
+        "the refusal carries the retired POST /api/optimize/rollback wording (externally_modified): {}",
         stderr_of(&refused)
     );
 

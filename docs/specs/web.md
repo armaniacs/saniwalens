@@ -25,7 +25,8 @@ alongside each slice's implementation PR per `.claude/rules/spec-sync.md`.
   not memorized saniwalens's vocabulary.
 - **Interactive exploration and action.** Switch harness, profile, scope, time
   window, and language live; re-run `analyze`; edit `config.toml`; explore via
-  read-only SQL; preview and apply `optimize` plans with backup & rollback.
+  read-only SQL; preview and apply `optimize` plans with backup (one-click
+  restore retired to the GUI/CLI with PBI 16).
 - **Single-binary, minimal-dependency distribution.** `cargo install`,
   `flake.nix` (`crane`), Homebrew, and GitHub Releases must keep working with
   **no Node.js / npm build step** and minimal Rust dependencies that pass
@@ -950,7 +951,7 @@ body).
   apply verifies the parsed keep against the armed preview's own `keep`
   before deleting ― the banner count always equals the deleted count.
 - `POST /api/optimize/briefing`, `POST /api/optimize/plan`,
-  `POST /api/optimize/apply`, `POST /api/optimize/rollback` (Slice 4):
+  `POST /api/optimize/apply` (Slice 4):
   Preview briefings, run headless plan generation with SSE streaming, review
   per-file diffs visually, apply selected items with backups, and roll back
   from `$XDG_STATE_HOME/saniwalens/backups/`. The safety decisions those
@@ -1074,9 +1075,17 @@ body).
   downstream human gates (per-row diff review, y/n/q, checksum, allowlist)
   are unchanged;
   interactive harnesses get `409` with the CLI alternative;
-  `POST /api/optimize/apply` / `rollback` map the transaction errors to
-  `403` (allowlist) / `409` (checksum drift, frozen, external edit) and name
-  the backup generation in the response. The apply route's `dry_run` flag
+  `POST /api/optimize/apply` maps the transaction errors to
+  `403` (allowlist) / `409` (checksum drift, frozen) and names
+  the backup generation in the response. (`POST /api/optimize/rollback`
+  retired by PBI 16: the route, the `map_rollback_error` mapping, the
+  history-card restore UI (`renderHistoryCard`, `postRollback`,
+  `onOptimizeRollback`, the `optimize.history_*` / `optimize.rollback_*`
+  dictionary copy, the `.history-row` style), and the endpoint tests were
+  deleted when restores moved to the native GUI `rollback_optimize` IPC
+  (`docs/specs/gui.md`) and `saniwalens rollback` (`docs/specs/cli.md`),
+  through the same `rollback_generation` transaction. The shared core
+  (`core::optimize_apply`, `optimize_transact`) is untouched.) The apply route's `dry_run` flag
   validates through the same shared refusal ladder the real apply runs and
   maps its errors through the same `map_apply_error`, so a dry-run refusal
   is identical to the production refusal: `duplicate_target` `400`,
@@ -1109,9 +1118,12 @@ body).
   streams on the shared `GET /api/jobs/:id/events` route with a header token
   and client-side cancel/wait, diffs render line-by-line through `textContent`
   only, proposal-only items stay checkbox-free, and apply runs behind a
-  dry-run preview plus an explicit backup-generation modal with one-click
-  rollback ― pinned by `src/web/assets.rs` (dictionary parity, header-token
+  dry-run preview plus an explicit backup-generation modal ― pinned by
+  `src/web/assets.rs` (dictionary parity, header-token
   SSE, diff-branch and fence-note markers) and `tests/web_dashboard.rs`.
+  (One-click restore retired by PBI 16: the history card and the
+  `POST /api/optimize/rollback` route were deleted; restores run from the
+  GUI cleanup screen and `saniwalens rollback`.)
 
 ## Vertical Slice Roadmap
 
@@ -1120,7 +1132,7 @@ body).
 | **Slice 1 (MVP)** | **Landed** | Launch `saniwalens web`, inspect visual Health Check, Overhead stacked bar, and Config x Usage 2x2 map with `en`/`ja` explanations and interactive harness/scope/window filters. | Server + security foundation (`src/web/mod.rs`, `src/web/http.rs`, `src/web/auth.rs`, `src/web/query.rs`, `src/web/api.rs`, `src/web/assets.rs`, `src/web/server.rs`), `/api/meta`, typed payloads in `src/cli/views/doctor.rs`, `src/cli/views/overhead.rs`, `src/cli/views/waste.rs`, `src/cli/views/inventory.rs` + `WindowMeta` in `src/cli/window.rs`, zero-build UI under `src/web/assets/`, inline glossary tooltips, `en`/`ja` toggle. |
 | **Slice 2** | **Landed** | Deep-dive every remaining view (`failures`, `stuck`, `trend`, `usage`, `models`, `sessions`, `prompts`), run read-only SQL queries, and export CSV/JSON or a token-free single-file HTML snapshot. | Typed payloads across `src/cli/views/failures.rs`, `src/cli/views/stuck.rs`, `src/cli/views/trend.rs`, `src/cli/views/usage.rs`, `src/cli/views/models.rs`, `src/cli/views/sessions.rs`, and `src/cli/views/prompts.rs`; remaining 7 `/api/views/*` endpoints; `GET /api/sql/schema` + read-only `POST /api/sql`; `Harness::capabilities()` on `/api/meta`; 6-tab UI, 5 new inline SVG charts, and SQL explorer (`src/web/assets/views_extra.js`, `src/web/assets/charts_extra.js`); RFC 4180 formula-neutralized CSV/JSON and token-free single-file HTML snapshot (`src/web/assets/export.js`). |
 | **Slice 3** | **Landed** | Keep data fresh and manage saniwalens settings directly from the browser. | `POST /api/analyze` + bounded SSE progress (Task 1), `config.toml` GUI editor (harness/language/profiles, Task 2), `cleanup` manager (Task 3). |
-| **Slice 4** | **Landed** | Act on optimization findings safely from the browser with visual diffs and one-click backup/rollback. | Briefing viewer, `optimize` plan streaming, interactive diff review, selective apply & backup restore, copyable interactive launch command (Optimize tab). |
+| **Slice 4** | **Landed** | Act on optimization findings safely from the browser with visual diffs and one-click backup (restore retired to the GUI/CLI with PBI 16). | Briefing viewer, `optimize` plan streaming, interactive diff review, selective apply & backup, copyable interactive launch command (Optimize tab). |
 
 ## Verification Strategy
 

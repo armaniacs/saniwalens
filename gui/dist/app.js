@@ -217,6 +217,7 @@ const DICTIONARIES = {
     "optimize.notice.headless": "The {harness} session is interactive and cannot run headless plans here. Use opencode, or run the CLI instead.",
     "optimize.stagePlan": "Running optimize plan...",
     "optimize.stageApply": "Applying optimize plan...",
+    "optimize.stageRollback": "Restoring backup...",
     "optimize.apply": "Apply selected",
     "optimize.applying": "Applying...",
     "optimize.selected": "{count} selected",
@@ -243,12 +244,21 @@ const DICTIONARIES = {
     "cleanup.refresh": "Refresh list",
     "cleanup.sweep": "Delete older",
     "cleanup.sweeping": "Deleting...",
+    "cleanup.restore": "Restore",
     "cleanup.notice.busy": "A cleanup or optimize run is already running.",
     "cleanup.notice.keep": "Keep must be a non-negative integer.",
     "cleanup.result": "Result",
     "cleanup.removed": "Removed",
     "cleanup.kept": "Kept",
     "cleanup.skipped": "Skipped",
+    "cleanup.dialog.title": "Confirm restore",
+    "cleanup.dialog.lead": "Restore {count} file(s) from this backup generation?",
+    "cleanup.dialog.wouldRestore": "Files to restore",
+    "cleanup.dialog.external": "Also restore files changed since the apply",
+    "cleanup.dialog.confirm": "Restore",
+    "cleanup.dialog.cancel": "Cancel",
+    "cleanup.dialog.kept": "Cancelled. The generation is kept and nothing was changed.",
+    "cleanup.restored": "Restored {count} file(s) from {generation}",
     "export.open": "Export...",
     "export.saved": "Saved bundle to {path}",
     "export.saveFailed": "Could not save bundle",
@@ -451,6 +461,7 @@ const DICTIONARIES = {
     "optimize.notice.headless": "このハーネス（{harness}）は対話式のため、ここでプランを実行できません。opencode を使うか、CLI で実行してください。",
     "optimize.stagePlan": "最適化プラン実行中...",
     "optimize.stageApply": "最適化プラン適用中...",
+    "optimize.stageRollback": "バックアップを復元中...",
     "optimize.apply": "選択を適用する",
     "optimize.applying": "適用中...",
     "optimize.selected": "{count} 件を選択中",
@@ -477,12 +488,21 @@ const DICTIONARIES = {
     "cleanup.refresh": "一覧を更新する",
     "cleanup.sweep": "古い項目を消す",
     "cleanup.sweeping": "削除中...",
+    "cleanup.restore": "復元する",
     "cleanup.notice.busy": "整理または最適化の実行がすでに進行中です。",
     "cleanup.notice.keep": "残す件数は0以上の整数で指定してください。",
     "cleanup.result": "結果",
     "cleanup.removed": "削除済み",
     "cleanup.kept": "保持",
     "cleanup.skipped": "スキップ",
+    "cleanup.dialog.title": "復元の確認",
+    "cleanup.dialog.lead": "この世代から {count} 件を復元しますか。",
+    "cleanup.dialog.wouldRestore": "復元対象",
+    "cleanup.dialog.external": "適用後に変更されたファイルも復元する",
+    "cleanup.dialog.confirm": "復元する",
+    "cleanup.dialog.cancel": "取り止める",
+    "cleanup.dialog.kept": "取り止めました。世代は保持され、何も変更されませんでした。",
+    "cleanup.restored": "{generation} から {count} 件を復元しました",
     "export.open": "書き出す...",
     "export.saved": "バンドルを {path} に保存しました",
     "export.saveFailed": "バンドルを保存できませんでした",
@@ -1888,6 +1908,7 @@ function stageLabel(stage) {
   // alone tells a plan run from an apply (counts-only, never bodies).
   if (stage === "optimize-plan") return t("optimize.stagePlan");
   if (stage === "optimize-apply") return t("optimize.stageApply");
+  if (stage === "optimize-rollback") return t("optimize.stageRollback");
   const key = "stage." + stage;
   const label = t(key);
   // An unknown future stage name shows raw instead of the missing-key
@@ -2240,6 +2261,7 @@ function updateApplyState() {
   if (dom.cleanupSweepButton) {
     dom.cleanupSweepButton.disabled = frozen || cleanupRunning || optimizeRunning;
   }
+  updateRollbackButtons();
   if (frozen && showingOptimize) {
     setOptimizeNotice(t("optimize.notice.frozen"));
   } else if (dom.optimizeNotice.textContent === t("optimize.notice.frozen")) {
@@ -2484,6 +2506,10 @@ function renderCleanupPanel() {
   if (!lastCleanup) return;
   dom.cleanupPlans.appendChild(renderCleanupArea("cleanup.plans", lastCleanup.plans));
   dom.cleanupBackups.appendChild(renderCleanupArea("cleanup.backups", lastCleanup.backups));
+  // Each backup generation restores through the rollback dialog (PBI 16):
+  // preview first, real restore on confirm only.
+  dom.cleanupBackups.appendChild(renderRollbackRows(lastCleanup.backups));
+  updateRollbackButtons();
   if (lastCleanup.skipped > 0) {
     dom.cleanupBackups.appendChild(tableNote(t("cleanup.skipped") + ": " + lastCleanup.skipped));
   }
@@ -2566,6 +2592,161 @@ async function onCleanupSweepClick() {
     cleanupRunning = false;
     dom.cleanupSweepButton.textContent = t("cleanup.sweep");
     updateApplyState();
+  }
+}
+
+// --- rollback (PBI 16) ---------------------------------------------------------
+//
+// Backup-generation restore through the PBI-12 lib path: every row in the
+// cleanup backups list carries a Restore button; the click previews
+// (dry_run) into the inline dialog, confirm runs the real restore with the
+// dialog's external-drift verdict, cancel never reaches the IPC. Frozen and
+// the optimize slot gate the buttons (updateRollbackButtons, the same bit
+// the sweep reads), the backend refuses at its own entry too. Every backend
+// string reaches the DOM through textContent.
+
+let rollbackRunning = false;
+let pendingRollback = null;
+
+// The restore buttons go inert while frozen or while any optimize/cleanup
+// run holds the slot — the same doubling the sweep button already does
+// (reads MetaPayload.frozen, backend refuses too).
+function updateRollbackButtons() {
+  if (!dom.cleanupBackups) return;
+  const frozen = lastMeta !== null && lastMeta.frozen === true;
+  const inert = frozen || cleanupRunning || optimizeRunning || rollbackRunning;
+  for (const button of dom.cleanupBackups.querySelectorAll(".rollback-restore-button")) {
+    button.disabled = inert;
+  }
+}
+
+function renderRollbackRows(entries) {
+  const frag = document.createDocumentFragment();
+  for (const entry of entries) {
+    const row = el("div", "field-row");
+    row.appendChild(el("span", "mono", entry.path));
+    const button = el("button", "root-button rollback-restore-button", t("cleanup.restore"));
+    button.type = "button";
+    button.addEventListener("click", () => onRollbackPreviewClick(entry.path));
+    row.appendChild(button);
+    frag.appendChild(row);
+  }
+  return frag;
+}
+
+function openRollbackDialog(pending) {
+  dom.rollbackDialogPaths.replaceChildren();
+  for (const path of pending.wouldRestore) {
+    dom.rollbackDialogPaths.appendChild(el("li", null, path));
+  }
+  dom.rollbackDialogLead.textContent = t("cleanup.dialog.lead", { count: pending.wouldRestore.length });
+  dom.rollbackDialogGeneration.textContent =
+    t("optimize.generation") + ": " + pending.generation;
+  dom.rollbackDialogExternal.checked = false;
+  pendingRollback = pending;
+  dom.rollbackDialogOverlay.hidden = false;
+  // Initial focus lands on cancel: the destructive choice is never the
+  // default tab stop on open.
+  dom.rollbackDialogCancel.focus();
+}
+
+function closeRollbackDialog() {
+  pendingRollback = null;
+  dom.rollbackDialogOverlay.hidden = true;
+}
+
+function onRollbackDialogCancel() {
+  // Cancel keeps the generation and changes nothing (the backend's Aborted
+  // folds before any slot, write, or boundary): the wording and the code
+  // agree.
+  closeRollbackDialog();
+  setCleanupNotice(t("cleanup.dialog.kept"));
+}
+
+// Preview runs the validated ladder: dry_run first (confirmed, no writes)
+// to surface the would-restore list into the inline dialog, then the real
+// restore on confirm only. Cancel never reaches the IPC.
+async function onRollbackPreviewClick(generation) {
+  if (rollbackRunning || cleanupRunning || optimizeRunning) {
+    setCleanupNotice(t("cleanup.notice.busy"));
+    return;
+  }
+  rollbackRunning = true;
+  updateRollbackButtons();
+  setCleanupNotice(null);
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const preview = await invoke("rollback_optimize", {
+      harness: harness || undefined,
+      generation,
+      confirmExternal: false,
+      confirmed: true,
+      dryRun: true,
+    });
+    if (preview.alreadyRunning) {
+      setCleanupNotice(t("cleanup.notice.busy"));
+    } else if (!preview.ok) {
+      setCleanupNotice(preview.error || t("error.unknown"));
+    } else {
+      openRollbackDialog({ generation, wouldRestore: preview.restored });
+    }
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  } finally {
+    unlisten();
+    rollbackRunning = false;
+    updateRollbackButtons();
+  }
+}
+
+async function onRollbackDialogConfirm() {
+  if (!pendingRollback) {
+    closeRollbackDialog();
+    return;
+  }
+  const { generation } = pendingRollback;
+  const confirmExternal = dom.rollbackDialogExternal.checked === true;
+  closeRollbackDialog();
+  rollbackRunning = true;
+  updateRollbackButtons();
+  dom.progressPanel.hidden = false;
+  let unlisten = () => {};
+  try {
+    unlisten = await listen(PROGRESS_EVENT, (event) => onProgressFrame(event.payload));
+  } catch {
+    // Progress is best-effort; the returned outcome is authoritative.
+  }
+  try {
+    const harness = dom.harnessSelect.value;
+    const outcome = await invoke("rollback_optimize", {
+      harness: harness || undefined,
+      generation,
+      confirmExternal,
+      confirmed: true,
+      dryRun: false,
+    });
+    if (outcome.alreadyRunning) {
+      setCleanupNotice(t("cleanup.notice.busy"));
+    } else if (outcome.ok) {
+      setCleanupNotice(
+        t("cleanup.restored", { count: outcome.restored.length, generation: outcome.generation }),
+      );
+    } else {
+      setCleanupNotice(outcome.error || t("error.unknown"));
+    }
+  } catch (err) {
+    setCleanupNotice(errorText(err));
+  } finally {
+    unlisten();
+    rollbackRunning = false;
+    updateRollbackButtons();
   }
 }
 
@@ -2810,12 +2991,22 @@ function bindEvents() {
   dom.optimizeCopyCliButton.addEventListener("click", onOptimizeCopyCliClick);
   dom.optimizeDialogCancel.addEventListener("click", onOptimizeDialogCancel);
   dom.optimizeDialogConfirm.addEventListener("click", onOptimizeDialogConfirm);
+  dom.rollbackDialogCancel.addEventListener("click", onRollbackDialogCancel);
+  dom.rollbackDialogConfirm.addEventListener("click", onRollbackDialogConfirm);
   dom.optimizeDialogOverlay.addEventListener("keydown", (event) => {
     // The inline dialog cancels on Escape like a native one; focus is
     // already on cancel, so Enter there takes the same path.
     if (event.key === "Escape") {
       event.preventDefault();
       onOptimizeDialogCancel();
+    }
+  });
+  dom.rollbackDialogOverlay.addEventListener("keydown", (event) => {
+    // The inline dialog cancels on Escape like a native one; focus is
+    // already on cancel, so Enter there takes the same path.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onRollbackDialogCancel();
     }
   });
   dom.rootPickButton.addEventListener("click", onPickRootClick);
@@ -2877,6 +3068,13 @@ async function boot() {
   dom.optimizeDialogGeneration = byId("optimize-dialog-generation");
   dom.optimizeDialogCancel = byId("optimize-dialog-cancel");
   dom.optimizeDialogConfirm = byId("optimize-dialog-confirm");
+  dom.rollbackDialogOverlay = byId("rollback-dialog-overlay");
+  dom.rollbackDialogLead = byId("rollback-dialog-lead");
+  dom.rollbackDialogPaths = byId("rollback-dialog-paths");
+  dom.rollbackDialogGeneration = byId("rollback-dialog-generation");
+  dom.rollbackDialogExternal = byId("rollback-dialog-external");
+  dom.rollbackDialogCancel = byId("rollback-dialog-cancel");
+  dom.rollbackDialogConfirm = byId("rollback-dialog-confirm");
   dom.cleanupOpenButton = byId("cleanup-open-button");
   dom.cleanupPanel = byId("cleanup-panel");
   dom.cleanupBackButton = byId("cleanup-back-button");

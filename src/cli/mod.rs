@@ -45,7 +45,7 @@ pub use handoff::{
 // The GUI cleanup IPCs (Slice 3b, Task A S3b): the Tauri backend lists and
 // sweeps through these, so a GUI sweep and a CLI `cleanup` sweep are the
 // same operation on the same entities. Additive re-export only.
-pub use cleanup::{Entry, SweepReport, collect_entries, select_victims, sweep_area};
+pub use cleanup::{Entry, SweepReport, collect_entries, is_within, select_victims, sweep_area};
 pub(crate) use report::*;
 pub(crate) use views::trend::*;
 pub(crate) use views::{

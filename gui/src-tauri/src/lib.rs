@@ -1562,6 +1562,11 @@ pub const OPTIMIZE_PLAN_STAGE: &str = "optimize-plan";
 /// The apply run's stage on the shared progress event (wired in S3).
 pub const OPTIMIZE_APPLY_STAGE: &str = "optimize-apply";
 
+/// The rollback run's stage on the shared progress event (wired in PBI 16):
+/// one stage name per mutation kind, so the window tells a restore apart
+/// from a plan run or an apply by the stage string alone.
+pub const OPTIMIZE_ROLLBACK_STAGE: &str = "optimize-rollback";
+
 /// Drop any message from a progress report before it reaches the window: the
 /// optimize path's contract is counts-only. Structural — there is no channel
 /// for a body, so file contents and tokens cannot ride the event even if a
@@ -2049,6 +2054,331 @@ async fn apply_optimize(
     .map_err(|err| format_gui_error("apply optimize", err))?
 }
 
+// ---- PBI 16 (gui-guide-edit): the rollback side ----
+//
+// The PBI-12 CLI `rollback` counterpart in the window: preview (dry run)
+// lists the generation's entries, the real restore runs only on confirm,
+// and drifted files need the explicit external flag — the CLI
+// `--yes`/`--dry-run`/`--confirm-external` vocabulary, one for one. The
+// transaction itself is `optimize_transact::rollback_generation` (already
+// public); the GUI only translates inputs, folds the dialog verdict, and
+// assembles the write boundary from already-owned values — never a second
+// spelling of the checks.
+
+/// Pure validation of the `rollback_optimize` generation arg: a trimmed
+/// non-empty path. The window always names the generation it previews (the
+/// cleanup listing supplies it), so an empty arg is a bug, not a default —
+/// fail loudly instead of restoring somewhere surprising. Mirrors the
+/// retired endpoint's `invalid_generation` wording.
+fn validate_rollback_generation(generation: Option<&str>) -> Result<PathBuf, String> {
+    let trimmed = generation.unwrap_or_default().trim();
+    if trimmed.is_empty() {
+        return Err(format_gui_error(
+            "rollback",
+            "expected a backup generation directory",
+        ));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
+/// The frontend dialog's verdict, folded without touching the filesystem:
+/// `Proceed` carries the generation plus the drift verdict, `Aborted` keeps
+/// the generation and changes nothing. Pure over the dialog result — the
+/// cleanup panel's dialog only supplies the `confirmed` bit and the drift
+/// checkbox.
+#[derive(Debug)]
+pub enum RollbackDecision {
+    Proceed {
+        generation: PathBuf,
+        confirm_external: bool,
+    },
+    Aborted,
+}
+
+fn decide_rollback_confirmation(
+    confirmed: bool,
+    generation: PathBuf,
+    confirm_external: bool,
+) -> RollbackDecision {
+    if confirmed {
+        RollbackDecision::Proceed {
+            generation,
+            confirm_external,
+        }
+    } else {
+        RollbackDecision::Aborted
+    }
+}
+
+/// The `rollback_optimize` result: the same always-answer shape — a refusal
+/// or a failed restore is a `false` outcome, not a rejected command.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackOutcome {
+    pub ok: bool,
+    pub already_running: bool,
+    pub harness: &'static str,
+    pub dry_run: bool,
+    pub restored: Vec<String>,
+    pub generation: String,
+    pub error: Option<String>,
+}
+
+/// The busy outcome when the optimize slot is already held.
+fn rollback_outcome_busy(harness: Harness, dry_run: bool) -> RollbackOutcome {
+    RollbackOutcome {
+        ok: false,
+        already_running: true,
+        harness: harness.label(),
+        dry_run,
+        restored: Vec::new(),
+        generation: String::new(),
+        error: Some("an optimize run is already running".to_string()),
+    }
+}
+
+/// The frozen refusal: mutations are disabled, so nothing runs. The web's
+/// `frozen_mode` refusal as an outcome, so the window shows it where the
+/// restore button already went inert (the cleanup panel reads
+/// `MetaPayload.frozen`).
+fn rollback_outcome_frozen(harness: Harness, dry_run: bool) -> RollbackOutcome {
+    RollbackOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        restored: Vec::new(),
+        generation: String::new(),
+        error: Some(format_gui_error(
+            "rollback",
+            "mutations are disabled (frozen mode): refusing to restore",
+        )),
+    }
+}
+
+/// The cancelled outcome: the dialog said no, so nothing ran and nothing
+/// changed — the backup generation stays where it is (only an explicit
+/// cleanup sweep removes generations).
+fn rollback_outcome_aborted(harness: Harness, dry_run: bool) -> RollbackOutcome {
+    RollbackOutcome {
+        ok: false,
+        already_running: false,
+        harness: harness.label(),
+        dry_run,
+        restored: Vec::new(),
+        generation: String::new(),
+        error: Some(
+            "rollback cancelled: the generation is kept and nothing was changed".to_string(),
+        ),
+    }
+}
+
+/// The entry paths a generation would restore, read through the shared
+/// manifest parser — a preview, never a mutation. Mirrors the CLI
+/// `rollback` without `--yes`, which lists the same names; only this one
+/// name (`manifest.json`, the on-disk format owner's) is mirrored, the parse
+/// itself is the shared one.
+fn preview_rollback_entries(generation: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(generation.join("manifest.json")).map_err(|_| {
+        format_gui_error(
+            "rollback",
+            "the backup manifest is missing or invalid; nothing was restored",
+        )
+    })?;
+    let manifest = saniwalens::core::optimize_apply::manifest_from_json(&text).map_err(|_| {
+        format_gui_error(
+            "rollback",
+            "the backup manifest is missing or invalid; nothing was restored",
+        )
+    })?;
+    Ok(manifest
+        .entries
+        .into_iter()
+        .map(|entry| entry.path.display().to_string())
+        .collect())
+}
+
+/// The one `optimize-rollback` frame a finished restore emits on the shared
+/// event: the restored count on the existing envelope, never bodies. Pure so
+/// the shape is pinned without a window.
+fn rollback_progress_event(restored: usize) -> ProgressEvent {
+    ProgressEvent {
+        stage: OPTIMIZE_ROLLBACK_STAGE,
+        done: Some(restored),
+        total: None,
+        message: None,
+    }
+}
+
+/// Preview (with `dry_run`) or restore (on `confirmed`) one backup
+/// generation through the web's own transaction. Pure over the caller's env
+/// so tests pin it hermetically; the command adds the optimize slot and the
+/// progress frames. Read-only until the real restore: a missing store
+/// refuses instead of materializing, like the apply side.
+fn restore_generation_data(
+    env: &SessionEnv,
+    frozen: bool,
+    harness: Option<&str>,
+    generation: Option<&str>,
+    confirm_external: Option<bool>,
+    confirmed: bool,
+    dry_run: bool,
+) -> Result<RollbackOutcome, String> {
+    let generation = validate_rollback_generation(generation)?;
+    let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), env)
+        .map_err(|err| format_gui_error("resolve config", err))?;
+    let target = harness_from_parts(harness, resolved.harness)?;
+    // The dialog said no: nothing runs, nothing changes. This folds before
+    // the store open — a cancel needs no roots and no boundary.
+    let RollbackDecision::Proceed {
+        generation,
+        confirm_external,
+    } = decide_rollback_confirmation(confirmed, generation, confirm_external.unwrap_or(false))
+    else {
+        return Ok(rollback_outcome_aborted(target, dry_run));
+    };
+    let config_db = config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+    let db_path = Session::resolve_frozen_path(&target, None, config_db, env)
+        .map_err(|err| format_gui_error("resolve store path", err))?;
+    // Frozen refuses before anything runs: the same bit rides into the
+    // transaction below (the web's own `frozen` argument) as defense in
+    // depth.
+    if frozen {
+        return Ok(rollback_outcome_frozen(target, dry_run));
+    }
+    let store = open_store_readonly(&target, &db_path)?;
+    let Some(store) = store else {
+        return Ok(RollbackOutcome {
+            ok: false,
+            already_running: false,
+            harness: target.label(),
+            dry_run,
+            restored: Vec::new(),
+            generation: String::new(),
+            error: Some(format_gui_error(
+                "rollback",
+                format!("no analyzed store found for harness '{}'", target.label()),
+            )),
+        });
+    };
+    let allow_roots = allow_roots_live(target, &store, env)?;
+    let backups_root = saniwalens::cli::backups_dir(env.state_home, env.home.map(Path::new))
+        .map_err(|err| format_gui_error("resolve backups dir", err))?;
+    // Friendlier not-found first, like the CLI and the retired endpoint: a
+    // path that is not a directory cannot be a generation, whatever it
+    // names. The boundary check runs after, so a crafted outside path still
+    // gets `not_allowed` before anything is read.
+    if !generation.is_dir() {
+        return Err(format_gui_error(
+            "rollback",
+            "no backup generation at that path",
+        ));
+    }
+    if !saniwalens::cli::is_within(&backups_root, &generation) {
+        return Err(format_gui_error("rollback", "not_allowed"));
+    }
+    if dry_run {
+        // Preview-only: the manifest's entries, never a mutation — the CLI
+        // `rollback` without `--yes` lists the same names.
+        let restored = preview_rollback_entries(&generation)?;
+        return Ok(RollbackOutcome {
+            ok: true,
+            already_running: false,
+            harness: target.label(),
+            dry_run,
+            restored,
+            generation: generation.display().to_string(),
+            error: None,
+        });
+    }
+    let restored = saniwalens::web::optimize_transact::rollback_generation(
+        &generation,
+        &allow_roots,
+        confirm_external,
+        frozen,
+    )
+    .map_err(|err| format_gui_error("rollback", err))?;
+    Ok(RollbackOutcome {
+        ok: true,
+        already_running: false,
+        harness: target.label(),
+        dry_run,
+        restored: restored
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect(),
+        generation: generation.display().to_string(),
+        error: None,
+    })
+}
+
+/// Restore (or preview only, with `dry_run`) one backup generation on the
+/// blocking pool, through the web's own transaction. `confirmed` is the
+/// frontend dialog's verdict: `false` changes nothing and keeps the
+/// generation. The drift checkbox rides `confirm_external`: without it a
+/// file changed since the apply refuses instead of being overwritten.
+#[tauri::command]
+async fn rollback_optimize(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<GuiState>>,
+    harness: Option<String>,
+    generation: Option<String>,
+    confirm_external: Option<bool>,
+    confirmed: bool,
+    dry_run: bool,
+) -> Result<RollbackOutcome, String> {
+    let gui = state.inner().clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        // Resolve the harness for the busy outcome before serializing; the
+        // data fn below resolves the same values again (deterministic).
+        let target = {
+            let resolved =
+                resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+                    .map_err(|err| format_gui_error("resolve config", err))?;
+            harness_from_parts(harness.as_deref(), resolved.harness)?
+        };
+        let Some(slot) = gui.optimize_running.try_slot() else {
+            return Ok(rollback_outcome_busy(target, dry_run));
+        };
+        let outcome = match restore_generation_data(
+            &env,
+            frozen,
+            harness.as_deref(),
+            generation.as_deref(),
+            confirm_external,
+            confirmed,
+            dry_run,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => RollbackOutcome {
+                ok: false,
+                already_running: false,
+                harness: target.label(),
+                dry_run,
+                restored: Vec::new(),
+                generation: String::new(),
+                error: Some(error),
+            },
+        };
+        drop(slot);
+        if outcome.ok {
+            let _ = emitter.emit(
+                PROGRESS_EVENT,
+                rollback_progress_event(outcome.restored.len()),
+            );
+        }
+        let terminal = if outcome.ok { "done" } else { "failed" };
+        let _ = emitter.emit(PROGRESS_EVENT, ProgressEvent::terminal(terminal));
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| format_gui_error("rollback", err))?
+}
+
 /// One listed cleanup entry: a plan file or one backup generation dir, with
 /// the recursive size the CLI listing reports.
 #[derive(Debug, Clone, Serialize)]
@@ -2249,7 +2579,7 @@ async fn run_cleanup_keep(
     .map_err(|err| format_gui_error("sweep cleanup", err))?
 }
 
-/// Build the Tauri app and run its event loop: the fourteen IPC commands and
+/// Build the Tauri app and run its event loop: the fifteen IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -2269,6 +2599,7 @@ pub fn run() {
             reveal_store,
             run_optimize_plan,
             apply_optimize,
+            rollback_optimize,
             get_cleanup,
             run_cleanup_keep,
         ])
@@ -3696,5 +4027,353 @@ mod tests {
             save_config_data(&env, true, Some("claude"), None, None).expect_err("frozen refuses");
         assert!(err.contains("frozen"), "was: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- PBI 16 (gui-guide-edit): briefing rollback through the PBI-12
+    // lib path ----
+    //
+    // RED: `validate_rollback_generation` / `restore_generation_data` do
+    // not exist yet — this module must fail to compile until the IPC layer
+    // lands (GREEN).
+
+    #[test]
+    fn rollback_generation_arg_rejects_blank_before_touching_the_disk() {
+        // The web's `invalid_generation` rule, pinned with the same text the
+        // window will show: an empty arg is a bug, not a default — the
+        // window always names the generation it previews.
+        for input in [None, Some(""), Some("   ")] {
+            let err = validate_rollback_generation(input).expect_err("blank refuses");
+            assert!(
+                err.contains("expected a backup generation directory"),
+                "was: {err}"
+            );
+            assert!(err.starts_with("rollback: "), "was: {err}");
+        }
+        let dir = temp_root("rollback-arg-ok");
+        let ok = validate_rollback_generation(Some(dir.to_str().unwrap())).expect("a path passes");
+        assert_eq!(ok, dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_confirm_cancelled_keeps_the_generation_and_writes_nothing() {
+        // BDD "適用の取り止め" (rollback half): cancel changes nothing —
+        // the generation dir stays and the target is byte-identical. The
+        // decision is pure over the dialog result, so the test asserts the
+        // filesystem, not a mock.
+        let dir = temp_root("rollback-cancelled");
+        let generation = dir.join("gen-1");
+        std::fs::create_dir_all(&generation).expect("the generation exists");
+        let target = dir.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the fixture");
+
+        let decision = decide_rollback_confirmation(false, generation.clone(), false);
+        assert!(
+            matches!(decision, RollbackDecision::Aborted),
+            "a cancel aborts"
+        );
+        assert!(generation.is_dir(), "the generation is kept");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("the target is untouched"),
+            "before\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_confirm_approved_carries_the_generation_and_the_external_flag() {
+        // The dialog's confirm hands both the generation and the drift
+        // verdict through: restoring over externally modified files needs
+        // the explicit flag, exactly like the CLI `--confirm-external`.
+        let dir = temp_root("rollback-approved");
+        let generation = dir.join("gen-1");
+        for confirm_external in [false, true] {
+            let RollbackDecision::Proceed {
+                generation: carried,
+                confirm_external: flag,
+            } = decide_rollback_confirmation(true, generation.clone(), confirm_external)
+            else {
+                panic!("an approval must proceed");
+            };
+            assert_eq!(carried, generation);
+            assert_eq!(flag, confirm_external);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_outcomes_mark_busy_frozen_and_cancelled_shapes() {
+        let busy = rollback_outcome_busy(Harness::Claude, false);
+        assert!(!busy.ok && busy.already_running && busy.restored.is_empty());
+        assert!(busy.generation.is_empty());
+
+        let frozen = rollback_outcome_frozen(Harness::Opencode, true);
+        assert!(!frozen.ok && !frozen.already_running && frozen.dry_run);
+        let error = frozen.error.expect("a frozen refusal names itself");
+        assert!(error.contains("frozen"), "was: {error}");
+        assert!(error.contains("refusing to restore"), "was: {error}");
+
+        let aborted = rollback_outcome_aborted(Harness::Claude, false);
+        assert!(!aborted.ok && !aborted.already_running && !aborted.dry_run);
+        assert!(
+            aborted.error.as_deref().is_some_and(|e| e.contains("kept")),
+            "was: {:?}",
+            aborted.error
+        );
+    }
+
+    /// A hermetic briefing round trip: an empty store plus one applied item
+    /// under the harness global root (the whole subtree is writable there,
+    /// the same shape the CLI parity tests use), through the shared
+    /// transaction — the same call the CLI `apply --yes` runs. Returns the
+    /// env, the target file, the generation dir, and the temp dirs to
+    /// remove when the test is done.
+    fn rollback_round_trip_fixture(
+        tag: &str,
+    ) -> (SessionEnv<'static>, PathBuf, PathBuf, Vec<PathBuf>) {
+        use saniwalens::store::OpenMode;
+
+        let state = temp_root(&format!("{tag}-state"));
+        let home = temp_root(&format!("{tag}-home"));
+        let config = temp_root(&format!("{tag}-config"));
+        // `SessionEnv` borrows; leak the owned roots so the env is `'static`
+        // and the caller owns cleanup through the returned dirs.
+        let state_leak: &'static Path = Box::leak(state.into_boxed_path());
+        let home_leak: String = home.display().to_string();
+        let home_leak: &'static str = Box::leak(home_leak.into_boxed_str());
+        let config_leak: &'static Path = Box::leak(config.into_boxed_path());
+        let env = SessionEnv {
+            state_home: Some(state_leak),
+            home: Some(home_leak),
+            config_home: Some(config_leak),
+        };
+        let db_path =
+            Session::resolve_frozen_path(&Harness::Opencode, None, None, &env).expect("store path");
+        std::fs::create_dir_all(db_path.parent().unwrap()).expect("store parent");
+        // An empty but valid store: no rows, so the harness global root
+        // alone bounds the allowlist.
+        drop(Store::open(&db_path, OpenMode::ReadWrite).expect("open store"));
+
+        // The harness global root. `opencode` resolves purely from the
+        // caller's config home (no live `CLAUDE_CONFIG_DIR` leaks in, the
+        // way the `claude` root would), so the fixture stays hermetic.
+        let global = config_leak.join("opencode");
+        std::fs::create_dir_all(&global).expect("global root");
+        let target = global.join("settings.json");
+        std::fs::write(&target, "before\n").expect("write the target");
+        let roots = saniwalens::core::optimize_apply::AllowRoots {
+            global: vec![global],
+            projects: Vec::new(),
+        };
+        let backups = saniwalens::cli::backups_dir(Some(state_leak), Some(Path::new(home_leak)))
+            .expect("backups resolve");
+        let pending = vec![saniwalens::web::optimize_transact::PendingWrite {
+            path: target.clone(),
+            expected_sha256: saniwalens::core::optimize_apply::sha256_hex(b"before\n"),
+            new_body: Some(b"after\n".to_vec()),
+        }];
+        let outcome =
+            saniwalens::web::optimize_transact::apply_selected(&backups, &roots, &pending, false)
+                .expect("the fixture apply writes");
+        assert_eq!(std::fs::read(&target).unwrap(), b"after\n");
+        let cleanup = vec![
+            state_leak.to_path_buf(),
+            PathBuf::from(home_leak),
+            config_leak.to_path_buf(),
+        ];
+        (env, target, outcome.generation, cleanup)
+    }
+
+    #[test]
+    fn rollback_preview_lists_the_manifest_without_writing() {
+        let (env, target, generation, cleanup) = rollback_round_trip_fixture("rollback-preview");
+        let outcome = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(generation.to_str().unwrap()),
+            Some(false),
+            true,
+            true,
+        )
+        .expect("the preview lists");
+        assert!(outcome.ok && !outcome.already_running && outcome.dry_run);
+        assert_eq!(outcome.generation, generation.display().to_string());
+        assert_eq!(outcome.restored, vec![target.display().to_string()]);
+        assert!(outcome.error.is_none());
+        // A preview writes nothing: the applied bytes stay.
+        assert_eq!(std::fs::read(&target).unwrap(), b"after\n");
+        for dir in &cleanup {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn rollback_restore_round_trip_revives_the_pre_apply_bytes() {
+        let (env, target, generation, cleanup) = rollback_round_trip_fixture("rollback-restore");
+        let generation_arg = generation.to_str().unwrap().to_string();
+        // Cancel never reaches the transaction: the generation stays and
+        // the applied bytes stay.
+        let aborted = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(&generation_arg),
+            Some(false),
+            false,
+            false,
+        )
+        .expect("a cancel aborts");
+        assert!(!aborted.ok && !aborted.dry_run);
+        assert!(aborted.error.as_deref().is_some_and(|e| e.contains("kept")));
+        assert_eq!(std::fs::read(&target).unwrap(), b"after\n");
+
+        // The real restore revives the pre-apply bytes exactly.
+        let outcome = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(&generation_arg),
+            Some(false),
+            true,
+            false,
+        )
+        .expect("the restore runs");
+        assert!(outcome.ok && !outcome.dry_run);
+        assert_eq!(outcome.restored, vec![target.display().to_string()]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
+        for dir in &cleanup {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn rollback_restore_refuses_drift_without_the_flag_and_restores_with_it() {
+        // BDD "不正な編集は拒否される": someone edits the file after the
+        // apply, so the restore refuses until the explicit flag arrives —
+        // the CLI `--confirm-external` wording, pinned end to end.
+        let (env, target, generation, cleanup) = rollback_round_trip_fixture("rollback-drift");
+        let generation_arg = generation.to_str().unwrap().to_string();
+        std::fs::write(&target, "external edit\n").expect("drift the file");
+
+        let refused = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(&generation_arg),
+            Some(false),
+            true,
+            false,
+        )
+        .expect_err("drift refuses without the flag");
+        assert!(refused.contains("pass the confirm flag"), "was: {refused}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"external edit\n");
+
+        let outcome = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(&generation_arg),
+            Some(true),
+            true,
+            false,
+        )
+        .expect("the flag restores over the drift");
+        assert!(outcome.ok);
+        assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
+        for dir in &cleanup {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn rollback_restore_refuses_missing_outside_and_frozen_before_any_write() {
+        let (env, target, generation, cleanup) = rollback_round_trip_fixture("rollback-refused");
+        // A path that is not a directory cannot be a generation — the CLI
+        // and the retired endpoint agree on this text.
+        let missing = generation.join("no-such-gen");
+        let err = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(missing.to_str().unwrap()),
+            Some(false),
+            true,
+            false,
+        )
+        .expect_err("a missing generation refuses");
+        assert!(
+            err.contains("no backup generation at that path"),
+            "was: {err}"
+        );
+
+        // A real directory outside the backups root is denied before
+        // anything is read.
+        let outside = temp_root("rollback-outside-root");
+        let err = restore_generation_data(
+            &env,
+            false,
+            Some("opencode"),
+            Some(outside.to_str().unwrap()),
+            Some(false),
+            true,
+            false,
+        )
+        .expect_err("an outside generation refuses");
+        assert!(err.contains("not_allowed"), "was: {err}");
+
+        // Frozen refuses even a valid restore: mutations are disabled.
+        let frozen_outcome = restore_generation_data(
+            &env,
+            true,
+            Some("opencode"),
+            Some(generation.to_str().unwrap()),
+            Some(false),
+            true,
+            false,
+        )
+        .expect("frozen answers with a refusal outcome");
+        assert!(!frozen_outcome.ok && !frozen_outcome.dry_run);
+        assert!(
+            frozen_outcome
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("frozen")),
+            "was: {:?}",
+            frozen_outcome.error
+        );
+        let _ = std::fs::remove_dir_all(&outside);
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"after\n",
+            "refusals write nothing"
+        );
+        for dir in &cleanup {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn optimize_rollback_stage_is_distinct_from_plan_apply_and_analyze() {
+        // The window tells runs apart by stage string alone: the rollback
+        // name collides with neither the other optimize stages nor any
+        // analyze stage.
+        assert_ne!(OPTIMIZE_ROLLBACK_STAGE, OPTIMIZE_PLAN_STAGE);
+        assert_ne!(OPTIMIZE_ROLLBACK_STAGE, OPTIMIZE_APPLY_STAGE);
+        for stage in Stage::ALL {
+            assert_ne!(OPTIMIZE_ROLLBACK_STAGE, stage.wire_name());
+        }
+    }
+
+    #[test]
+    fn rollback_progress_event_carries_the_count_on_the_shared_envelope() {
+        let event = rollback_progress_event(2);
+        assert_eq!(event.stage, OPTIMIZE_ROLLBACK_STAGE);
+        assert_eq!(event.done, Some(2));
+        assert!(event.total.is_none());
+        assert!(event.message.is_none());
+        let json = serde_json::to_value(&event).expect("event serializes");
+        assert_eq!(json["stage"], OPTIMIZE_ROLLBACK_STAGE);
+        assert_eq!(json["message"], serde_json::Value::Null);
     }
 }

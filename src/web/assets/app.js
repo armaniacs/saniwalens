@@ -35,7 +35,6 @@ import {
   fetchPlanResult,
   postApply,
   postBriefing,
-  postRollback,
   pushProgressLine,
   startPlan,
   subscribePlanEvents,
@@ -128,10 +127,6 @@ const state = {
     applyError: null,
     lastApplied: null,
     briefingPending: false,
-    history: [],
-    armRollback: null,
-    rollbackBusy: null,
-    rollbackError: null,
   },
 };
 
@@ -1391,12 +1386,6 @@ const actions = {
       opt.applying = false;
       opt.preview = null;
       opt.lastApplied = outcome;
-      opt.history = [...(opt.history || []), {
-        generation: outcome.generation,
-        applied: outcome.applied,
-        at: new Date().toISOString(),
-        restored: null,
-      }];
       opt.selected = [];
     } catch (err) {
       opt.applying = false;
@@ -1415,41 +1404,6 @@ const actions = {
     state.optimize.preview = null;
     rerender();
     restoreConfirmReturnFocus();
-  },
-  async onOptimizeRollback(generation) {
-    const opt = state.optimize;
-    if (opt.armRollback !== generation) {
-      opt.armRollback = generation;
-      opt.rollbackError = null;
-      rerender();
-      return;
-    }
-    if (opt.rollbackBusy) return;
-    opt.rollbackBusy = generation;
-    opt.rollbackError = null;
-    rerender();
-    try {
-      const outcome = await postRollback({
-        harness: optimizeTarget().harness,
-        generation,
-        confirmExternal: false,
-      });
-      opt.rollbackBusy = null;
-      opt.armRollback = null;
-      opt.history = (opt.history || []).map((entry) => (
-        entry.generation === generation
-          ? { ...entry, restored: outcome.restored }
-          : entry
-      ));
-    } catch (err) {
-      opt.rollbackBusy = null;
-      if (err instanceof ApiError && err.status === 401) {
-        handleError(err);
-        return;
-      }
-      opt.rollbackError = apiDetail(err);
-    }
-    rerender();
   },
 };
 

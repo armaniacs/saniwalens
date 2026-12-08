@@ -727,7 +727,7 @@ fn confirm_dialogs_decline_on_escape_and_trap_tab() {
     let apply = between(
         opt.as_str(),
         "function renderConfirmModal",
-        "function renderHistoryCard",
+        "export function renderOptimizeTab",
     );
     assert!(
         apply.contains("if (ev.target === overlay) actions.onOptimizeModalClose()"),
@@ -817,7 +817,7 @@ fn confirm_closes_hand_focus_back_to_the_arming_trigger() {
     let apply_close = between(
         app.as_str(),
         "onOptimizeModalClose() {",
-        "async onOptimizeRollback",
+        "document.addEventListener",
     );
     let repaint = apply_close
         .find("rerender()")

@@ -175,6 +175,12 @@ The SQL panel issues read-only queries through the same bounds the CLI shares (`
 | --- | --- | --- |
 | `save_export_bundle` | `(harness?, path?) -> ExportBundlePayload` | Writes the PBI-11 redacted shareable bundle to the window-chosen file as the same pretty JSON `saniwalens export --format json` prints — one builder (`cli::export::build_export_bundle`, `pub` for this), two surfaces. The window picks the destination through the native save dialog (`dialog:allow-save`); cancel never reaches the IPC. Read-only throughout (a missing store refuses instead of materializing), so allowed under `--frozen`, like the retired web snapshot this replaces. |
 
+### IPC API (rollback, PBI 16)
+
+| Command | Signature (shape) | Notes |
+| --- | --- | --- |
+| `rollback_optimize` | `(harness, generation, confirm_external?, confirmed, dry_run) -> RollbackOutcome` | Restores one backup generation through the PBI-12 lib path (`web::optimize_transact::rollback_generation`, never a reimplementation): `dry_run` previews the manifest's entries into the inline confirm dialog, the real restore runs only on `confirmed`, and files changed since the apply need the explicit `confirm_external` flag — the CLI `--yes` / `--dry-run` / `--confirm-external` vocabulary, one for one. Cancel folds before the slot, the store, and the boundary (`Aborted`: the generation stays, nothing changes). Refuses while `frozen` (the same bit doubles into the transaction) and while the optimize slot is held (shared with plan/apply/sweep); a missing store refuses instead of materializing. Emits the `optimize-rollback` stage frame plus the terminal `done` / `failed` frame on the shared progress event. |
+
 ## Frontend Contract (`gui/dist/`)
 
 Zero-build, ES modules, talking to Tauri v2's global bridge
@@ -235,10 +241,17 @@ window-level `tauri://drag-drop` path.
   `[hidden]` panel listing the saved plans and backup generations newest
   first with sizes (`get_cleanup`), plus a keep-count input (default 3,
   non-negative integers only) and one explicit `Delete older` sweep button
-  (`run_cleanup_keep`). Loading the list never deletes; the sweep button is
-  the only deletion path and goes inert while `frozen` or while an
-  optimize/cleanup run holds the slot. The window never names victims — it
-  passes `keep` and the backend keeps the newest per area (the Task A pin).
+  (`run_cleanup_keep`). PBI 16 adds a per-generation `Restore` button to the
+  backups list: the click previews through `rollback_optimize` (`dry_run`)
+  into an inline dialog with the would-restore list and an explicit
+  external-drift checkbox, and only the dialog's confirm runs the real
+  restore (`confirmed`, `confirm_external`) — the CLI `--yes` / `--dry-run` /
+  `--confirm-external` vocabulary, through the same transaction. Cancel keeps
+  the generation and changes nothing. Loading the list never deletes; the
+  sweep button is the only deletion path and goes inert while `frozen` or
+  while an optimize/cleanup run holds the slot, and the restore buttons go
+  inert under the same bit. The window never names victims — it passes
+  `keep` and the backend keeps the newest per area (the Task A pin).
 
 ## Icons & Bundling
 
@@ -280,9 +293,11 @@ window-level `tauri://drag-drop` path.
   configured silently.
 - **Deliberately web-only**: the SQL-result CSV/JSON downloads (web Slice 2)
   stay web-only with no GUI roadmap entry; revisit only if the owner
-  explicitly asks. (The read-only SQL explorer, the config.toml editor, and
-  — per IPC API (export, PBI 14) — the redacted shareable bundle have been
-  ported to the GUI; the web's settings editor and HTML snapshot retired in
+  explicitly asks. (The read-only SQL explorer, the config.toml editor,
+  the backup-generation restore, and — per IPC API (export, PBI 14) — the
+  redacted shareable bundle have been
+  ported to the GUI; the web's settings editor, HTML snapshot, and rollback
+  route retired in
   the same changes. `web.md` is EOL/frozen.)
 
 ## Roadmap
@@ -305,14 +320,15 @@ window-level `tauri://drag-drop` path.
   picked root owned by the window and the backend stateless. The en/ja
   dictionary holds 144 keys per language at landing with key symmetry
   enforced by the web-check gate (plus a boot-time console check); the
-  CP932 gate's `gui` family floor has since moved with the copy (231 after
-  the PBI 14 export rail).
+  CP932 gate's `gui` family floor has since moved with the copy (241 after
+  the PBI 16 rollback rail).
 - **Slice 3b (landed)**: the optimize workflow (plan preview → inline
   confirm → apply with per-generation backups, plus the cleanup screen for
-  saved plans and backups), wired through the four change IPC
-  (`run_optimize_plan` / `apply_optimize` / `get_cleanup` /
-  `run_cleanup_keep`) with the optimize guard slot shared by apply and
-  sweep. The browser translation held: no web-only state (session storage,
+  saved plans and backups, plus the per-generation restore (PBI 16)), wired
+  through the five change IPC
+  (`run_optimize_plan` / `apply_optimize` / `rollback_optimize` /
+  `get_cleanup` / `run_cleanup_keep`) with the optimize guard slot shared by
+  apply, restore, and sweep. The browser translation held: no web-only state (session storage,
   SSE jobs) crossed over — the window reuses the progress event, the rail
   controls, and the `cli::cleanup` seam instead.
 - **PBI 15 (landed)**: the config.toml editor as the twelfth rail tab,
@@ -330,5 +346,14 @@ window-level `tauri://drag-drop` path.
   state untouched and a missing store guides to Analyze. The web's HTML
   snapshot builder, its redaction policy, the dashboard export button, and
   the export e2e retired in the same change.
+- **PBI 16 (landed)**: the backup-generation restore as per-row `Restore`
+  buttons in the cleanup panel, wired through one rollback IPC
+  (`rollback_optimize`) reusing the PBI-12 shared transaction
+  (`rollback_generation`; preview, confirm, and external-drift flag match the
+  CLI `--dry-run` / `--yes` / `--confirm-external` vocabulary, refusals pin
+  the same wording). The web's `POST /api/optimize/rollback` route, its
+  history-card restore UI, and its endpoint tests retired in the same change;
+  the web apply route and the briefing text editor (plan input, PBI 17
+  territory) stay.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).

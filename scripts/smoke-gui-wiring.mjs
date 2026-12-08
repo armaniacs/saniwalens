@@ -1070,6 +1070,91 @@ check(
   "only the missing-store wording routes, got " + JSON.stringify(mapExportError("save export: boom")),
 );
 
+// (18) PBI 16 rollback wiring: the cleanup panel lists each backup
+// generation with a Restore button; a restore previews (dry_run) into an
+// inline dialog carrying the would-restore list plus the explicit
+// external-drift checkbox, and the real restore runs on confirm only. The
+// transaction is the PBI-12 lib path backend-side (rollback_optimize);
+// cancel never reaches the IPC and the generation stays.
+for (
+  const id of [
+    "rollback-dialog-overlay",
+    "rollback-dialog-lead",
+    "rollback-dialog-paths",
+    "rollback-dialog-generation",
+    "rollback-dialog-external",
+    "rollback-dialog-cancel",
+    "rollback-dialog-confirm",
+  ]
+) {
+  check(
+    "index.html carries #" + id,
+    html.includes('id="' + id + '"'),
+    'no id="' + id + '" in index.html',
+  );
+}
+check(
+  "rollback dialog carries the dictionary labels",
+  /id="rollback-dialog-overlay"[^]*data-i18n="cleanup\.dialog\.title"/.test(html) &&
+    html.includes('data-i18n="cleanup.dialog.wouldRestore"') &&
+    html.includes('data-i18n="cleanup.dialog.external"'),
+  "the rollback dialog must render through data-i18n, never hardcoded labels",
+);
+check(
+  "cleanup backups rows carry a Restore button",
+  js.includes("rollback-restore-button") && js.includes('t("cleanup.restore")'),
+  "no rollback-restore-button class with the dictionary label",
+);
+check(
+  "restores preview through rollback_optimize dryRun",
+  js.includes('invoke("rollback_optimize"') && js.includes("dryRun: true"),
+  "no rollback_optimize preview invoke carrying dryRun",
+);
+check(
+  "confirm carries the external checkbox verdict",
+  js.includes("confirmExternal:") && js.includes("rollback-dialog-external"),
+  "no confirmExternal wiring from the dialog checkbox",
+);
+check(
+  "a refused restore keeps the panel (notice, not the error panel)",
+  js.includes("onRollbackPreviewClick") && js.includes("setCleanupNotice("),
+  "a refused restore must land in the panel notice, keeping the list",
+);
+const ROLLBACK_DICT_KEYS = [
+  "optimize.stageRollback",
+  "cleanup.restore",
+  "cleanup.dialog.title",
+  "cleanup.dialog.lead",
+  "cleanup.dialog.wouldRestore",
+  "cleanup.dialog.external",
+  "cleanup.dialog.confirm",
+  "cleanup.dialog.cancel",
+  "cleanup.dialog.kept",
+  "cleanup.restored",
+];
+for (const key of ROLLBACK_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "stageLabel arms the rollback stage",
+  js.includes('"optimize-rollback"') && js.includes('t("optimize.stageRollback")'),
+  'no "optimize-rollback" stage wired to the dictionary copy',
+);
+check(
+  "restore buttons go inert while frozen or running",
+  js.includes("updateRollbackButtons()") && js.includes("rollbackRunning"),
+  "no inert wiring for the restore buttons on frozen/running",
+);
+check(
+  "rollback render builds DOM without innerHTML",
+  js.includes("renderRollbackRows(") && !/renderRollbackRows[\s\S]{0,4000}?\.innerHTML/.test(js),
+  "the rollback rows must build through el/appendChild, never innerHTML",
+);
+
 for (const line of passes) console.log(line);
 if (failures.length > 0) {
   for (const line of failures) console.error(line);

@@ -230,12 +230,6 @@ export function postApply({ harness, items, dryRun }) {
   return apiPostJson("/api/optimize/apply", body);
 }
 
-export function postRollback({ harness, generation, confirmExternal }) {
-  const body = { generation, confirm_external: Boolean(confirmExternal) };
-  if (harness) body.harness = harness;
-  return apiPostJson("/api/optimize/rollback", body);
-}
-
 /* ---- Clipboard (Clipboard API with a textarea fallback) ---- */
 
 export async function copyText(text) {
@@ -887,46 +881,6 @@ function renderConfirmModal(state, actions) {
   return overlay;
 }
 
-function renderHistoryCard(state, actions) {
-  const { lang } = state;
-  const opt = state.optimize;
-  const sec = el("section", "panel-section");
-  sec.append(el("h2", "section-title", t(lang, "optimize.history_title")));
-  const history = Array.isArray(opt.history) ? opt.history : [];
-  if (history.length === 0) {
-    sec.append(el("p", "section-desc", t(lang, "optimize.history_empty")));
-    return sec;
-  }
-  for (const entry of history) {
-    const row = el("div", "history-row");
-    row.append(el("span", "mono", entry.generation));
-    row.append(el("span", "pill pill-neutral", String((entry.applied || []).length)));
-    if (entry.restored) {
-      row.append(el("span", "pill pill-good", t(lang, "optimize.rollback_done", { count: entry.restored.length })));
-    }
-    const armed = opt.armRollback === entry.generation;
-    const btn = el(
-      "button",
-      "btn-secondary",
-      armed
-        ? t(lang, "optimize.rollback_armed", { generation: entry.generation })
-        : t(lang, "optimize.rollback"),
-    );
-    btn.type = "button";
-    btn.disabled = Boolean(opt.rollbackBusy) || Boolean(state.meta && state.meta.frozen);
-    btn.addEventListener("click", () => actions.onOptimizeRollback(entry.generation));
-    row.append(btn);
-    sec.append(row);
-  }
-  if (opt.rollbackError) {
-    const err = el("div", "banner banner-danger");
-    err.setAttribute("role", "alert");
-    err.textContent = t(lang, "optimize.rollback_failed", { detail: opt.rollbackError });
-    sec.append(err);
-  }
-  return sec;
-}
-
 export function renderOptimizeTab(state, actions, next = null) {
   const { lang } = state;
   const opt = state.optimize;
@@ -975,7 +929,6 @@ export function renderOptimizeTab(state, actions, next = null) {
 
   sec.append(renderBriefingCard(state, actions, next));
   sec.append(renderPlanCard(state, actions, next));
-  sec.append(renderHistoryCard(state, actions));
   // The armed briefing confirm, rendered last like the apply modal: the
   // overlay covers the page, so nothing behind it can change while the
   // user decides.
