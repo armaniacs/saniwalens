@@ -953,7 +953,7 @@ export function renderOptimizeTab(state, actions, next = null) {
     ),
     selectorField(
       "opt-language",
-      t(lang, "settings.language"),
+      t(lang, "optimize.language"),
       [["en", "en"], ["ja", "ja"]],
       draft.language || lang,
       (v) => actions.onOptimizeDraftChange("language", v),

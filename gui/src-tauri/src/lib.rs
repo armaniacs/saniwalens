@@ -1077,6 +1077,175 @@ async fn run_sql_query(
     .map_err(|err| format_gui_error("run query", err))?
 }
 
+/// One configured profile as the window edits it: the file's own harness,
+/// plus the `db` the file names (read-only here — the GUI edits harnesses,
+/// mirroring the CLI `--set profile.<name>=<harness>` vocabulary).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigProfilePayload {
+    pub harness: Option<String>,
+    pub db: Option<String>,
+}
+
+/// The GUI-shaped counterpart of the shared `ConfigResponse`: the file's
+/// own values plus the resolved effective defaults, in the window's
+/// camelCase vocabulary.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigPayload {
+    pub exists: bool,
+    pub path: Option<String>,
+    pub default_harness: Option<String>,
+    pub language: Option<String>,
+    pub profiles: BTreeMap<String, ConfigProfilePayload>,
+    pub resolved_default_harness: &'static str,
+    pub resolved_language: &'static str,
+    pub language_source: &'static str,
+}
+
+/// Pure mapping of the shared read into the window's payload — the same
+/// field vocabulary the CLI `--format json` and the retired web endpoint
+/// serve, so the window and the CLI agree on every field.
+fn config_payload(data: &saniwalens::web::api::ConfigResponse) -> ConfigPayload {
+    ConfigPayload {
+        exists: data.exists,
+        path: data.path.clone(),
+        default_harness: data.default_harness.clone(),
+        language: data.language.clone(),
+        profiles: data
+            .profiles
+            .iter()
+            .map(|(name, profile)| {
+                (
+                    name.clone(),
+                    ConfigProfilePayload {
+                        harness: profile.harness.clone(),
+                        db: profile.db.clone(),
+                    },
+                )
+            })
+            .collect(),
+        resolved_default_harness: data.resolved_default_harness,
+        resolved_language: data.resolved_language,
+        language_source: data.language_source,
+    }
+}
+
+/// Read the live `config.toml` and resolve the effective defaults through
+/// the shared loader — the same `read_config_data` the CLI serves. Pure
+/// over the caller's env so tests pin it hermetically.
+fn read_config_payload(env: &SessionEnv) -> Result<ConfigPayload, String> {
+    let data = saniwalens::web::api::read_config_data(env)
+        .map_err(|err| format_gui_error("load config", err))?;
+    Ok(config_payload(&data))
+}
+
+/// Translate the discrete `save_config` IPC args into the shared update: the
+/// same values-before-location order the CLI runs (validate first, locate
+/// the file only when something is touched). Absent and blank args alike
+/// leave the file alone — the `non_empty_param` rule the window vocabulary
+/// applies, with surrounding whitespace trimmed — so an untouched field can
+/// never refuse nor write.
+fn build_config_update(
+    default_harness: Option<&str>,
+    language: Option<&str>,
+    profiles: Option<BTreeMap<String, String>>,
+) -> Result<saniwalens::adapter::config_file::ConfigUpdate, String> {
+    let clean = |value: Option<&str>| {
+        let trimmed = value.unwrap_or_default().trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+    let update = saniwalens::adapter::config_file::ConfigUpdate {
+        default_harness: clean(default_harness),
+        language: clean(language),
+        profiles,
+    };
+    saniwalens::adapter::config_file::validate_config_update(&update)
+        .map_err(|err| format_gui_error("save config", err))?;
+    Ok(update)
+}
+
+/// Validate, persist, and re-read through the shared save path — the same
+/// `apply_config_update` the CLI runs, so validation wording and the
+/// line-preserving upsert can never drift between the surfaces. `frozen`
+/// refuses first (mirroring the retired web endpoint's 409 and the apply
+/// IPC's frozen outcome): mutations are disabled.
+fn save_config_data(
+    env: &SessionEnv,
+    frozen: bool,
+    default_harness: Option<&str>,
+    language: Option<&str>,
+    profiles: Option<BTreeMap<String, String>>,
+) -> Result<ConfigPayload, String> {
+    if frozen {
+        return Err(format_gui_error(
+            "save config",
+            "mutations are disabled (frozen mode): refusing to save",
+        ));
+    }
+    let update = build_config_update(default_harness, language, profiles)?;
+    let touched =
+        update.default_harness.is_some() || update.language.is_some() || update.profiles.is_some();
+    if touched {
+        let path = saniwalens::session_env::config_file_path(env.config_home, env.home)
+            .ok_or_else(|| {
+                format_gui_error(
+                    "save config",
+                    "no config file location (no XDG_CONFIG_HOME or HOME)",
+                )
+            })?;
+        saniwalens::adapter::config_file::apply_config_update(&path, &update)
+            .map_err(|err| format_gui_error("save config", err))?;
+    }
+    read_config_payload(env)
+}
+
+/// The current `config.toml` content plus the resolved effective defaults:
+/// the shared read, assembled on the blocking pool. Read-only: allowed
+/// under `--frozen`, exactly like the retired web endpoint this replaces.
+#[tauri::command]
+async fn get_config() -> Result<ConfigPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        read_config_payload(&env)
+    })
+    .await
+    .map_err(|err| format_gui_error("load config", err))?
+}
+
+/// Validate and persist `config.toml` edits through the shared save path.
+/// Every value is validated before anything is written; the write itself is
+/// the byte-preserving line upsert, so existing comments and unknown keys
+/// survive the round trip.
+#[tauri::command]
+async fn save_config(
+    state: tauri::State<'_, Arc<GuiState>>,
+    default_harness: Option<String>,
+    language: Option<String>,
+    profiles: Option<BTreeMap<String, String>>,
+) -> Result<ConfigPayload, String> {
+    let gui = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let frozen = gui.frozen.load(Ordering::Relaxed);
+        save_config_data(
+            &env,
+            frozen,
+            default_harness.as_deref(),
+            language.as_deref(),
+            profiles,
+        )
+    })
+    .await
+    .map_err(|err| format_gui_error("save config", err))?
+}
+
 /// The per-OS reveal command: `open -R` on macOS, `explorer /select,` on
 /// Windows, nothing elsewhere (cfg'd, per the backend contract).
 fn reveal_argv(path: &str) -> Option<(&'static str, Vec<String>)> {
@@ -2000,7 +2169,7 @@ async fn run_cleanup_keep(
     .map_err(|err| format_gui_error("sweep cleanup", err))?
 }
 
-/// Build the Tauri app and run its event loop: the eleven IPC commands and
+/// Build the Tauri app and run its event loop: the thirteen IPC commands and
 /// the shared state holding the analyze and optimize guards — the window
 /// logic lives in the frontend.
 pub fn run() {
@@ -2014,6 +2183,8 @@ pub fn run() {
             get_view,
             get_sql_schema,
             run_sql_query,
+            get_config,
+            save_config,
             reveal_store,
             run_optimize_plan,
             apply_optimize,
@@ -3188,5 +3359,134 @@ mod tests {
             error.contains("not authorized") || error.contains("read-only"),
             "a write refuses through the read-only chain: {error}"
         );
+    }
+
+    // ---- PBI 15 (gui-config-edit): config read/write through the PBI-10 lib path ----
+    //
+    // RED: `build_config_update` does not exist yet — this module must
+    // fail to compile until the IPC layer lands (GREEN).
+
+    #[test]
+    fn config_save_refuses_unknown_harness_with_the_cli_wording() {
+        // The CLI renders the same `Display` into stderr and the web endpoint
+        // maps it to `invalid_harness`; the GUI IPC pins the same text here.
+        let err = build_config_update(Some("borg"), None, None).expect_err("borg refuses");
+        assert!(
+            err.contains("unknown harness 'borg' (claude | opencode | kilocode)"),
+            "was: {err}"
+        );
+        assert!(err.starts_with("save config: "), "was: {err}");
+    }
+
+    #[test]
+    fn config_save_refuses_bad_language_and_profile_names_with_the_cli_wording() {
+        let err = build_config_update(None, Some("fr"), None).expect_err("fr refuses");
+        assert!(
+            err.contains("unknown language 'fr' (en | ja)"),
+            "was: {err}"
+        );
+        let mut profiles = BTreeMap::new();
+        profiles.insert("bad name".to_string(), "claude".to_string());
+        let err = build_config_update(None, None, Some(profiles)).expect_err("bad name refuses");
+        assert!(
+            err.contains("invalid profile name 'bad name'"),
+            "was: {err}"
+        );
+        let mut profiles = BTreeMap::new();
+        profiles.insert("work".to_string(), "borg".to_string());
+        let err = build_config_update(None, None, Some(profiles)).expect_err("bad harness refuses");
+        assert!(
+            err.contains("unknown harness 'borg' for profile 'work'"),
+            "was: {err}"
+        );
+    }
+
+    #[test]
+    fn config_save_treats_absent_and_empty_ipc_args_alike() {
+        // The GUI's `non_empty_param` rule: an untouched field arrives as an
+        // empty string and must leave the file alone, never refuse.
+        let untouched =
+            build_config_update(Some(""), Some("  "), None).expect("empty is untouched");
+        assert!(untouched.default_harness.is_none());
+        assert!(untouched.language.is_none());
+    }
+
+    #[test]
+    fn config_payload_maps_the_shared_response_to_camel_case() {
+        let dir = temp_root("config-payload");
+        let config = dir.join("config");
+        std::fs::create_dir_all(config.join("saniwalens")).unwrap();
+        std::fs::write(
+            config.join("saniwalens").join("config.toml"),
+            "default_harness = \"opencode\"\nlanguage = \"ja\"\n",
+        )
+        .unwrap();
+        let env = SessionEnv {
+            state_home: Some(&dir),
+            home: None,
+            config_home: Some(&config),
+        };
+        let data = saniwalens::web::api::read_config_data(&env).expect("shared read works");
+        let payload = config_payload(&data);
+        assert!(payload.exists);
+        assert_eq!(payload.default_harness.as_deref(), Some("opencode"));
+        assert_eq!(payload.language.as_deref(), Some("ja"));
+        assert_eq!(payload.resolved_default_harness, "opencode");
+        assert_eq!(payload.resolved_language, "ja");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_save_round_trip_writes_and_rereads_through_the_shared_path() {
+        // BDD "正常な内容では永続化される": a valid save lands on disk and
+        // reads back; comments and unknown keys survive the round trip.
+        let dir = temp_root("config-roundtrip");
+        let config = dir.join("config");
+        let path = config.join("saniwalens").join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "# hand-kept comment\nunknown_key = true\n").unwrap();
+        let env = SessionEnv {
+            state_home: Some(&dir),
+            home: None,
+            config_home: Some(&config),
+        };
+        let payload =
+            save_config_data(&env, false, Some("kilocode"), Some("ja"), None).expect("save works");
+        assert_eq!(payload.default_harness.as_deref(), Some("kilocode"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# hand-kept comment"),
+            "comments survive: {text:?}"
+        );
+        assert!(
+            text.contains("unknown_key = true"),
+            "unknown keys survive: {text:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_save_refuses_before_touching_the_disk_and_under_frozen() {
+        // BDD "不正な内容で...拒否され": a refused write leaves no file
+        // behind (the shared path validates before touching the disk).
+        let dir = temp_root("config-refused");
+        let config = dir.join("config");
+        let env = SessionEnv {
+            state_home: Some(&dir),
+            home: None,
+            config_home: Some(&config),
+        };
+        let err =
+            save_config_data(&env, false, Some("borg"), None, None).expect_err("borg refuses");
+        assert!(err.contains("unknown harness 'borg'"), "was: {err}");
+        assert!(
+            !config.join("saniwalens").join("config.toml").exists(),
+            "a refused write creates no file"
+        );
+        // Frozen refuses even a valid save: mutations are disabled.
+        let err =
+            save_config_data(&env, true, Some("claude"), None, None).expect_err("frozen refuses");
+        assert!(err.contains("frozen"), "was: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

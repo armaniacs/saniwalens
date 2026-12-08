@@ -3,7 +3,7 @@ import { makeTempHome } from "../helpers/seed.js";
 import { startWeb, stopWeb, apiHeaders, type WebServer } from "../helpers/server.js";
 import { exchangeDirectly } from "../helpers/auth.js";
 
-test("analyze accepts job; config round-trips; cleanup dry-run previews; frozen blocks writes", async () => {
+test("analyze accepts job; cleanup dry-run previews; frozen blocks writes", async () => {
   const home = await makeTempHome("actions");
   const srv: WebServer = await startWeb(home);
   try {
@@ -17,15 +17,11 @@ test("analyze accepts job; config round-trips; cleanup dry-run previews; frozen 
     });
     expect([202, 409]).toContain(analyze.status);
 
-    const cfgGet = await fetch(`http://127.0.0.1:${srv.port}/api/config`, { headers: apiHeaders(token) });
-    expect(cfgGet.status).toBe(200);
-
-    const cfgBad = await fetch(`http://127.0.0.1:${srv.port}/api/config`, {
-      method: "POST",
-      headers: { ...apiHeaders(token), Origin: origin },
-      body: JSON.stringify({ language: "xx-invalid" }),
-    });
-    expect(cfgBad.status).toBe(400);
+    // The config editor moved to the native GUI and `saniwalens config`
+    // (PBI 15): the web route is gone, so an unknown path 404s through the
+    // shared router instead of serving config.
+    const cfgGone = await fetch(`http://127.0.0.1:${srv.port}/api/config`, { headers: apiHeaders(token) });
+    expect(cfgGone.status).toBe(404);
 
     const cleanupDry = await fetch(`http://127.0.0.1:${srv.port}/api/cleanup`, {
       method: "POST",

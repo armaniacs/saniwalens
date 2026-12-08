@@ -91,6 +91,10 @@ stuck / trend / models / sessions / prompts）を表で示し、trend タブに�
 
 SQL Explorer パネルは同じストアに読取専用クエリを実行します（`SELECT` のみ。行ウィンドウ／上限／タイムアウトは `saniwalens sql` と同一です）。
 
+Config タブはツール自身の `config.toml`（既定のハーネス・表示言語・名前付き
+プロファイル）を `saniwalens config --set` と同じ検証経路で編集します。
+不正な値は同じ文言で拒否され、保存してもコメントや未知のキーは保持されます。
+
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) から OS に
 合ったアーカイブを展開してください。macOS は
 `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip`、Windows は

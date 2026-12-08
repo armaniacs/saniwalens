@@ -89,6 +89,11 @@ its screens and options may change between releases.
 
 The SQL Explorer panel runs read-only queries against the same store (`SELECT` only, with the same row window/ceiling/timeout bounds as `saniwalens sql`).
 
+A Config tab edits the tool's own `config.toml` (default harness, display
+language, named profiles) through the same validated path as
+`saniwalens config --set`: invalid values are refused with the same
+wording, and saving preserves comments and unknown keys.
+
 Download the archive for your OS from a
 [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip
 it: `saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip` (macOS) or

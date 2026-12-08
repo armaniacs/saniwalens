@@ -14,7 +14,7 @@ const invoke = bridge && bridge.core ? bridge.core.invoke : undefined;
 const listen = bridge && bridge.event ? bridge.event.listen : undefined;
 
 const PROGRESS_EVENT = "saniwalens://progress";
-const VIEWS = ["doctor", "waste", "inventory", "usage", "failures", "stuck", "trend", "models", "sessions", "prompts", "sql"];
+const VIEWS = ["doctor", "waste", "inventory", "usage", "failures", "stuck", "trend", "models", "sessions", "prompts", "sql", "config"];
 
 // --- i18n ----------------------------------------------------------------
 
@@ -67,6 +67,27 @@ const DICTIONARIES = {
     "tabs.sessions": "Sessions",
     "tabs.prompts": "Prompts",
     "tabs.sql": "SQL",
+    "tabs.config": "Config",
+    "config.title": "Configuration (config.toml)",
+    "config.description": "Edit the default harness, display language, and named profiles. Saving preserves comments and unknown keys. Profiles can be added or updated here; removing one still needs a file edit.",
+    "config.defaultHarness": "Default harness",
+    "config.language": "Language",
+    "config.profiles": "Profiles",
+    "config.noProfiles": "No profiles yet.",
+    "config.profileName": "Profile name",
+    "config.profileHarness": "Harness",
+    "config.profileAdd": "Add / update profile",
+    "config.invalidName": "Profile names allow letters, digits, - and _ only",
+    "config.save": "Save settings",
+    "config.saving": "Saving...",
+    "config.saved": "Saved to {path}",
+    "config.saveFailed": "Could not save settings",
+    "config.path": "File: {path}",
+    "config.pathMissing": "No config file location",
+    "config.error.invalidHarness": "Unknown harness. Use claude, opencode, or kilocode.",
+    "config.error.invalidLanguage": "Unknown language. Use en or ja.",
+    "config.error.invalidProfile": "Check the profile name and harness.",
+    "config.error.frozen": "Frozen mode: config editing is disabled.",
     "sql.headType": "Type",
     "sql.headName": "Name",
     "sql.queryLabel": "SQL query",
@@ -276,6 +297,27 @@ const DICTIONARIES = {
     "tabs.sessions": "セッション",
     "tabs.prompts": "プロンプト",
     "tabs.sql": "SQL",
+    "tabs.config": "設定",
+    "config.title": "設定 (config.toml)",
+    "config.description": "既定のハーネス・表示言語・名前付きプロファイルを編集します。保存してもコメントや未知のキーは保持されます。プロファイルの削除はファイルの直接編集で行ってください。",
+    "config.defaultHarness": "既定のハーネス",
+    "config.language": "表示言語",
+    "config.profiles": "プロファイル",
+    "config.noProfiles": "プロファイルはまだありません。",
+    "config.profileName": "プロファイル名",
+    "config.profileHarness": "ハーネス",
+    "config.profileAdd": "プロファイルを追加・更新",
+    "config.invalidName": "プロファイル名は英数・-・_ のみです",
+    "config.save": "設定を保存",
+    "config.saving": "保存中...",
+    "config.saved": "{path} に保存しました",
+    "config.saveFailed": "設定の保存に失敗しました",
+    "config.path": "ファイル: {path}",
+    "config.pathMissing": "設定ファイルの場所がありません",
+    "config.error.invalidHarness": "不明なハーネスです。claude・opencode・kilocode のいずれかにしてください。",
+    "config.error.invalidLanguage": "不明な言語です。en か ja にしてください。",
+    "config.error.invalidProfile": "プロファイル名とハーネスを確認してください。",
+    "config.error.frozen": "凍結モード中のため設定を編集できません。",
     "sql.headType": "種別",
     "sql.headName": "名前",
     "sql.queryLabel": "SQLクエリ",
@@ -744,6 +786,12 @@ async function loadCurrentView() {
     // The SQL tab is a query panel, not a get_view response: the schema
     // preloads here and the run rides its own button.
     await loadSqlPanel(reqId);
+    return;
+  }
+  if (activeView === "config") {
+    // The config tab is an editor, not a get_view response: the file loads
+    // here and the save rides its own button.
+    await loadConfigPanel(reqId);
     return;
   }
   const params = { view: activeView };
@@ -1495,6 +1543,318 @@ async function onSqlRunClick() {
   }
 }
 
+// --- config panel (PBI 15) --------------------------------------------------
+//
+// The config.toml editor: reads through get_config, saves through
+// save_config. Both ride the PBI-10 shared lib path backend-side, so the
+// window never reimplements validation or the line-preserving upsert. The
+// panel renders dynamically into the shared view stage (uniform tab
+// behavior), like the SQL panel.
+
+// Live refs into the config panel; set by renderConfigPanel, read by the
+// save handler. The panel re-renders from configDraft on every tab open,
+// profile add, save, and language switch, so unsaved edits live in the
+// draft, never in the DOM.
+let configEls = null;
+let configSaving = false;
+// The last good config payload (ConfigPayload camelCase); null until the
+// first successful load.
+let lastConfig = null;
+// The editable draft: harness, language, and profile rows plus the pending
+// new-profile row. Change listeners sync the DOM into it; the save handler
+// is its only reader.
+let configDraft = null;
+
+// A get_config payload becomes the editable draft. Dependency-free on
+// purpose: scripts/smoke-gui-wiring.mjs extracts this function out of the
+// source text and executes it under Node (no browser here), so it must
+// never touch t(), the DOM, or the bridge.
+function configDraftFromResponse(config) {
+  const rawProfiles = config && config.profiles && typeof config.profiles === "object"
+    ? config.profiles
+    : {};
+  const profiles = Object.entries(rawProfiles).map(([name, p]) => ({
+    name,
+    harness: (p && p.harness) || "claude",
+  }));
+  profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return {
+    path: (config && config.path) || null,
+    defaultHarness:
+      (config && config.defaultHarness) || (config && config.resolvedDefaultHarness) || "claude",
+    language: (config && config.language) || (config && config.resolvedLanguage) || "en",
+    profiles,
+    newName: "",
+    newHarness: "claude",
+  };
+}
+
+// Classify a refused save into its dictionary key: known refusal shapes get
+// a localized notice, everything else surfaces verbatim. Dependency-free
+// like configDraftFromResponse: returns the key (or null), the caller runs
+// it through t(). The backend prefixes every refusal with "save config: ",
+// so the match keys on the shared ConfigUpdateError wording, never on the
+// prefix.
+function mapConfigError(message) {
+  const text = typeof message === "string" ? message : String(message);
+  if (/unknown harness/.test(text)) return "config.error.invalidHarness";
+  if (/unknown language/.test(text)) return "config.error.invalidLanguage";
+  if (/invalid profile name/.test(text)) return "config.error.invalidProfile";
+  if (/frozen/.test(text)) return "config.error.frozen";
+  if (/no config file location/.test(text)) return "config.pathMissing";
+  return null;
+}
+
+// The harness options for the panel selects: the live registry from
+// get_meta when it landed, the canonical triple otherwise.
+function configHarnessOptions() {
+  if (
+    lastMeta &&
+    Array.isArray(lastMeta.availableHarnesses) &&
+    lastMeta.availableHarnesses.length > 0
+  ) {
+    return lastMeta.availableHarnesses;
+  }
+  return [
+    { id: "claude", displayName: "Claude" },
+    { id: "opencode", displayName: "Opencode" },
+    { id: "kilocode", displayName: "Kilocode" },
+  ];
+}
+
+function setConfigNotice(message) {
+  if (!configEls) return;
+  configEls.notice.textContent = message || "";
+  configEls.notice.hidden = !message;
+}
+
+// One labeled select bound into the draft: every change lands in
+// configDraft, so a re-render (language switch, profile add) never loses an
+// unsaved edit.
+function configSelect(id, labelKey, options, current, onChange) {
+  const frag = document.createDocumentFragment();
+  const label = el("label", "field-label", t(labelKey));
+  label.setAttribute("for", id);
+  frag.appendChild(label);
+  const select = el("select", "text-input mono");
+  select.id = id;
+  for (const option of options) {
+    const node = document.createElement("option");
+    node.value = option.id;
+    node.textContent = option.displayName;
+    if (option.id === current) node.selected = true;
+    select.appendChild(node);
+  }
+  select.addEventListener("change", () => onChange(select.value));
+  frag.appendChild(select);
+  return { frag, select };
+}
+
+// The config editor: file path, default harness, language, profile rows
+// with per-row harness selects, the new-profile row, and the save button
+// with its notice. Reads only configDraft (plus the harness registry), so
+// language switches re-render without a reload.
+function renderConfigPanel() {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(el("h2", "section-heading", t("config.title")));
+  frag.appendChild(el("p", "table-note", t("config.description")));
+  frag.appendChild(el(
+    "p",
+    "table-note mono",
+    configDraft.path ? t("config.path", { path: configDraft.path }) : t("config.pathMissing"),
+  ));
+  const harness = configSelect(
+    "config-harness",
+    "config.defaultHarness",
+    configHarnessOptions(),
+    configDraft.defaultHarness,
+    (value) => {
+      configDraft.defaultHarness = value;
+    },
+  );
+  frag.appendChild(harness.frag);
+  const language = configSelect(
+    "config-language",
+    "config.language",
+    [
+      { id: "en", displayName: "en" },
+      { id: "ja", displayName: "ja" },
+    ],
+    configDraft.language,
+    (value) => {
+      configDraft.language = value;
+    },
+  );
+  frag.appendChild(language.frag);
+  const profileRows = configDraft.profiles.map((profile) => {
+    const select = document.createElement("select");
+    select.className = "text-input mono";
+    select.setAttribute("aria-label", t("config.profileHarness"));
+    for (const option of configHarnessOptions()) {
+      const node = document.createElement("option");
+      node.value = option.id;
+      node.textContent = option.displayName;
+      if (option.id === profile.harness) node.selected = true;
+      select.appendChild(node);
+    }
+    // The row's harness rides the DOM node until the change commits it
+    // into the draft: reading select.value at save time would split the
+    // draft's authority in two.
+    select.addEventListener("change", () => {
+      profile.harness = select.value;
+    });
+    return [profile.name, select];
+  });
+  // dataTable stringifies every cell, so the table with the embedded
+  // harness selects is built by hand (the optimize preview's checkbox
+  // table is the precedent): names ride textContent, selects append.
+  const profilesBox = section("config.profiles", []);
+  if (profileRows.length === 0) {
+    profilesBox.appendChild(el("p", "table-note", t("config.noProfiles")));
+  } else {
+    const wrap = el("div", "table-wrap");
+    const table = el("table");
+    const head = el("thead");
+    const headRow = el("tr");
+    headRow.appendChild(el("th", null, t("config.profileName")));
+    headRow.appendChild(el("th", null, t("config.profileHarness")));
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = el("tbody");
+    for (const [name, select] of profileRows) {
+      const tr = el("tr");
+      tr.appendChild(el("td", null, name));
+      const harnessCell = el("td");
+      harnessCell.appendChild(select);
+      tr.appendChild(harnessCell);
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    wrap.appendChild(table);
+    profilesBox.appendChild(wrap);
+  }
+  frag.appendChild(profilesBox);
+  const addRow = el("div", "field-row");
+  const nameInput = el("input", "text-input mono");
+  nameInput.id = "config-name";
+  nameInput.type = "text";
+  nameInput.value = configDraft.newName;
+  nameInput.placeholder = t("config.profileName");
+  nameInput.setAttribute("aria-label", t("config.profileName"));
+  nameInput.setAttribute("autocomplete", "off");
+  nameInput.setAttribute("spellcheck", "false");
+  nameInput.addEventListener("input", () => {
+    configDraft.newName = nameInput.value;
+  });
+  addRow.appendChild(nameInput);
+  const newHarness = el("select", "text-input mono");
+  newHarness.id = "config-new-harness";
+  newHarness.setAttribute("aria-label", t("config.profileHarness"));
+  for (const option of configHarnessOptions()) {
+    const node = document.createElement("option");
+    node.value = option.id;
+    node.textContent = option.displayName;
+    if (option.id === configDraft.newHarness) node.selected = true;
+    newHarness.appendChild(node);
+  }
+  newHarness.addEventListener("change", () => {
+    configDraft.newHarness = newHarness.value;
+  });
+  addRow.appendChild(newHarness);
+  const addButton = el("button", "root-button", t("config.profileAdd"));
+  addButton.id = "config-add";
+  addButton.type = "button";
+  addButton.addEventListener("click", onConfigAddProfile);
+  addRow.appendChild(addButton);
+  frag.appendChild(addRow);
+  const runRow = el("div", "field-row optimize-actions");
+  const saveButton = el("button", "analyze-button", t("config.save"));
+  saveButton.id = "config-save";
+  saveButton.type = "button";
+  saveButton.addEventListener("click", onConfigSaveClick);
+  runRow.appendChild(saveButton);
+  frag.appendChild(runRow);
+  const notice = el("p", "table-note");
+  notice.id = "config-notice";
+  notice.hidden = true;
+  frag.appendChild(notice);
+  configEls = { save: saveButton, notice };
+  return frag;
+}
+
+function onConfigAddProfile() {
+  if (!configDraft) return;
+  const name = (configDraft.newName || "").trim();
+  // The backend refuses the same names with the same wording; the panel
+  // pins the refusal early so the notice names the rule before a save.
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    setConfigNotice(t("config.invalidName"));
+    return;
+  }
+  const existing = configDraft.profiles.find((p) => p.name === name);
+  if (existing) {
+    existing.harness = configDraft.newHarness || "claude";
+  } else {
+    configDraft.profiles.push({ name, harness: configDraft.newHarness || "claude" });
+    configDraft.profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
+  configDraft.newName = "";
+  dom.viewStage.replaceChildren(renderConfigPanel());
+}
+
+async function loadConfigPanel(reqId) {
+  dom.emptyPanel.hidden = true;
+  try {
+    const config = await invoke("get_config");
+    if (reqId !== viewSeq) return;
+    lastConfig = config;
+    configDraft = configDraftFromResponse(config);
+    hideErrorPanel();
+    dom.emptyPanel.hidden = true;
+    dom.viewStage.replaceChildren(renderConfigPanel());
+  } catch (err) {
+    if (reqId !== viewSeq) return;
+    showErrorPanel(errorText(err));
+  }
+}
+
+async function onConfigSaveClick() {
+  if (!configEls || !configDraft || configSaving) return;
+  configSaving = true;
+  configEls.save.disabled = true;
+  configEls.save.textContent = t("config.saving");
+  setConfigNotice(null);
+  try {
+    const profiles = {};
+    for (const profile of configDraft.profiles) {
+      profiles[profile.name] = profile.harness;
+    }
+    // Tauri converts the camelCase args to the backend's snake_case names;
+    // the save validates first and only then touches the file.
+    const response = await invoke("save_config", {
+      defaultHarness: configDraft.defaultHarness,
+      language: configDraft.language,
+      profiles,
+    });
+    lastConfig = response;
+    configDraft = configDraftFromResponse(response);
+    dom.viewStage.replaceChildren(renderConfigPanel());
+    setConfigNotice(t("config.saved", { path: response.path || "" }));
+  } catch (err) {
+    // A refused save keeps the form and the draft: the notice says why,
+    // nothing is lost and nothing was written.
+    const message = err && err.message !== undefined ? err.message : String(err);
+    const key = mapConfigError(message);
+    setConfigNotice(key ? t(key) : message || t("config.saveFailed"));
+  } finally {
+    configSaving = false;
+    if (configEls) {
+      configEls.save.disabled = false;
+      configEls.save.textContent = t("config.save");
+    }
+  }
+}
+
 const VIEW_RENDERERS = {
   doctor: renderDoctor,
   waste: renderWaste,
@@ -1507,6 +1867,7 @@ const VIEW_RENDERERS = {
   sessions: renderSessions,
   prompts: renderPrompts,
   sql: renderSqlPanel,
+  config: renderConfigPanel,
 };
 
 // --- progress ----------------------------------------------------------------

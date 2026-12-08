@@ -1,9 +1,10 @@
 // Static wiring smoke for the Tauri GUI frontend (Slice 2, Task D;
-// extended for Slice 3a: the transcript-root picker).
+// extended for Slice 3a: the transcript-root picker, and for PBI 15: the
+// config editor tab).
 //
 // What this is: a stand-in for opening the real window. It cross-checks
 // gui/dist/index.html against gui/dist/app.js with node stdlib only:
-// every one of the 11 views must have a tab button, a VIEWS entry, a
+// every one of the 12 views must have a tab button, a VIEWS entry, a
 // VIEW_RENDERERS entry pointing at a defined render function, and an
 // en/ja tabs.* label; and the trend view must keep its inline-SVG chart
 // path (renderTrend -> renderTrendChart -> .chart-svg via
@@ -45,6 +46,7 @@ const EXPECTED_VIEWS = [
   "sessions",
   "prompts",
   "sql",
+  "config",
 ];
 
 const failures = [];
@@ -61,10 +63,10 @@ function check(name, ok, detail) {
 const html = await readFile(htmlPath, "utf8");
 const js = await readFile(appPath, "utf8");
 
-// (1) Tab buttons in index.html: all 11 present exactly once, no extras.
+// (1) Tab buttons in index.html: all 12 present exactly once, no extras.
 const tabViews = [...html.matchAll(/data-view="([a-z]+)"/g)].map((m) => m[1]);
 check(
-  "index.html has all 11 data-view tabs",
+  "index.html has all 12 data-view tabs",
   JSON.stringify(tabViews) === JSON.stringify(EXPECTED_VIEWS),
   "found [" + tabViews.join(", ") + "]",
 );
@@ -75,7 +77,7 @@ const viewsList = viewsMatch
   ? [...viewsMatch[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1])
   : [];
 check(
-  "app.js VIEWS lists all 11 views",
+  "app.js VIEWS lists all 12 views",
   JSON.stringify(viewsList) === JSON.stringify(EXPECTED_VIEWS),
   "found [" + viewsList.join(", ") + "]",
 );
@@ -99,7 +101,7 @@ for (const view of EXPECTED_VIEWS) {
   );
 }
 
-// (4) en/ja dictionary key symmetry, with tabs.* labels for all 11.
+// (4) en/ja dictionary key symmetry, with tabs.* labels for all 12.
 function dictKeys(block) {
   return [...block.matchAll(/"([A-Za-z0-9_.]+)":/g)].map((m) => m[1]);
 }
@@ -801,6 +803,167 @@ check(
   "query input is read as text, never parsed as HTML",
   !/sqlQuery[\s\S]{0,400}?\.innerHTML/.test(js),
   "the query box must flow through value/textContent only",
+);
+
+// (16) PBI 15 config tab wiring: the 12th rail tab renders the config.toml
+// editor, not a get_view response. Reads ride get_config, saves ride
+// save_config (both through the PBI-10 shared lib path backend-side);
+// refusals classify into dictionary copy via mapConfigError while the form
+// and its draft survive in a notice. Like the SQL panel it renders
+// dynamically into the shared view stage, so element ids are pinned as js
+// string literals, not static HTML.
+for (const id of ["config-harness", "config-language", "config-name", "config-add", "config-save", "config-notice"]) {
+  check(
+    "app.js creates #" + id,
+    js.includes('"' + id + '"'),
+    'no "' + id + '" literal in app.js',
+  );
+}
+check(
+  "config tab loads its editor without get_view",
+  js.includes('activeView === "config"'),
+  "no config branch in the view loader",
+);
+check(
+  "reads ride get_config",
+  js.includes('invoke("get_config"'),
+  "no get_config invoke",
+);
+check(
+  "saves ride save_config with the draft fields",
+  js.includes('invoke("save_config"') && js.includes("defaultHarness:") && js.includes("profiles,"),
+  "no save_config invoke carrying the draft",
+);
+const CONFIG_DICT_KEYS = [
+  "tabs.config",
+  "config.title",
+  "config.description",
+  "config.defaultHarness",
+  "config.language",
+  "config.profiles",
+  "config.noProfiles",
+  "config.profileName",
+  "config.profileHarness",
+  "config.profileAdd",
+  "config.invalidName",
+  "config.save",
+  "config.saving",
+  "config.saved",
+  "config.saveFailed",
+  "config.path",
+  "config.pathMissing",
+  "config.error.invalidHarness",
+  "config.error.invalidLanguage",
+  "config.error.invalidProfile",
+  "config.error.frozen",
+];
+for (const key of CONFIG_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "renderConfigPanel is defined and registered",
+  definedRenders.has("renderConfigPanel") &&
+    /config:\s*renderConfigPanel/.test(js),
+  "no VIEW_RENDERERS config entry pointing at a defined renderConfigPanel",
+);
+check(
+  "config panel builds DOM without innerHTML",
+  js.includes("renderConfigPanel(") && !/renderConfigPanel[\s\S]{0,8000}?\.innerHTML/.test(js),
+  "the config panel must build through el/appendChild, never innerHTML",
+);
+check(
+  "config inputs flow through value/textContent, never innerHTML",
+  !/configDraft[\s\S]{0,400}?\.innerHTML/.test(js) &&
+    !/configEls[\s\S]{0,400}?\.innerHTML/.test(js),
+  "the draft and its refs must stay in value/textContent",
+);
+check(
+  "a refused save keeps the form (notice, not the error panel)",
+  js.includes("setConfigNotice(key ? t(key)"),
+  "a refused save must land in the panel notice, keeping the draft",
+);
+
+// The draft mapping and the refusal classifier, executed through the same
+// extractor: the draft defaults, sorts, and falls back to the resolved
+// values; the classifier keys the shared ConfigUpdateError wording.
+const configDraftFromResponse = loadPure("configDraftFromResponse");
+check(
+  "missing file drafts the resolved defaults with no rows",
+  JSON.stringify(configDraftFromResponse({
+    exists: false,
+    path: "/cfg/config.toml",
+    defaultHarness: null,
+    language: null,
+    profiles: {},
+    resolvedDefaultHarness: "claude",
+    resolvedLanguage: "en",
+  })) ===
+    JSON.stringify({
+      path: "/cfg/config.toml",
+      defaultHarness: "claude",
+      language: "en",
+      profiles: [],
+      newName: "",
+      newHarness: "claude",
+    }),
+  "got " + JSON.stringify(configDraftFromResponse({ exists: false, path: "/cfg/config.toml", defaultHarness: null, language: null, profiles: {}, resolvedDefaultHarness: "claude", resolvedLanguage: "en" })),
+);
+check(
+  "file values win and profiles sort by name",
+  JSON.stringify(configDraftFromResponse({
+    exists: true,
+    path: "/cfg/config.toml",
+    defaultHarness: "opencode",
+    language: "ja",
+    profiles: { work: { harness: "claude" }, home: { harness: null } },
+    resolvedDefaultHarness: "claude",
+    resolvedLanguage: "en",
+  }).profiles) ===
+    JSON.stringify([
+      { name: "home", harness: "claude" },
+      { name: "work", harness: "claude" },
+    ]),
+  "got " + JSON.stringify(configDraftFromResponse({ profiles: { work: { harness: "claude" }, home: { harness: null } } }).profiles),
+);
+const mapConfigError = loadPure("mapConfigError");
+check(
+  "unknown harness refusal maps to config.error.invalidHarness",
+  mapConfigError("save config: unknown harness 'borg' (claude | opencode | kilocode)") ===
+    "config.error.invalidHarness",
+  "got " + JSON.stringify(mapConfigError("save config: unknown harness 'borg' (claude | opencode | kilocode)")),
+);
+check(
+  "unknown language refusal maps to config.error.invalidLanguage",
+  mapConfigError("save config: unknown language 'fr' (en | ja)") === "config.error.invalidLanguage",
+  "got " + JSON.stringify(mapConfigError("save config: unknown language 'fr' (en | ja)")),
+);
+check(
+  "invalid profile refusal maps to config.error.invalidProfile",
+  mapConfigError("save config: invalid profile name 'bad name': use ASCII alphanumerics, '-' or '_' only") ===
+    "config.error.invalidProfile",
+  "got " + JSON.stringify(mapConfigError("save config: invalid profile name 'bad name'")),
+);
+check(
+  "frozen refusal maps to config.error.frozen",
+  mapConfigError("save config: mutations are disabled (frozen mode): refusing to save") ===
+    "config.error.frozen",
+  "got " + JSON.stringify(mapConfigError("save config: mutations are disabled (frozen mode): refusing to save")),
+);
+check(
+  "missing location maps to config.pathMissing",
+  mapConfigError("save config: no config file location (no XDG_CONFIG_HOME or HOME)") ===
+    "config.pathMissing",
+  "got " + JSON.stringify(mapConfigError("save config: no config file location")),
+);
+check(
+  "unknown failures pass through unmapped (shown verbatim)",
+  mapConfigError("save config: boom") === null &&
+    mapConfigError("load config: boom") === null,
+  "only the shared refusal wording routes, got " + JSON.stringify([mapConfigError("save config: boom")]),
 );
 
 for (const line of passes) console.log(line);

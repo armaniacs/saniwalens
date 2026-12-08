@@ -193,9 +193,6 @@ function performNext(id, state, actions, local = {}) {
     case "retry_analyze":
       runAnalyze(state, actions);
       return;
-    case "open_settings":
-      if (!state.settingsOpen) actions.onSettingsToggle();
-      return;
     case "copy_cli":
       copyWithToast(cliAnalyzeCommand(state), state.lang);
       return;
@@ -525,7 +522,6 @@ function buildFailure(state, actions, next) {
   retry.type = "button";
   retry.addEventListener("click", () => runAnalyze(state, actions));
   box.append(retry);
-  if (next.id === "open_settings") box.append(ctaButton(next, state, actions));
   return box;
 }
 
