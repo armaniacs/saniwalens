@@ -30,6 +30,18 @@
   にする。crates.io publish と Homebrew tap は CLI 専用のまま無変更。
 - `config` CLI（設定の読取・書込サブコマンド）と `export` CLI（redacted バンドルの共有）。
 - Tauri GUI の SQL Explorer パネル（読取専用クエリ。`saniwalens sql` と同一 bounds）。
+- `optimize --apply` の監査証跡：適用判断（`y`/`n`/`q`）を1行1JSONで
+  `apply-audit.jsonl` に追記する（backup-first 順序を保持、`cleanup` の削除
+  対象外）。適用後は増分再 analyze＋trend 差分の検証サマリを表示し、検証
+  失敗でも適用は維持する。Web の apply も同行を最善努力で追記する
+  （レスポンス形状不変）。
+- `export` バンドルの安定契約（`meta.version: 1`）：フィールド一覧と
+  redact 方針を `docs/specs/cli.md`・`storage.md` に固定し、破壊的変更は
+  version bump、未知フィールド無視の前方互換と新版拒否を実装する。
+  GUI の保存も同一 builder を使う。
+- `doctor` レポートの日英対応：言語解決順（`--language` > config >
+  locale > 既定 en）を適用し、見出し・説明を日本語化する。数値・scope
+  名・コマンド・JSONキー・stderr は不変で、英語既定出力はバイト同一。
 
 ## [0.6.10] - 2026-12-04
 
