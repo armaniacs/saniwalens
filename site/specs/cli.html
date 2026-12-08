@@ -613,6 +613,9 @@ saniwalens sql [&lt;query&gt;] [--format table|markdown|json] [--limit &lt;N&gt;
 <p>text itself (argument or stdin) is unbounded ― it is user-supplied input, not</p>
 <p>an amplification: only fetched rows balloon memory, and those are capped.</p>
 <h2><code>web</code> ― interactive local dashboard</h2>
+<blockquote>
+<p>End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (<code>saniwalens-gui</code>). See <code>docs/specs/2026-12-05-web-removal-design.md</code>.</p>
+</blockquote>
 <pre><code>
 saniwalens web [--port &lt;PORT&gt;] [--no-open] [--frozen] [--db &lt;path&gt;]
 
@@ -888,6 +891,64 @@ saniwalens optimize [--projects &lt;dir&gt;] [--db &lt;path&gt;] [--scope global
 <p>The default of 10 generations per area is a starting proposal: a handoff run is</p>
 <p>manual and infrequent, so 10 covers weeks of iterations while bounding the</p>
 <p>secret-bearing files. Tightening it is a review call.</p>
+<h2><code>config</code> ― read and rewrite the tool&#x27;s own config file</h2>
+<p><code>saniwalens config</code> reads <code>config.toml</code> (no flags) or rewrites it (<code>--set</code>),</p>
+<p>for scripts and for surfaces the browser-based web editor cannot serve</p>
+<p>(<code>cli/config.rs</code>). It needs no store and opens none. <code>--format</code> is the shared</p>
+<p><code>table | markdown | json</code>; the JSON machine contract is the web</p>
+<p><code>GET /api/config</code> response struct serialized, so the CLI and the endpoint</p>
+<p>carry the same keys (<code>exists</code>, <code>path</code>, <code>default_harness</code>, <code>language</code>,</p>
+<p><code>profiles</code>, <code>resolved_default_harness</code>, <code>resolved_language</code>,</p>
+<p><code>language_source</code>).</p>
+<ul>
+<li><strong>Read</strong> (no <code>--set</code>): prints the file&#x27;s own values plus what the file alone</li>
+</ul>
+<p>resolves to. Absent file values read <code>(unset)</code>; a missing file still prints</p>
+<p>its would-be path with <code>exists</code> false.</p>
+<ul>
+<li><strong>Write</strong> (<code>--set KEY=VALUE</code>, repeatable): keys are <code>default_harness</code>,</li>
+</ul>
+<p><code>language</code>, or <code>profile.&lt;name&gt;</code> (each a harness). Every value is validated</p>
+<p>before anything is written, through the one path</p>
+<p>(<code>config_file::apply_config_update</code>) the web <code>POST /api/config</code> uses ― the</p>
+<p>refusal wording is shared, never paraphrased ― and the write is the same</p>
+<p>byte-preserving line upsert, so comments, unknown keys, line endings, and</p>
+<p>file permissions keep their contract. After a write the command prints the</p>
+<p>resulting config, like the endpoint returns it.</p>
+<ul>
+<li><strong>Order.</strong> Values validate before the file is located (a typo fails on its</li>
+</ul>
+<p>own, identical to the endpoint&#x27;s invalid-before-unavailable order); an</p>
+<p>untouched <code>--set</code>-less run writes nothing.</p>
+<h2><code>export</code> ― share a redacted bundle of the analyzed store</h2>
+<p><code>saniwalens export</code> emits the snapshot&#x27;s views (sessions, overhead, waste,</p>
+<p>inventory, failures) as one redacted JSON bundle (<code>cli/export.rs</code>), for</p>
+<p>sharing and for CI. It needs no refresh: the store opens read-only, so the</p>
+<p>caller analyzes first, like every other read command. <code>--format</code> is the</p>
+<p>shared <code>table | markdown | json</code>; the JSON machine contract is the bundle</p>
+<p>itself (<code>meta</code> with the harness, the view names, and <code>redacted: true</code>, plus</p>
+<p><code>views</code> with the five typed payloads). The table form is a short summary</p>
+<p>naming the guarantee, never the bundle.</p>
+<ul>
+<li><strong>Same builders.</strong> Every view is assembled through the builder the web</li>
+</ul>
+<p>endpoint serves (<code>cli/views/*</code>), whole-history and whole-store ― never a</p>
+<p>second query path paraphrasing the first.</p>
+<ul>
+<li><strong>Same policy.</strong> Scrubbing ports the snapshot&#x27;s two lists</li>
+</ul>
+<p>(<code>src/web/assets/export.js</code>): <code>redact()</code> (credentials, loopback endpoints,</p>
+<p>absolute URLs) and <code>shareableProjectName()</code> (no home hierarchy in project</p>
+<p>strings). Known locations (home, store path) scrub first for exact hits,</p>
+<p>then project shapes collapse like the snapshot&#x27;s emit points, then leftover</p>
+<p>substrings, then secrets. Over-scrubbing prose is the accepted side; the</p>
+<p>one deliberate difference from the JS (a hex run glued to a word character</p>
+<p>still scrubs) is documented at the function.</p>
+<ul>
+<li><strong>No leakage by construction.</strong> The bundle carries no store path, no home</li>
+</ul>
+<p>directory, and no token-shaped string; the pin is a seeded store test in</p>
+<p>the export&#x27;s own module using the export e2e&#x27;s seed shapes.</p>
     <nav aria-label="Spec pages">
       <ul class="prev-next">
       <li><a rel="prev" href="./architecture.html">← Architecture Specification</a></li>

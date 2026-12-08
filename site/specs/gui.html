@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Desktop GUI Specification (saniwalens-gui, Tauri) ― saniwalens</title>
+  <meta name="description" content="saniwalens spec gui.md, mirrored from docs/specs/.">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem("color-scheme") ?? "light dark";
+    } catch (e) {}
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+  <meta name="theme-color" content="#1a1a24">
+  <link rel="alternate" hreflang="ja" href="../index_ja.html">
+  <link rel="stylesheet" href="../styles.css">
+  <script defer src="../app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="../index.html" aria-label="saniwalens home"><img src="../assets/favicon.svg" alt="" aria-hidden="true" width="28" height="28">saniwalens</a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+          </svg>
+          <span>Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="../docs.html">Docs</a></li>
+          <li><a href="../specs.html" aria-current="page">Specs</a></li>
+          <li><a href="../cli.html">CLI</a></li>
+          <li><a href="https://github.com/armaniacs/saniwalens">GitHub</a></li>
+        </ul>
+      </nav>
+
+      <a class="lang-toggle" href="../index_ja.html" hreflang="ja" lang="ja">日本語</a>
+
+      <button
+        id="theme-toggle"
+        class="theme-toggle"
+        type="button"
+        aria-live="polite"
+      >
+        <span class="theme-toggle-dark" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" focusable="false"><path d="M14 10.2A6 6 0 0 1 5.8 2 6 6 0 1 0 14 10.2Z" fill="currentColor"/></svg></span>
+        <span class="theme-toggle-light" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" focusable="false"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7 13 13M13 3l-1.3 1.3M4.3 11.7 3 13"/></g></svg></span>
+        <span class="visually-hidden" id="theme-toggle-label">Switch to dark theme</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <h1>Desktop GUI Specification (<code>saniwalens-gui</code>, Tauri)</h1>
+<p><code>saniwalens-gui</code> adds a native desktop window on top of the existing SQLite</p>
+<p>store (<code>architecture.md</code>) and the typed view payloads it feeds. Where the</p>
+<p>CLI/TUI excels at terminal triage and <code>saniwalens web</code> (<code>web.md</code>) serves a</p>
+<p>browser dashboard over localhost, the desktop GUI is the same lens as a</p>
+<p>double-clickable app: a dock icon, a real window, no port to bind, and no</p>
+<p>browser tab to keep open.</p>
+<p>The GUI is a <strong>third consumer of the same store</strong>, built with Tauri v2. It</p>
+<p>renders the same typed payload structs the CLI JSON output and the web API</p>
+<p>derive from, so a finding can never say one thing in the terminal and another</p>
+<p>in the window.</p>
+<p>This specification defines the design intent and contract for the desktop GUI.</p>
+<p>Code lands in vertical slices (Slices 1-2 are landed; see the roadmap below);</p>
+<p>existing specs (<code>architecture.md</code>, <code>web.md</code>, <code>cli.md</code>) are updated alongside</p>
+<p>each slice&#x27;s implementation PR per <code>.claude/rules/spec-sync.md</code>.</p>
+<h2>Design Goals &amp; Non-Goals</h2>
+<h3>Goals</h3>
+<ul>
+<li><strong>Native window, zero ceremony.</strong> The app opens from Finder/Explorer or the</li>
+</ul>
+<p>dock with no server process, no port, and no browser dependency. Quitting</p>
+<p>the window quits the app; nothing keeps listening.</p>
+<ul>
+<li><strong>Single source of truth for view data.</strong> The GUI backend (<code>gui/src-tauri</code>)</li>
+</ul>
+<p>is a thin IPC translation layer over the library crate. It calls the same</p>
+<p>typed <code>Serialize</code> payload builders (<code>build_*_payload</code> in <code>src/cli/views/*</code>)</p>
+<p>the web API calls (<code>web.md</code>); it must never re-implement a metric, parse</p>
+<p>terminal tables, or shell out to the CLI binary.</p>
+<ul>
+<li><strong>Zero-build frontend.</strong> <code>gui/dist/</code> holds plain <code>index.html</code>, <code>styles.css</code>,</li>
+</ul>
+<p>and <code>app.js</code> (ES modules). <code>cargo build -p saniwalens-gui</code> must succeed with</p>
+<p>no <code>npm install</code>, no bundler, and no external CDN request (the Tauri CSP</p>
+<p>blocks them anyway) ― the same discipline <code>web.md</code> applies to</p>
+<p><code>src/web/assets/</code>. <code>style-src &#x27;unsafe-inline&#x27;</code> in <code>tauri.conf.json</code> is a</p>
+<p>practical compromise (the WebView and future dynamic styling may need inline</p>
+<p>styles); <code>script-src</code> stays <code>&#x27;self&#x27;</code> with no remote origins, so no script</p>
+<p>can be injected.</p>
+<ul>
+<li><strong>Privacy and local-only operation.</strong> The GUI reads the store at rest and</li>
+</ul>
+<p>refreshes on explicit action. It opens no network socket at all ― one step</p>
+<p>stricter than the web GUI&#x27;s loopback-only server. Nothing leaves the machine.</p>
+<ul>
+<li>**Language parity (<code>en</code> | <code>ja</code>).** The initial UI language follows the</li>
+</ul>
+<p>existing <code>language</code> resolution order (<code>cli.md</code>) via the meta payload, with</p>
+<p>live in-page switching. Japanese display strings stay inside CP932 and are</p>
+<p>walked by the same style of check the web assets use</p>
+<p>(<code>e2e/scripts/cp932-check.mjs</code>).</p>
+<h3>Non-Goals</h3>
+<ul>
+<li><strong>Not a second analysis engine.</strong> All domain logic stays in <code>core</code> and</li>
+</ul>
+<p><code>store</code>; the GUI layer only translates IPC parameters into library calls.</p>
+<ul>
+<li><strong>Not a replacement for browser access.</strong> <code>saniwalens web</code> is end-of-life (critical fixes only); the desktop GUI is the resident-window answer. Neither duplicates the other&#x27;s transport.</li>
+<li><strong>Not a hosted or multi-tenant surface.</strong> The window serves the single local</li>
+</ul>
+<p>user and their own stores.</p>
+<ul>
+<li><strong>Not a chart engine yet.</strong> Slice 1 shipped tables and numeric cards; Slice 2</li>
+</ul>
+<p>(landed) added the one ported chart so far, the trend previous-vs-current</p>
+<p>bar chart as inline SVG (<code>renderTrendChart</code> in <code>gui/dist/app.js</code>,</p>
+<p><code>createElementNS</code> + <code>textContent</code> only). Further charts, if any, arrive</p>
+<p>through the same design-port idiom.</p>
+<h2>Architecture &amp; Layer Placement</h2>
+<p>The desktop GUI is a peer presentation consumer of the store alongside <code>cli</code></p>
+<p>and <code>web</code>:</p>
+<pre><code class="language-mermaid">
+flowchart LR
+
+
+    raw[&quot;transcripts + config&quot;] --&gt;|analyze| db[(&quot;SQLite&lt;br/&gt;sessions ・ surfaces ・ events&quot;)]
+
+
+    db --&gt; core[&quot;pure core + typed view payloads&lt;br/&gt;(core::* ・ cli/views/* ・ WindowMeta)&quot;]
+
+
+    core --&gt; cli[&quot;cli / tui&lt;br/&gt;(tables ・ markdown ・ json)&quot;]
+
+
+    core --&gt; web[&quot;web core&lt;br/&gt;(src/web/{mod,api,auth,http,jobs,query,assets}.rs)&quot;]
+
+
+    core --&gt; gui[&quot;gui backend&lt;br/&gt;(gui/src-tauri/src/lib.rs, thin IPC)&quot;]
+
+
+    gui &lt;--&gt; window[&quot;native window&lt;br/&gt;(gui/dist ES modules + Tauri IPC)&quot;]
+
+
+    web &lt;--&gt; http[&quot;thin HTTP adapter&lt;br/&gt;(src/web/server.rs / tiny_http)&quot;]
+
+
+    http &lt;--&gt; browser[&quot;local browser&lt;br/&gt;(src/web/assets/* ES modules + SVG)&quot;]
+
+
+</code></pre>
+<h3>Single Source of Truth for View Data</h3>
+<p>CLI <code>--format json</code> and the GUI&#x27;s <code>get_view</code> IPC command MUST derive from the same **typed <code>Serialize</code> payload structs** in <code>src/cli/views/*</code>. (<code>web.md</code> is end-of-life and frozen; new readers use the CLI and GUI pair.) Builders that are</p>
+<p><code>pub(crate)</code> today are lifted to <code>pub</code> only additively (the `cargo</p>
+<p>semver-checks` gate proves no breaking change), and the web layer keeps its own</p>
+<p>HTTP-shaped response wrappers (<code>DoctorViewResponse</code>, …) ― the GUI defines its</p>
+<p>own IPC-shaped equivalents in <code>lib.rs</code> rather than importing transport types.</p>
+<h3>Workspace Layout</h3>
+<p>The root <code>Cargo.toml</code> becomes a workspace root:</p>
+<ul>
+<li><code>members = [&quot;.&quot;, &quot;gui/src-tauri&quot;]</code>, <code>resolver = &quot;2&quot;</code>; one <code>Cargo.lock</code> for</li>
+</ul>
+<p>the CLI and the GUI.</p>
+<ul>
+<li>The root package stays the published crates.io crate (the release workflow</li>
+</ul>
+<p>publishes the root package only; the GUI crate carries <code>publish = false</code>).</p>
+<ul>
+<li>The GUI crate name is <code>saniwalens-gui</code>; its manifest version keeps the same</li>
+</ul>
+<p><code>0.0.0</code> placeholder convention as the root (the tags are the record), and</p>
+<p><code>tauri.conf.json</code> omits <code>version</code> so the bundle falls back to the package</p>
+<p>version. The <code>.app</code> assembly script (<code>scripts/build-macos-app.sh</code>) writes the</p>
+<p>real version (from <code>git describe</code>) into <code>Info.plist</code> at packaging time.</p>
+<ul>
+<li><code>package.homepage</code> is never set equal to <code>package.repository</code> (Cargo/Clippy</li>
+</ul>
+<p>warn on the redundancy).</p>
+<ul>
+<li><code>cargo fmt</code> and <code>cargo deny check</code> see the whole workspace by default, so the</li>
+</ul>
+<p>GUI&#x27;s Rust is formatted by the existing gate and its dependency graph is</p>
+<p>covered by the existing policy file. <code>deny.toml</code> records any new</p>
+<p>duplicate-version skips with a reason comment, the same way past splits were</p>
+<p>recorded and later collapsed.</p>
+<h3>Library Seams the GUI Consumes</h3>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col">Need</th>
+<th scope="col">Seam</th>
+<th scope="col">Notes</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row">Version badge</th scope="row">
+<td><code>saniwalens::version()</code></td>
+<td>Reads the same <code>SANIWALENS_VERSION</code> stamp the root <code>build.rs</code> produces (<code>git describe</code>); one <code>pub</code> fn instead of a duplicated build script.</td>
+</tr>
+<tr>
+<th scope="row">Harness list, store path, language</th scope="row">
+<td>harness registry + <code>language</code> resolution (<code>cli.md</code> order)</td>
+<td>The same pieces <code>GET /api/meta</code> assembles (<code>web.md</code>); the GUI&#x27;s meta payload mirrors the fields it needs.</td>
+</tr>
+<tr>
+<th scope="row">Analyze</th scope="row">
+<td>the <code>Harness::analyze</code> seam (<code>harness.md</code>)</td>
+<td>The same entry the web jobs call; the GUI runs it inside <code>tauri::async_runtime::spawn_blocking</code>.</td>
+</tr>
+<tr>
+<th scope="row">View payloads</th scope="row">
+<td><code>build_*_payload</code> in <code>src/cli/views/*</code></td>
+<td>Lifted additively to <code>pub</code> where the GUI consumes them; pure joins stay in <code>core</code> (<code>.claude/rules/pure-join-placement.md</code>).</td>
+</tr>
+<tr>
+<th scope="row">Typed errors</th scope="row">
+<td>the library&#x27;s <code>thiserror</code> enums</td>
+<td>Mapped into user-facing messages in one <code>format_gui_error</code> helper; never stringly re-invented per command.</td>
+</tr>
+</tbody></table></div>
+<h2>Tauri Backend Contract (<code>gui/src-tauri/src/lib.rs</code>, thin <code>main.rs</code>)</h2>
+<p>The backend is deliberately thin: parameter parsing, library calls, and</p>
+<p>event emission. Invariants:</p>
+<ol>
+<li>**<code>#![cfg_attr(not(debug_assertions), windows_subsystem = &quot;windows&quot;)]</code> at</li>
+</ol>
+<p>line 2** so a released Windows build never opens a console window behind</p>
+<p>the GUI.</p>
+<ol>
+<li><strong>Never block the UI thread.</strong> Every store open, analyze, and payload build</li>
+</ol>
+<p>runs inside <code>tauri::async_runtime::spawn_blocking</code>; the async commands</p>
+<p>return after joining the blocking task.</p>
+<ol>
+<li><strong>Progress events.</strong> Long work emits <code>saniwalens://progress</code> with a small</li>
+</ol>
+<p>serialized event (stage + message, <code>&amp;&#x27;static str</code> stages) so the window can</p>
+<p>show started / per-stage / finished states without polling.</p>
+<ol>
+<li>**OS-specific behavior behind <code>#[cfg(target_os = ...)]</code>.** <code>reveal_store</code></li>
+</ol>
+<p>uses <code>open -R</code> on macOS and <code>explorer /select,</code> on Windows and returns an</p>
+<p>error string on other targets.</p>
+<ol>
+<li>**Backend unit tests live in the <code>gui</code> crate&#x27;s <code>lib.rs</code>** (the thin</li>
+</ol>
+<p><code>main.rs</code> stays attribute-only) covering the IPC DTO → core translation</p>
+<p>(window parsing, scope parsing, error mapping) with <code>.expect</code></p>
+<p>on the failure paths, so the translation layer is tested without a window.</p>
+<h3>IPC API (Slice 1)</h3>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col">Command</th>
+<th scope="col">Signature (shape)</th>
+<th scope="col">Notes</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row"><code>get_app_version</code></th scope="row">
+<td><code>() -&gt; String</code></td>
+<td>From <code>saniwalens::version()</code>.</td>
+</tr>
+<tr>
+<th scope="row"><code>get_meta</code></th scope="row">
+<td><code>() -&gt; MetaPayload</code></td>
+<td>Harness options, default harness, store path, <code>store_exists</code>, <code>analyzed_at</code>, session/project counts, resolved language. GUI-shaped counterpart of <code>GET /api/meta</code>.</td>
+</tr>
+<tr>
+<th scope="row"><code>run_analyze</code></th scope="row">
+<td><code>(harness, projects_root?) -&gt; AnalyzeOutcome</code></td>
+<td>Blocking-work inside <code>spawn_blocking</code>; emits <code>saniwalens://progress</code>. <code>projects_root</code> (Slice 3a) is the Analyze-time one-shot transcript-root override: <code>Some</code> replaces the store&#x27;s recorded root for this run through the same <code>Harness::validate_projects_dir</code> gate the CLI <code>--projects</code> inputs run (empty / missing / not-a-directory fail with <code>parse projects root: …</code> wording the window maps to en/ja notices); <code>None</code> (the arg omitted) keeps the recorded-or-default resolution. The backend holds no root state ― the window keeps the picked root until the user clears it. A downstream CLI refusal under an override (for example <code>no opencode database at …</code>) rides the normal <code>outcome.error</code> notice path with the picked root kept.</td>
+</tr>
+<tr>
+<th scope="row"><code>get_view</code></th scope="row">
+<td><code>(view, harness, scope, window…) -&gt; ViewPayload</code></td>
+<td><code>view</code> ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the <code>/api/views/*</code> query parameters (<code>web.md</code>).</td>
+</tr>
+<tr>
+<th scope="row"><code>reveal_store</code></th scope="row">
+<td><code>(path) -&gt; Result</code></td>
+<td>Finder/Explorer reveal, per the cfg rule above.</td>
+</tr>
+<tr>
+<th scope="row"><code>run_optimize_plan</code></th scope="row">
+<td><code>(harness, scope?, directives?) -&gt; OptimizePlanOutcome</code></td>
+<td>Slice 3b: builds the plan through the CLI&#x27;s optimize path (library call, never a re-implementation); emits <code>optimize-plan</code> progress stages; takes the optimize guard slot.</td>
+</tr>
+<tr>
+<th scope="row"><code>apply_optimize</code></th scope="row">
+<td><code>(harness, items, confirmed, dry_run) -&gt; OptimizeApplyOutcome</code></td>
+<td>Slice 3b: <code>dry_run</code> previews the would-apply list into the inline confirm dialog, the real apply runs only on confirm; refuses while <code>frozen</code> and while the optimize slot is held (RAII guard, analyze-style).</td>
+</tr>
+<tr>
+<th scope="row"><code>get_cleanup</code></th scope="row">
+<td><code>() -&gt; CleanupPayload</code></td>
+<td>Slice 3b: lists the CLI <code>--apply</code> handoff&#x27;s saved plans and backup generations (newest first, with sizes) through the same <code>cli::cleanup</code> seam the CLI <code>cleanup</code> command lists. Read-only: no guard, no progress.</td>
+</tr>
+<tr>
+<th scope="row"><code>run_cleanup_keep</code></th scope="row">
+<td><code>(keep) -&gt; CleanupSweepOutcome</code></td>
+<td>Slice 3b: sweeps both areas down to the newest <code>keep</code> entries each through the CLI sweep. Takes the optimize slot (the sweep deletes under the same <code>plans/</code>/<code>backups/</code> an apply writes to); victims that vanished since the listing are ignored, never reported removed.</td>
+</tr>
+</tbody></table></div>
+<p>A missing store is a **clean empty state, not the web&#x27;s <code>store_not_found</code></p>
+<p>error**: the web answers 404 because its config-<code>db</code> rule guards against</p>
+<p>read-write store materialization, while the GUI is read-only and has nothing</p>
+<p>to materialize. <code>get_meta</code> / <code>get_view</code> therefore answer with the web</p>
+<p>handlers&#x27; <code>store_exists: false</code> payloads and the window guides to Analyze</p>
+<p>instead of surfacing an error (Task 2, 2026-12-04).</p>
+<h3>IPC API (SQL panel)</h3>
+<p>The SQL panel issues read-only queries through the same bounds the CLI shares (<code>DEFAULT_SQL_LIMIT</code>, <code>MAX_SQL_LIMIT</code>, <code>SQL_QUERY_TIMEOUT</code> in <code>src/web/api.rs</code>, which are <code>pub</code> and shared with the GUI). Writes are rejected with the same message path as the CLI.</p>
+<h2>Frontend Contract (<code>gui/dist/</code>)</h2>
+<p>Zero-build, ES modules, talking to Tauri v2&#x27;s global bridge</p>
+<p>(<code>window.__TAURI__</code>, enabled by <code>&quot;withGlobalTauri&quot;: true</code>):</p>
+<ul>
+<li>**<code>[hidden] { display: none !important; }</code>** sits near the top of</li>
+</ul>
+<p><code>styles.css</code>; without the <code>!important</code> guard, flex/grid display rules</p>
+<p>override the attribute and hidden panels stack visibly.</p>
+<ul>
+<li><strong>Theme tokens</strong> in <code>:root</code> with <code>prefers-color-scheme</code> (and</li>
+</ul>
+<p><code>light-dark()</code> where supported) so the window follows the OS theme without</p>
+<p>flicker; hairline dividers, no nested-card stacking, <code>tabular-nums</code> for</p>
+<p>numeric readouts.</p>
+<ul>
+<li><strong>Layout</strong>: a flat two-pane workspace ― a compact left control rail</li>
+</ul>
+<p>(harness, window, scope, language, analyze button, store status) and a</p>
+<p>generous right stage with tabs for the views.</p>
+<ul>
+<li><strong>DOM hygiene</strong>: everything the backend returns (paths, error strings,</li>
+</ul>
+<p>surface names) reaches the DOM through <code>textContent</code>, never <code>innerHTML</code>.</p>
+<ul>
+<li><strong>Race safety</strong>: async renders carry a monotonic request counter so a slower</li>
+</ul>
+<p>older response can never overwrite a newer one.</p>
+<ul>
+<li>**i18n (<code>en</code> | <code>ja</code>)**: a small in-page dictionary; initial language from the</li>
+</ul>
+<p>meta payload, live switching after. Japanese strings stay CP932-safe and are</p>
+<p>checked by the same walk the web assets use, extended to <code>gui/dist/</code>.</p>
+<ul>
+<li><strong>Version badge</strong>: filled from <code>get_app_version</code> at boot; non-fatal if it</li>
+</ul>
+<p>fails.</p>
+<ul>
+<li><strong>Transcript-root picker</strong> (Slice 3a): a rail group with the current root</li>
+</ul>
+<p>(localized <code>Default</code> when no override is set), a folder-picker button (the</p>
+<p>dialog plugin&#x27;s <code>open</code> with <code>{ directory: true, multiple: false }</code>,</p>
+<p>array-shaped answer, cancel leaves all root state untouched), a drop zone</p>
+<p>fed only by the <code>tauri://drag-drop</code> window event (<code>dragDropEnabled</code> stays</p>
+<p>on; no raw DOM drop handlers compete with it), a clear-override button,</p>
+<p>and a re-Analyze nudge while the picked root differs from the last root an</p>
+<p>Analyze accepted. The override rides <code>run_analyze</code> as <code>projectsRoot</code>;</p>
+<p>progress, <code>analyzed_at</code>, and count refresh reuse the Analyze completion</p>
+<p>path. A refused override reverts to the previous root with an en/ja notice</p>
+<p>mapped from the backend&#x27;s <code>parse projects root: …</code> wording (the three</p>
+<p>refusals never surface in backend English); a downstream CLI refusal (for</p>
+<p>example <code>no opencode database at …</code>) keeps the picked root and shows</p>
+<p>through the normal notice path.</p>
+<p>Native drag-and-drop and file dialogs were <strong>not</strong> in Slice 1 (see the</p>
+<p>roadmap); <code>tauri-plugin-dialog</code> was deliberately not a dependency yet, which</p>
+<p>kept the deny-checked graph smaller. Slice 3a adds exactly the one dialog</p>
+<p>command the root picker needs (<code>dialog:allow-open</code>, folder <code>open</code> only ―</p>
+<p>save/message stay unwired) plus the window-level <code>tauri://drag-drop</code> path.</p>
+<ul>
+<li><strong>Optimize workflow</strong> (Slice 3b): a rail <code>Optimize...</code> button opens the</li>
+</ul>
+<p>plan → review flow in a <code>[hidden]</code> panel ― directives textarea, <code>Run plan</code></p>
+<p>through <code>run_optimize_plan</code> (harness/scope ride the shared rail controls),</p>
+<p>an applicable / proposal-only preview split (applicable rows carry</p>
+<p>checkboxes feeding <code>buildApplyItems</code>, proposal-only rows never do), an</p>
+<p>inline confirm dialog (never an OS dialog; Escape cancels, focus lands on</p>
+<p>cancel, cancel keeps the plan and changes nothing), and the result with the</p>
+<p>per-generation backup display. A headless-harness refusal routes to a CLI</p>
+<p>copy notice instead of the error panel. The apply button goes inert while</p>
+<p><code>frozen</code> (the backend refuses at its own entry too).</p>
+<ul>
+<li><strong>Cleanup screen</strong> (Slice 3b): a rail <code>Cleanup...</code> button opens a second</li>
+</ul>
+<p><code>[hidden]</code> panel listing the saved plans and backup generations newest</p>
+<p>first with sizes (<code>get_cleanup</code>), plus a keep-count input (default 3,</p>
+<p>non-negative integers only) and one explicit <code>Delete older</code> sweep button</p>
+<p>(<code>run_cleanup_keep</code>). Loading the list never deletes; the sweep button is</p>
+<p>the only deletion path and goes inert while <code>frozen</code> or while an</p>
+<p>optimize/cleanup run holds the slot. The window never names victims ― it</p>
+<p>passes <code>keep</code> and the backend keeps the newest per area (the Task A pin).</p>
+<h2>Icons &amp; Bundling</h2>
+<ul>
+<li>Icons are generated by <code>scripts/generate-icon.py</code> using **only the Python</li>
+</ul>
+<p>standard library** (<code>zlib</code> + <code>struct</code>): <code>icon.png</code> (1024×1024), <code>icon.icns</code></p>
+<p>(<code>ic07</code>-<code>ic10</code>), and <code>icon.ico</code> (16-256 px PNG-in-ICO). No <code>iconutil</code></p>
+<p>(which rejects programmatically generated iconsets), no Pillow.</p>
+<ul>
+<li>Generated icons are <strong>committed</strong> under <code>gui/src-tauri/icons/</code> because</li>
+</ul>
+<p><code>tauri::generate_context!()</code> and Windows <code>tauri-build</code> need them at compile</p>
+<p>time on every OS.</p>
+<ul>
+<li><code>scripts/build-macos-app.sh</code> assembles <code>dist/saniwalens.app</code> (Info.plist with</li>
+</ul>
+<p>the real version + icon) from the built binary; <code>scripts/e2e-gui.sh</code> is the</p>
+<p>verification script (frontend files exist, <code>node --check gui/dist/app.js</code>,</p>
+<p><code>cargo test -p saniwalens-gui</code>, <code>.app</code> assembly, <code>plutil -lint</code>, Mach-O</p>
+<p>check, icon format check).</p>
+<h2>Distribution &amp; CI</h2>
+<ul>
+<li><strong>CI shape</strong> (per the 3-OS gate): Linux checks the core crate only (the GUI</li>
+</ul>
+<p>needs WebKitGTK to compile there; keeping Linux CI on the core keeps it</p>
+<p>fast). macOS supplements the nix gate with a workspace clippy</p>
+<p>(<code>cargo clippy --workspace --all-targets -- -D warnings</code>) plus the static</p>
+<p>frontend gates (<code>node --check gui/dist/app.js</code>, <code>bash -n</code> on the scripts),</p>
+<p>and macOS and Windows both run <code>cargo test --workspace</code> (Windows swaps its</p>
+<p>root-scope test for the workspace one; its clippy stays root-scoped).</p>
+<p><code>cargo fmt</code> and <code>cargo deny check</code> already cover the workspace on every OS.</p>
+<ul>
+<li><strong>Release</strong>: the GUI ships as <code>saniwalens-gui-&lt;tag&gt;-&lt;triple&gt;.zip</code> archives</li>
+</ul>
+<p>(macOS <code>.app</code> zipped with <code>ditto</code>, Windows exe renamed friendly inside the</p>
+<p>zip) attached to the same GitHub Release as the CLI archives, covered by the</p>
+<p>same <code>SHA256SUMS.txt</code> and <code>actions/attest-build-provenance</code> provenance. The</p>
+<p>crates.io publish and the Homebrew tap are untouched (CLI-only by design).</p>
+<ul>
+<li><strong>Unsigned first-launch honesty</strong>: the README documents the OS matrix and</li>
+</ul>
+<p>the exact first-launch steps (macOS Gatekeeper: System Settings → Privacy &amp;</p>
+<p>Security → Open Anyway, or <code>xattr -dr com.apple.quarantine</code> if macOS calls</p>
+<p>the app damaged; Windows SmartScreen: More info → Run anyway), plus optional</p>
+<p><code>shasum -a 256 -c</code> and <code>gh attestation verify</code> commands.</p>
+<ul>
+<li><strong>Code signing / notarization is ON HOLD</strong>: paid signing (Apple Developer</li>
+</ul>
+<p>Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-</p>
+<p>configured silently.</p>
+<ul>
+<li><strong>Deliberately web-only</strong>: the config.toml editor and CSV/JSON/HTML</li>
+</ul>
+<p>export (web Slices 2-3) stay web-only with no GUI roadmap entry;</p>
+<p>revisit only if the owner explicitly asks. (Exception: the read-only</p>
+<p>SQL explorer has been ported to the GUI per IPC API (SQL panel);</p>
+<p><code>web.md</code> is EOL/frozen.)</p>
+<h2>Roadmap</h2>
+<ul>
+<li><strong>Slice 1 (landed)</strong>: workspace conversion; <code>saniwalens-gui</code> crate; meta +</li>
+</ul>
+<p>analyze + doctor / waste / inventory / usage views; progress events; en/ja;</p>
+<p>icons, <code>.app</code> assembly, e2e script; Makefile targets; CI + release wiring;</p>
+<p>README + CHANGELOG.</p>
+<ul>
+<li><strong>Slice 2 (landed)</strong>: remaining read views (failures, stuck, trend, models,</li>
+</ul>
+<p>sessions, prompts) as tables through the same seam/IPC/tab idiom as</p>
+<p>Slice 1, so all ten views now match the <code>web</code> typed payloads; the trend</p>
+<p>previous-vs-current bar chart ported from the web assets&#x27; design as</p>
+<p>inline SVG (<code>renderTrendChart</code>, no library / CDN / build step; hover</p>
+<p>tooltips, reason text, and ja direction labels deliberately cut).</p>
+<ul>
+<li><strong>Slice 3a (landed)</strong>: the transcript-root override ― <code>tauri-plugin-dialog</code></li>
+</ul>
+<p>(capability <code>dialog:allow-open</code>, folder <code>open</code> only) and the window-level</p>
+<p><code>tauri://drag-drop</code> path feeding one rail picker (choose / drop / current</p>
+<p>root / clear / re-Analyze nudge); <code>run_analyze</code> takes the optional</p>
+<p><code>projects_root</code> through the CLI <code>--projects</code> validation gate, with the</p>
+<p>picked root owned by the window and the backend stateless. The en/ja</p>
+<p>dictionary holds 144 keys per language at landing with key symmetry</p>
+<p>enforced by the web-check gate (plus a boot-time console check); the</p>
+<p>CP932 gate&#x27;s <code>gui</code> family floor has since moved with the copy (195 after</p>
+<p>the Slice 3b optimize + cleanup screens).</p>
+<ul>
+<li><strong>Slice 3b (landed)</strong>: the optimize workflow (plan preview → inline</li>
+</ul>
+<p>confirm → apply with per-generation backups, plus the cleanup screen for</p>
+<p>saved plans and backups), wired through the four change IPC</p>
+<p>(<code>run_optimize_plan</code> / <code>apply_optimize</code> / <code>get_cleanup</code> /</p>
+<p><code>run_cleanup_keep</code>) with the optimize guard slot shared by apply and</p>
+<p>sweep. The browser translation held: no web-only state (session storage,</p>
+<p>SSE jobs) crossed over ― the window reuses the progress event, the rail</p>
+<p>controls, and the <code>cli::cleanup</code> seam instead.</p>
+<ul>
+<li><strong>ON HOLD</strong>: code signing / notarization (paid; skip unless the owner</li>
+</ul>
+<p>explicitly triggers it).</p>
+    <nav aria-label="Spec pages">
+      <ul class="prev-next">
+      <li><a rel="prev" href="./events.html">← Events Specification</a></li>
+      <li><a href="../specs.html">Specs index</a></li>
+      <li><a rel="next" href="./storage.html">Storage Specification →</a></li>
+      </ul>
+    </nav>
+    <p><a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/gui.md">Source: gui.md</a></p>
+
+  </main>
+
+  <footer>
+    <p>
+      saniwalens ― MIT. Source on <a href="https://github.com/armaniacs/saniwalens">GitHub</a>.
+    </p>
+  </footer>
+</body>
+</html>

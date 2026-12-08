@@ -105,6 +105,9 @@ flowchart LR
     db --&gt;|views / typed payloads| web[&quot;web GUI (saniwalens web)&quot;]
 
 
+    db --&gt;|views / typed payloads| gui[&quot;desktop GUI (saniwalens-gui)&quot;]
+
+
     db --&gt;|optimize| ai[&quot;interactive claude session&lt;br/&gt;(AI optimization proposals)&quot;]
 
 
@@ -123,6 +126,11 @@ flowchart LR
 </ul>
 <p>(<code>127.0.0.1</code>) over the same store via shared typed view payloads</p>
 <p>(<code>web.md</code>).</p>
+<ul>
+<li>**The desktop GUI (<code>saniwalens-gui</code>)** is the same lens as a native Tauri</li>
+</ul>
+<p>window: a thin IPC layer over the same typed view payloads, no socket at</p>
+<p>all (<code>gui.md</code>).</p>
 <p>The stages are decoupled *only* by the store. The read commands&#x27; <strong>rendering</strong></p>
 <p>never reads raw input; <code>analyze</code> never renders. But the stages <strong>compose</strong>: a</p>
 <p>view (and <code>saniwalens web</code> at startup) runs the incremental <code>analyze</code> stage first</p>
@@ -206,7 +214,13 @@ flowchart TD
     S --&gt; W[&quot;web (stateless ReadOnly store + tiny_http adapter)&quot;]
 
 
+    S --&gt; G[&quot;gui backend (thin Tauri IPC adapter)&quot;]
+
+
     R -.-&gt;|shared typed payloads| W
+
+
+    R -.-&gt;|shared typed payloads| G
 
 
 </code></pre>
@@ -240,6 +254,11 @@ flowchart TD
 <th scope="row"><strong>web</strong></th scope="row">
 <td>Local loopback HTTP dashboard (<code>src/web/</code>, <code>docs/specs/web.md</code>): HTTP-library-isolated router, auth, query parsing, typed API handlers reusing the views&#x27; shared payloads, embedded zero-build assets, and a thin <code>tiny_http</code> adapter. Opens <code>Store</code> statelessly per request (<code>OpenMode::ReadOnly</code>).</td>
 <td>Raw input shapes; SQL beyond the store&#x27;s API; HTTP crate types outside <code>src/web/server.rs</code>.</td>
+</tr>
+<tr>
+<th scope="row"><strong>gui</strong></th scope="row">
+<td>Native Tauri window (<code>gui/src-tauri/</code>, <code>docs/specs/gui.md</code>): a thin IPC translation layer calling the same views&#x27; shared payloads and the <code>Harness::analyze</code> seam, with all blocking work off the UI thread. Owns no transport of its own beyond Tauri IPC.</td>
+<td>Raw input shapes; SQL beyond the store&#x27;s API; any metric computation (it never re-derives what a payload builder already returns).</td>
 </tr>
 </tbody></table></div>
 <p>The report layer is laid out as:</p>

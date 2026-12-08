@@ -29,6 +29,7 @@ SPEC_FILES = [
     "cli.md",
     "surfaces.md",
     "events.md",
+    "gui.md",
     "storage.md",
     "harness.md",
     "session-format.md",
@@ -150,6 +151,7 @@ def inline_md(text: str) -> str:
             parts.append(f"<code>{html.escape(tok[1:-1])}</code>")
             continue
         seg = html.escape(tok)
+        seg = re.sub(r"!\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", _img_repl, seg)
         seg = re.sub(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", _link_repl, seg)
         seg = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", seg)
         parts.append(seg)
@@ -169,6 +171,13 @@ def normalize_prose(fragment: str) -> str:
     return "".join(
         p if p.startswith("<pre>") else p.translate(PROSE_CHAR_MAP) for p in parts
     )
+
+
+def _img_repl(m: re.Match[str]) -> str:
+    alt, src = m.group(1), m.group(2)
+    if src.startswith("./site/assets/"):
+        src = "./assets/" + src[len("./site/assets/") :]
+    return f'<img src="{html.escape(src)}" alt="{alt}">'
 
 
 def _link_repl(m: re.Match[str]) -> str:
@@ -450,7 +459,27 @@ def build_cli() -> None:
     print(f"wrote site/cli.html ({len(blocks)} commands)")
 
 
+def build_index() -> None:
+    for src, dst in [
+        (ROOT / "README.md", SITE_DIR / "index.html"),
+        (ROOT / "README.ja.md", SITE_DIR / "index_ja.html"),
+    ]:
+        body_md = src.read_text(encoding="utf-8")
+        # Drop the leading `# ` line so the shell's h1 is the single h1.
+        if body_md.startswith("# "):
+            body_md = "\n".join(body_md.splitlines()[1:])
+        # README paths are repo-root-relative (./site/assets/...); from site/
+        # the assets live at ./assets/.
+        body_md = body_md.replace("./site/assets/", "./assets/")
+        body = normalize_prose(md_to_html(body_md, demote=0))
+        dst.write_text(
+            page_shell(title="saniwalens", desc="saniwalens docs", body=f"    <h1>saniwalens</h1>\n{body}", current="Home"),
+            encoding="utf-8",
+        )
+
+
 if __name__ == "__main__":
     SITE_DIR.mkdir(exist_ok=True)
     build_specs()
     build_cli()
+    build_index()
