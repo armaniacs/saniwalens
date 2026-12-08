@@ -23,7 +23,7 @@ fixtures = [
     "A lens onto usage. `saniwalens` reads your agent's session\ntranscripts and shows `where time,\ntokens` are wasted.",
     "- **Interactive** (`a` under `--flag\n  more`): done.",
 ]
-sys.stdout.write("\0".join(mod.md_to_html(f) for f in fixtures))
+sys.stdout.buffer.write("\0".join(mod.md_to_html(f) for f in fixtures).encode("utf-8"))
 "#;
     let out = Command::new("python3")
         .args(["-c", PY])
@@ -87,7 +87,10 @@ fn md_to_html_fixture_round_trip() {
         index.contains("<a href=\"https://github.com/armaniacs/saniwalens/blob/main/docs/specs/\"><code>docs/specs/</code></a>"),
         "code-in-label link renders"
     );
-    assert!(!index.contains("[<code>"), "no leftover code-in-label markup");
+    assert!(
+        !index.contains("[<code>"),
+        "no leftover code-in-label markup"
+    );
     // Soft-wrapped `code` never splits across lines into stray backticks.
     assert!(
         !index.contains('`'),
@@ -117,12 +120,12 @@ fn md_to_html_fixture_round_trip() {
         "ja index has the real ja title"
     );
     for needle in [
-        "本文へ移動",            // skip link
-        "aria-label=\"主要\"",  // nav
-        "メニュー",              // menu button
-        "ホーム",                // nav item
-        "ドキュメント",          // nav item
-        "ダークテーマに切り替え", // theme label
+        "本文へ移動",                     // skip link
+        "aria-label=\"主要\"",            // nav
+        "メニュー",                       // menu button
+        "ホーム",                         // nav item
+        "ドキュメント",                   // nav item
+        "ダークテーマに切り替え",         // theme label
         "数値は順位付け用の利用シグナル", // footer
     ] {
         assert!(ja.contains(needle), "ja chrome contains {needle:?}");

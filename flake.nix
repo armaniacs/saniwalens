@@ -48,6 +48,9 @@
           in
           craneLib.filterCargoSources path type
           || rel == "README.md"
+          # `build_index` also reads the Japanese README; without it the
+          # in-place regen (`tests/site_pages.rs`) fails in the sandbox.
+          || rel == "README.ja.md"
           || rel == "AGENTS.md"
           || rel == "CHANGELOG.md"
           || rel == "docs"
@@ -72,6 +75,11 @@
           # package build needs that one file - not the whole `scripts/`
           # tree (`flaky_repeat.sh` is a dev helper no test reads).
           || rel == "scripts/pr_scaffold.py"
+          # `tests/site_pages.rs` executes `scripts/pages-build.py` via
+          # `CARGO_MANIFEST_DIR`, so the package build needs that file too
+          # (same reason as above; the in-place regen also needs the
+          # `docs/` + `site/` trees, which the prose/golden filters keep).
+          || rel == "scripts/pages-build.py"
           # The `scripts` dir itself must pass the filter for traversal to
           # reach the file above; children are still filtered individually.
           || rel == "scripts";
