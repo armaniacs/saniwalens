@@ -28,6 +28,8 @@
   リリースには macOS の `.app`（ditto で zip 化）と Windows のフレンドリー名
   exe zip を同一リリースへ添付し、`SHA256SUMS.txt` と build provenance の対象
   にする。crates.io publish と Homebrew tap は CLI 専用のまま無変更。
+- `config` CLI（設定の読取・書込サブコマンド）と `export` CLI（redacted バンドルの共有）。
+- Tauri GUI の SQL Explorer パネル（読取専用クエリ。`saniwalens sql` と同一 bounds）。
 
 ## [0.6.10] - 2026-12-04
 

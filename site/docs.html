@@ -104,11 +104,19 @@
             </tr>
             <tr>
               <th scope="row"><code>saniwalens web</code></th>
-              <td>Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to <code>127.0.0.1</code>. <strong>In development</strong>; its screens and options may change between releases.</td>
+              <td>Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to <code>127.0.0.1</code>. <strong>End-of-life: no new features; critical fixes only.</strong> New work goes to the CLI and the native GUI (<code>saniwalens-gui</code>; see <a href="./index.html">Home</a>).</td>
             </tr>
             <tr>
               <th scope="row"><code>saniwalens cleanup</code></th>
               <td>List or prune saved <code>--apply</code> plans and backups. Needs no store.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>saniwalens config [--set KEY=VALUE]</code></th>
+              <td>Read or rewrite the tool's own <code>config.toml</code> (validated, no store).</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>saniwalens export [--format json]</code></th>
+              <td>Export a redacted, shareable bundle of the analyzed store.</td>
             </tr>
           </tbody>
         </table>
@@ -140,6 +148,7 @@ saniwalens stuck                  # files the agent got stuck re-editing</code><
         <li><a href="./specs/cli.html"><code>cli.md</code></a> ― command contract and reporting model (<a href="./cli.html">generated CLI reference</a>)</li>
         <li><a href="./specs/surfaces.html"><code>surfaces.md</code></a> ― configuration-surface catalog</li>
         <li><a href="./specs/events.html"><code>events.md</code></a> ― usage-event spine</li>
+        <li><a href="./specs/gui.html"><code>gui.md</code></a> ― native GUI (Tauri) and its read-only SQL panel</li>
         <li><a href="./specs/storage.html"><code>storage.md</code></a> ― store schema and migration</li>
         <li><a href="./specs/harness.html"><code>harness.md</code></a> ― per-harness contract</li>
         <li><a href="./specs/session-format.html"><code>session-format*.md</code></a> ― transcript formats per harness</li>

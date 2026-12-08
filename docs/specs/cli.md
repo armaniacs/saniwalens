@@ -486,6 +486,8 @@ an amplification: only fetched rows balloon memory, and those are capped.
 
 ## `web` ― interactive local dashboard
 
+> End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`). See `docs/specs/2026-12-05-web-removal-design.md`.
+
 ```
 saniwalens web [--port <PORT>] [--no-open] [--frozen] [--db <path>]
 ```

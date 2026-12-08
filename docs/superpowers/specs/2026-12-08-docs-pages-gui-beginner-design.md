@@ -54,3 +54,16 @@
 
 - Golden: `tests/site_pages.rs` に fixture md→html の round-trip を pin する（hermetic、inline fixture）。初回は生成物をレビューして bless し、以降の差分は red とする
 - DoD: 人間正本の更新＋4〜5 ページ再生成＋目視差分レビュー済み、golden green、`grep href="/"` clean、実起動スクショの同梱、初心者が Release から起動して doctor を見るまでの手順が en/ja ともに途切れないこと、全 suite green
+
+## Amendment 2026-12-08（B 方向）
+
+- 最終レビューの人間判断は B: README 生成方向を bless し、shell 復元はしない
+- 本書の「各 html の既存ヘッダ・フッタを流用し、本文ブロックだけを置換」は
+  `index.html` / `index_ja.html` について本 Amendment で上書きする。
+  `index` は README ダンプで正とする（masthead・install カード等の
+  手書き shell は復元対象外）。`build_index` が `page_shell`＋`md_to_html`
+  で全ページを生成し、タイトル／説明文は `INDEX_META` に固定する
+  （README h1・冒頭段落からの自動導出は placeholder を生むため使わない）
+- 範囲の補足: `site/docs.html`・`docs_ja.html` は生成対象外の手書きのまま
+  とし、web EOL＋GUI 誘導への書換え・パイプライン表 `config`・`export` 行の
+  追加・spec map への `gui` 追加は人手で同型に反映する

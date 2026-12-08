@@ -13,12 +13,12 @@
     } catch (e) {}
   </script>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
-  <meta name="theme-color" content="#191922">
+  <meta name="theme-color" content="#1a1a24">
   <link rel="alternate" hreflang="en" href="./index.html">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
 </head>
-<body class="page-home">
+<body>
   <a class="skip-link" href="#main">本文へ移動</a>
 
   <header class="site-header">
@@ -64,173 +64,318 @@
   </header>
 
   <main id="main">
-    <div class="masthead">
-      <div class="masthead-inner">
-        <div class="masthead-text">
-          <h1>coding-agent の利用を見るレンズ</h1>
-          <p class="lead">
-            <code>saniwalens</code> は agent の対話履歴と現在の設定を読み込み、
-            ローカルの SQLite ストアに展開します。
-            <strong>時間・トークン・手間がどこで無駄になり、どう直すか</strong>を見せる道具です。
-          </p>
-          <div class="install" aria-label="saniwalens のインストール">
-            <div class="install-row">
-              <div class="install-label">
-                <span class="install-name">Homebrew</span>
-                <span class="install-note">macOS と Linux、Intel と arm</span>
-              </div>
-              <code class="install-cmd">brew install armaniacs/saniwalens/saniwalens</code>
-            </div>
-            <div class="install-row">
-              <div class="install-label">
-                <span class="install-name">Cargo</span>
-                <span class="install-note">crates.io から。bundled SQLite には C コンパイラが要る</span>
-              </div>
-              <code class="install-cmd">cargo install saniwalens</code>
-            </div>
-            <div class="install-row">
-              <div class="install-label">
-                <span class="install-name">Nix</span>
-                <span class="install-note">インストールせずに動かす</span>
-              </div>
-              <code class="install-cmd">nix run github:armaniacs/saniwalens -- doctor</code>
-            </div>
-            <div class="install-row">
-              <div class="install-label">
-                <span class="install-name">Nix</span>
-                <span class="install-note"><code>saniwalens</code> を PATH に入れる</span>
-              </div>
-              <code class="install-cmd">nix profile install github:armaniacs/saniwalens</code>
-            </div>
-          </div>
-          <p class="masthead-note">
-            読み取り専用でローカル完結。外部サーバには何も送らず、ストアは
-            SQLite ファイル 1 つで、変わった履歴だけを追加で取り込みます。
-          </p>
-        </div>
-        <div class="masthead-art">
-          <img src="./assets/lens.svg" alt="" width="320" height="400" decoding="async">
-        </div>
-      </div>
-    </div>
+    <h1>saniwalens ― coding-agent の利用を見るレンズ</h1>
+<p><a href="./index.html">English</a> | <strong>日本語</strong></p>
+<blockquote>
+<p>この日本語版は、リリース（<code>vX.Y.Z</code> タグ）ごとに英語版へ追随します。 食い違いがあれば英語版が正です。</p>
+</blockquote>
+<p>coding-agent の使い方を映すレンズです。<code>saniwalens</code> は agent のセッション 履歴（transcript）と現在の設定を読み、ローカルの SQLite ストアに取り込んで、 <strong>時間・トークン・手間がどこで無駄になっているか、どう直せばよいか</strong>を示します。 使われていない設定や重い設定、繰り返すツールの失敗、作業が行き詰まる箇所、 そしてその背後にあるコストの全体像が分かります。</p>
+<p>設計意図は <a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a> にあります。この README は使い方の案内です。</p>
+<h2>インストール</h2>
+<pre><code class="language-sh">
+brew install armaniacs/saniwalens/saniwalens   # macOS / Linux
 
-    <section aria-labelledby="name-heading">
-      <h2 id="name-heading">名前の由来</h2>
-      <p>
-        <code>saniwalens</code> は「審神者（さにわ）」＋「レンズ」です。審神者は古代の神事で、
-        神の言葉（託宣）を受け取り、それが何を意味するのかを解釈・判定する役でした。
-        AI へのプロンプトを「呪文」、その出力を「託宣」と見立てれば、agent harness は
-        神域と人間界をつなぐ仲介役。この道具は、複数の agent の出す託宣――思考やコード生成の
-        過程――を見通し、解釈し、統合するためのレンズです。ブラックボックスを覗き込む
-        スコープ、それが SaniwaLens です。
-      </p>
-    </section>
 
-    <section aria-labelledby="quickstart-heading">
-      <h2 id="quickstart-heading">まず対話モードで触る</h2>
-      <p>
-        何から手を付けるか迷ったら、引数なしで <code>saniwalens</code> と打ちます
-        （<code>saniwalens tui</code> でも同じ）。聞かれる順に答えるだけで一通りの流れが回ります。
-      </p>
-      <ol>
-        <li>使う harness を聞かれます（<code>claude</code> / <code>opencode</code> / <code>kilocode</code>。<code>--harness</code> を付ければ聞かれません）。</li>
-        <li>見るものを聞かれます（<code>doctor</code> / <code>waste</code> / <code>failures</code>）。</li>
-        <li>範囲を聞かれます（<code>global</code> / <code>project</code> / <code>project:&lt;slug&gt;</code>）。</li>
-        <li>相当するコマンドを表示してから実行するので、後から同じものを再現できます。</li>
-        <li>実行後、その harness・範囲での <code>optimize</code> をその場で動かすか聞かれます。</li>
-        <li>最後に、使った harness を <code>config.toml</code> に残すか聞かれます。</li>
-      </ol>
-      <p>流れが分かったら、直接コマンドを打ちます。</p>
-      <figure>
-        <figcaption id="quickstart-code">直接コマンドを打つなら、この順番:</figcaption>
-        <pre role="region" aria-labelledby="quickstart-code" tabindex="0"><code># 1. 一画面の健康診断（初回は自動で analyze）
+cargo install saniwalens                       # crates.io から。同梱の SQLite のビルドに C コンパイラが必要
+
+
+nix run github:armaniacs/saniwalens -- doctor  # インストールせずに試す
+
+
+nix profile install github:armaniacs/saniwalens  # PATH に入れる（末尾に /vX.Y.Z を付けるとリリースを固定）
+
+
+</code></pre>
+<p>Windows は、GitHub Release から自分のアーキテクチャ向けの <code>-pc-windows-msvc</code> アーカイブを取るか、ソースからビルドします。ソースからの ビルドと開発用タスクは <a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> を参照してください。</p>
+<h2>GUI ではじめる</h2>
+<p><img src="./assets/gui-doctor.png" alt="saniwalens-gui の doctor 画面"></p>
+<p><code>saniwalens-gui</code> がいちばん分かりやすい入口です。中身は CLI と同じストアを読み、同じ型付きペイロードを表示します。窓はネイティブ表示で、 network の待ち受けは開きません。</p>
+<ol>
+<li><a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> から OS 別の archive を取って開きます。</li>
+<li>初回だけ 1 手間いります（署名なしのため）。macOS 15 以降はシステム設定→プライバシーとセキュリティ→開く（「壊れている」と出たら <code>xattr -dr com.apple.quarantine /Applications/saniwalens.app</code>）。Windows は SmartScreen→詳細情報→実行です。</li>
+<li>Analyze を押して doctor を開きます。10 の閲覧ビューと trend 図がタブに並び、en/ja を切り替えられます。</li>
+</ol>
+<h2>クイックスタート</h2>
+<pre><code class="language-sh">
+# 1. まずここから。一画面の健康診断で、全体（~/.claude）と
+
+
+#    プロジェクト別の所見に分けて表示します。初回は自動で analyze します。
+
+
 saniwalens doctor
+
+
+
+
+
+# 2. 直したい層に絞ります。
+
+
 saniwalens doctor --scope global
+
+
 saniwalens doctor --scope project:&lt;slug&gt;
 
-# 2. 改善余地のランク付け
-saniwalens waste
-saniwalens inventory   # 全 surface × 実際の利用
-saniwalens failures    # 繰り返す tool 失敗を分類別に
-saniwalens stuck       # 同じファイルを書き直し続けた箇所
 
-# 3. 改善案を作って適用する
-saniwalens optimize --scope global</code></pre>
-      </figure>
-      <p>
-        読み取りコマンドは報告の前にストアを自動で更新します。変わっていない履歴は
-        飛ばすので速く、取り込み時刻の 1 行を stderr に出します。更新せずに今の
-        ストアのまま読むなら <code>--frozen</code>。PR 貼り付け用に
-        <code>--format markdown</code>、機械読み用に <code>--format json</code> もあります。
-      </p>
-    </section>
 
-    <section aria-labelledby="harness-heading">
-      <h2 id="harness-heading">対応 harness</h2>
-      <p>
-        既定のまま動かす分には意識しなくて構いません。複数の agent 環境を
-        使い分けるときだけ読みます。1 回の実行で 1 つの harness を分析し、
-        <code>--harness</code> で選びます。harness は使う agent 環境のことで、
-        既定は <code>claude</code> のままなので、これまでの使い方はそのまま動きます。
-        harness ごとにストアを持つので、所見が混ざりません。
-      </p>
-      <div class="table-scroll" role="region" aria-label="対応 harness" tabindex="0">
-        <table>
-          <caption>harness 別の transcript・設定カタログ・ストア</caption>
-          <thead>
-            <tr>
-              <th scope="col"><code>--harness</code></th>
-              <th scope="col">Agent</th>
-              <th scope="col">Transcript</th>
-              <th scope="col">設定カタログ</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row"><code>claude</code>（既定）</th>
-              <td>Claude Code</td>
-              <td><code>~/.claude/projects</code></td>
-              <td>skills、rules、agents、MCP servers、<code>CLAUDE.md</code></td>
-            </tr>
-            <tr>
-              <th scope="row"><code>opencode</code></th>
-              <td>opencode</td>
-              <td>opencode データベース</td>
-              <td>commands、agents、<code>AGENTS.md</code></td>
-            </tr>
-            <tr>
-              <th scope="row"><code>kilocode</code></th>
-              <td>Kilo Code</td>
-              <td>エディタ <code>globalStorage</code> の task ファイル</td>
-              <td>commands、agents、skills、<code>AGENTS.md</code></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
 
-    <section aria-labelledby="web-heading">
-      <h2 id="web-heading">Web dashboard（開発中）</h2>
-      <p>
-        <code>saniwalens web</code> で、ストアを見るローカルの Web ダッシュボードが開きます:
-        健康診断・overhead・catalog × usage の可視化。待ち受けは
-        <code>127.0.0.1</code> 限定です。開発中のため、画面やオプションは
-        リリース間で変わります。
-      </p>
-    </section>
 
-    <section aria-labelledby="links-heading">
-      <h2 id="links-heading">さらに深く</h2>
-      <ul class="link-list">
-        <li><a href="./docs_ja.html">ドキュメント ― コマンド・ビュー・spec 対応表</a></li>
-        <li><a href="./specs.html">設計 spec（英語）</a> ― なぜ・契約</li>
-        <li><a href="./cli.html">CLI リファレンス（英語）</a> ― <code>--help</code> から生成</li>
-        <li><a href="https://github.com/armaniacs/saniwalens/blob/main/CHANGELOG.md">CHANGELOG</a></li>
-        <li><a href="https://github.com/armaniacs/saniwalens/blob/main/README.ja.md">README（日本語・GitHub 上）</a></li>
-        <li><a href="https://github.com/armaniacs/saniwalens/blob/main/CONTRIBUTING.ja.md">コントリビュート ― 新 harness 対応に要るもの</a></li>
-        <li><a href="https://github.com/armaniacs/saniwalens/blob/main/SECURITY.ja.md">セキュリティ ― 非公開 advisory、公開 issue 禁止</a></li>
-      </ul>
-    </section>
+# 3. 所見をもとに動きます。分析結果を渡した advisor セッションが、
+
+
+#    原因を調べて具体的な直し方を出します。
+
+
+saniwalens optimize --scope global
+
+
+</code></pre>
+<p>対話端末で <code>saniwalens</code>（または <code>saniwalens tui</code>）だけを打つと、同じ選択を 順に聞いてくれます。詳しくは<a href="#ガイド入力">ガイド入力</a>を見てください。</p>
+<h3>読むもの、書くもの</h3>
+<p>分析は<strong>読み取り専用</strong>で、前回から変わった分だけを取り込みます。読むのは transcript（<code>~/.claude/projects</code>）と現在の設定（<code>~/.claude/*</code> と、各プロジェクトの <code>.claude/</code>・<code>CLAUDE.md</code>）で、書き込むのはストアだけです。外部には何も送りません。 <code>CLAUDE_CONFIG_DIR</code> が空でないパスに設定されていれば、Claude Code と同じく <code>~/.claude</code> の代わりにそのパスを使います。</p>
+<p>ストアはユーザーごとに 1 ファイルです。分析が、実行したディレクトリではなく 全プロジェクトにまたがるためです。既定の場所は <code>${XDG_STATE_HOME:-~/.local/state}/saniwalens/saniwalens.db</code> で、すべての コマンドが <code>--db &lt;path&gt;</code> で変更できます（プロジェクト内に置くなら <code>.gitignore</code> に入れてください）。</p>
+<p>読み取り系のコマンドは、報告の前にストアを自動で更新します。変わっていない transcript は飛ばすので速く、更新時刻の行を stderr に出します。更新せずに今の ストアをそのまま読むなら <code>--frozen</code> を付けます。<code>saniwalens analyze</code> を 自分で打つのは、読まずに更新だけしたいときです。</p>
+<h2>デスクトップ GUI</h2>
+<p>同じレンズをネイティブウィンドウで。<code>saniwalens-gui</code> は Tauri のデスクトップ アプリで、<code>saniwalens web</code> と同じストアを読み、同じ型付きペイロードを描画 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts）を表で示し、trend タブには インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて います。進捗が流れる Analyze、transcript の場所の指定（フォルダ選択か ドロップで上書きし、消すまで保持。再解析で反映）、en/ja の切り替えを、ダブルクリックで開ける アプリに載せました。ネットワーク接続は一切行いません。同じレールに最適化の 流れも載せました。プランのプレビュー（適用可能と提案のみの区分）、画面内の確認、 世代ごとのバックアップ付き適用、保存済みプランとバックアップの整理画面 （新しい世代を残し、削除は明示操作のみ）です。<strong>開発中</strong>のため、 画面やオプションはリリース間で変わります。</p>
+<p>SQL Explorer パネルは同じストアに読取専用クエリを実行します（<code>SELECT</code> のみ。行ウィンドウ／上限／タイムアウトは <code>saniwalens sql</code> と同一です）。</p>
+<p><a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> から OS に 合ったアーカイブを展開してください。macOS は <code>saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip</code>、Windows は <code>saniwalens-gui-&lt;tag&gt;-x86_64-pc-windows-msvc.zip</code> です。アーカイブは CLI と 同じ checksum と build provenance の対象です:</p>
+<pre><code class="language-sh">
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+
+
+gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --repo armaniacs/saniwalens
+
+
+</code></pre>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col">OS</th>
+<th scope="col">起こし方</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row">macOS 11+（Apple silicon）</th scope="row">
+<td>Release の <code>.app</code> をそのまま</td>
+</tr>
+<tr>
+<th scope="row">macOS（Intel）</th scope="row">
+<td>ソースからビルド（下記）</td>
+</tr>
+<tr>
+<th scope="row">Windows 10/11 x64</th scope="row">
+<td>Release の exe zip。WebView2 は Windows 11 に同梱。Windows 10 では無ければインストール</td>
+</tr>
+<tr>
+<th scope="row">Linux</th scope="row">
+<td>ソースからビルド（下記）。<code>webkit2gtk-4.1</code>・<code>gtk3</code> などの開発パッケージが必要</td>
+</tr>
+</tbody></table></div>
+<p>バイナリは未署名のため、初回起動に一手間かけます:</p>
+<ul>
+<li><strong>macOS 15+</strong>: System Settings → Privacy &amp; Security → Open Anyway。 「破損している」と表示されるときは <code>xattr -dr com.apple.quarantine /Applications/saniwalens.app</code> を実行します。</li>
+<li><strong>Windows</strong>: SmartScreen の More info → Run anyway。</li>
+</ul>
+<p>ソースからは <code>make gui</code> でバイナリをビルドし、<code>make app</code> で <code>dist/saniwalens.app</code>（macOS）を組み立てます。macOS では <code>make install-gui</code> で組立済みのアプリを <code>~/Applications</code> に入れられます （<code>APPDIR=/Applications make install-gui</code> でシステム側へ。削除は <code>make uninstall-gui</code>）。Linux は先に WebKitGTK 系の 開発パッケージを入れてください。開発環境の詳細は <a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> を参照してください。</p>
+<h2>コマンド</h2>
+<h3>パイプライン</h3>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col">コマンド</th>
+<th scope="col">すること</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row"><code>saniwalens doctor</code></th scope="row">
+<td>健康診断。全体とプロジェクト別に分けて表示します。<strong>まずここから。</strong></td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens analyze</code></th scope="row">
+<td>transcript と設定をストアに取り込みます（差分のみ）。読み取り系のコマンドが自動で呼びます。</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens sql &#x27;&lt;query&gt;&#x27;</code></th scope="row">
+<td>ストアに対して任意の読み取り専用 SQL を実行します。</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens optimize</code></th scope="row">
+<td>所見を advisor セッションに渡し、改善を進めます。</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens web</code></th scope="row">
+<td>ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは <code>127.0.0.1</code> 限定。**廃止予定: 新機能の追加は行いません(致命的な不具合の修正のみ)。今後の開発は CLI とネイティブ GUI(<code>saniwalens-gui</code>)に集約します。**</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens cleanup</code></th scope="row">
+<td>保存済みの <code>--apply</code> 計画と backup を一覧（<code>--list</code>、既定）または整理（<code>--keep [N]</code>、既定は 10 件残す）します。ストアは不要です。</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens config [--set キー=値]</code></th scope="row">
+<td>ツール自身の設定ファイルを読む・書き換える（検証付き、ストア不要）。</td>
+</tr>
+<tr>
+<th scope="row"><code>saniwalens export [--format json]</code></th scope="row">
+<td>解析ストアの redacted バンドルを共有用に出す。</td>
+</tr>
+</tbody></table></div>
+<h3>ガイド入力</h3>
+<p>対話端末で引数なしの <code>saniwalens</code>（または <code>saniwalens tui</code>）を実行すると、 次の順に聞かれます。</p>
+<ol>
+<li>使う harness（<code>claude</code>・<code>opencode</code>・<code>kilocode</code>）。<code>--harness</code> か <code>--profile</code> を付けると聞かれません。</li>
+<li>見るもの（<code>doctor</code>・<code>waste</code>・<code>failures</code>）。</li>
+<li>範囲（scope）。</li>
+</ol>
+<p>実行前に相当するコマンドを表示し（例: <code>saniwalens --harness kilocode waste --scope global</code>）、実行後にもう一度表示します。次回以降はガイドなしで同じ ことを再現できます。報告のあとは、同じ harness・scope で <code>optimize</code> を続けて 実行するか聞かれます。ここで失敗してもガイドは続きます。headless harness では、 表示されるコマンドに <code>--apply</code> が付きます。最後に、使った harness を <code>default_harness</code> または名前付き profile として <code>config.toml</code> に保存するか 聞かれ、書き込む前に確認が入ります。</p>
+<h3>範囲（scope）</h3>
+<p><code>--scope global | project | project:&lt;slug&gt;</code> は、<code>doctor</code>・<code>failures</code>・ <code>waste</code>・<code>inventory</code>・<code>optimize</code> の対象を、直したい層に絞ります。未使用や 重い設定は、ファイルの置き場所で振り分けます。繰り返す失敗は、過半数を 占めるプロジェクトのものとして扱い、特定のプロジェクトに偏らなければ プロジェクト横断の癖として global に出します。</p>
+<h3>ビュー</h3>
+<p>ビューは、素のクエリでは書けない分類・アルゴリズム・提案を含む定番の切り口です。 PR やメモに貼るなら <code>--format markdown</code>、機械で読むなら <code>--format json</code> （全コマンド対応）を付けます。JSON のときは stdout に JSON だけが出て、更新の お知らせは stderr に出ます。端末では色が付きますが、<code>NO_COLOR</code> を設定するか パイプすると消えます。</p>
+<pre><code class="language-sh">
+saniwalens waste                 # 改善機会を順位付きで表示。推奨アクション付き
+
+
+saniwalens inventory             # 入っている surface 全部（scope 付き）と実際の使用状況
+
+
+saniwalens overhead              # セッションごとの常時読み込み量。設定と突き合わせ
+
+
+saniwalens usage                 # skill 別の使用回数。多い順
+
+
+saniwalens usage --by month      # 期間別（JST: year|month|week|day|hour）
+
+
+saniwalens failures              # 繰り返すツール失敗を分類別に。直し方付き
+
+
+saniwalens prompts               # 指示の出し方（steer/correct/question/instruct）
+
+
+saniwalens stuck                 # agent が短時間に書き直し続けたファイル
+
+
+</code></pre>
+<h3><code>sql</code>: ストアを直接読む</h3>
+<p>ビューにない切り口は SQL で引きます。クエリは引数でも stdin でも渡せます。 データベースは読み取り専用で開くので、クエリでストアを壊すことはありません。</p>
+<pre><code class="language-sh">
+saniwalens sql &quot;SELECT category, tool, COUNT(*) n FROM tool_errors GROUP BY 1,2 ORDER BY n DESC&quot;
+
+
+echo &quot;SELECT excerpt FROM tool_errors WHERE category=&#x27;path-not-found&#x27;&quot; | saniwalens sql
+
+
+saniwalens sql &quot;SELECT sql FROM sqlite_master&quot;   # スキーマを確認
+
+
+</code></pre>
+<p><code>tool_errors</code> ビューには <code>category</code>・<code>excerpt</code>・<code>tool</code>・<code>project</code> の列があります。</p>
+<h3><code>config</code>: ツール自身の設定ファイルを読む・書き換える</h3>
+<pre><code class="language-sh">
+saniwalens config                     # 有効な設定を表示する
+
+
+saniwalens config --set language=ja   # 1 キーを検証付きで書き換える
+
+
+</code></pre>
+<h3><code>export</code>: 解析ストアの redacted バンドルを共有する</h3>
+<pre><code class="language-sh">
+saniwalens export --format json &gt; bundle.json   # redacted 済みで共有できる
+
+
+</code></pre>
+<h3><code>optimize</code></h3>
+<p><code>optimize</code> は harness 自前の advisor を、分析結果を渡して起動します。渡す内容は 非公開の一時ファイル経由で、コマンドラインには載りません。</p>
+<ul>
+<li><strong>対話型の harness</strong>（<code>claude</code>。<code>--harness kilocode</code> なら <code>kilo --prompt</code>）: 合意した内容をセッションが実際に適用します。</li>
+<li><strong>headless の harness</strong>（opencode）: 計画を出力するだけで、何も変更しません。 出力の先頭にその旨が出ます。<code>--apply</code> を付けると、計画を <code>$XDG_STATE_HOME/saniwalens/plans/</code> に保存し、その計画で harness の対話 セッションを開きます。項目ごとに予定の diff が出て、<code>y</code>（適用）・<code>n</code>（飛ばす）・ <code>q</code>（やめる）を選びます。触る前に対象ファイルをすべて <code>.../backups/</code> に 写し、最後に適用した項目と提案のみの項目をまとめて表示します。</li>
+</ul>
+<p>溜まった計画と backup は <code>saniwalens cleanup --keep [N]</code> で整理できます。 引数なしの <code>saniwalens cleanup</code> は一覧を出すだけです。</p>
+<h2>対応 harness</h2>
+<p>1 回の実行で分析する harness は 1 つで、<code>--harness</code> で選びます。既定は <code>claude</code> なので、これまでの呼び方はそのまま動きます。</p>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col"><code>--harness</code></th>
+<th scope="col">Agent</th>
+<th scope="col">Transcript</th>
+<th scope="col">設定カタログ</th>
+<th scope="col">ストア</th>
+<th scope="col"><code>optimize</code> の起動</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row"><code>claude</code>（既定）</th scope="row">
+<td>Claude Code</td>
+<td><code>~/.claude/projects</code></td>
+<td>skills、rules、agents、MCP servers、<code>CLAUDE.md</code></td>
+<td><code>saniwalens.db</code></td>
+<td>対話型の <code>claude</code></td>
+</tr>
+<tr>
+<th scope="row"><code>opencode</code></th scope="row">
+<td>opencode</td>
+<td>opencode データベース（<code>~/.local/share/opencode/opencode.db</code>）</td>
+<td>commands、agents、<code>AGENTS.md</code></td>
+<td><code>saniwalens-opencode.db</code></td>
+<td>headless の <code>opencode run</code></td>
+</tr>
+<tr>
+<th scope="row"><code>kilocode</code></th scope="row">
+<td>Kilo Code</td>
+<td>エディタ <code>globalStorage</code> の task ファイル（Code / Cursor / VSCodium）</td>
+<td>commands、agents、skills、<code>AGENTS.md</code>、<code>.kilorules</code>、<code>kilo.json</code> の <code>instructions[]</code></td>
+<td><code>saniwalens-kilocode.db</code></td>
+<td>対話型の <code>kilo --prompt</code></td>
+</tr>
+</tbody></table></div>
+<pre><code class="language-sh">
+saniwalens analyze --harness kilocode
+
+
+saniwalens doctor --harness kilocode
+
+
+saniwalens optimize --harness kilocode
+
+
+</code></pre>
+<p>harness ごとにストアを持ち、設定も harness ごとのもの（<code>~/.claude/</code>、 <code>~/.config/opencode/</code>、<code>~/.config/kilo/</code>、各プロジェクトのファイル）を読むので、 所見が混ざりません。<code>auto</code> を用意していないのは、複数の harness が入っている 環境で推測すると、気づかないうちに別の harness の行として数えてしまうからです。 harness ごとの契約は <a href="harness.html"><code>docs/specs/harness.md</code></a> にあり、 各 harness がまだ報告できないこと（opencode / kilocode は subagent の内訳が 出ない、opencode は <code>prompts</code> ビューが無い、など）も書いてあります。</p>
+<p>DSH（DeepSeek harness アプリ）とその他の harness は未対応です。次の候補は DSH です。新しい harness を足すための条件は <a href="CONTRIBUTING.ja.md"><code>CONTRIBUTING.ja.md</code></a> にあります。OpenAI 互換の endpoint が あるだけでは足りず、transcript と設定の形式が観測でき、OSS で再現できる 必要があります。セキュリティの報告は <a href="SECURITY.ja.md"><code>SECURITY.ja.md</code></a> の とおり非公開 advisory で受け付けます（公開 issue は使わないでください）。</p>
+<h2>設定ファイル</h2>
+<p><code>~/.config/saniwalens/config.toml</code> は任意です。無ければ上で説明した既定の とおりに動きます。</p>
+<pre><code class="language-toml">
+default_harness = &quot;kilocode&quot;
+
+
+language = &quot;ja&quot;   # advisor の出力言語（optimize のみ）。表本体は英語のまま
+
+
+
+
+
+[profiles.work]
+
+
+harness = &quot;claude&quot;
+
+
+db = &quot;work.db&quot;   # 設定ファイルのあるディレクトリが基準
+
+
+</code></pre>
+<p><code>saniwalens --profile work doctor</code> で、その profile の設定で動きます。明示した フラグは常にファイルより優先されます。<code>language</code> は <code>--language</code>、ファイル直下の <code>language</code>、英語の順に決まり、今は <code>optimize</code> の促し文にだけ使われます。表本体は 常に英語です。解決順の詳細は <a href="cli.html"><code>docs/specs/cli.md</code></a> にあります。</p>
+<h2>分かること</h2>
+<ul>
+<li><strong>設定 surface の全体像</strong>: skills、rules、agents、MCP servers、 <code>CLAUDE.md</code> / <code>AGENTS.md</code> を、起動時・オンデマンドのトークンコストと 読み込み方式つきで台帳にし、実際の使用と突き合わせます。使われていないもの （消す）、常時読み込みで重いもの（痩せさせる）、コストが高いのに使用が まれなもの（絞る）を指摘します。</li>
+<li><strong>つまずきやすい箇所</strong>: 繰り返すツール失敗を分類とツール別に（<code>failures</code>）、 agent が書き直し続けたファイルを（<code>stuck</code>）、具体例と集中しているプロジェクト つきで示します。</li>
+<li><strong>トークンの行き先</strong>: メインスレッドの skill 出力と subagent のコストを分け、 後者は agent の種類別（入れ子の spawn を含む）に内訳を出します。さらに、 読み取れる設定と突き合わせた常時読み込みの下限も示します。残りは system prompt・tools・MCP で、ファイルからは削れません。</li>
+<li><strong>指示の出し方</strong>: steer・correct・question・instruct の割合。</li>
+</ul>
+<h2>注意</h2>
+<ul>
+<li>件数は順位付けのための使用シグナルで、<strong>課金の台帳ではありません</strong>。静的コストは トークンの見積りで、実測値ではありません。</li>
+<li><strong>ストアは消さないでください。</strong> transcript より長く残ります。Claude Code は 自前の保持期間で transcript を削りますが、saniwalens は取り込み済みの行を 残すため、ストアには <code>~/.claude/projects</code> にもう無い履歴が入っています。 cleaner に空にされかねない cache ではなく <code>${XDG_STATE_HOME:-~/.local/state}/</code> 以下に置くのはそのためです。バージョン アップで schema が変わっても、ファイルはその場で移行されます。</li>
+<li>ストアは analyze のたびに育ち、期間ビューは全体を読みます。読みを速くする index は、次に読み書きで開いたときにストア自身が作ります。<code>--frozen</code> と <code>sql</code>（読み取り専用）は作りません。大きさは <code>saniwalens sql &quot;SELECT COUNT(*) FROM events&quot;</code> で確認できます。</li>
+<li>意図的に flat にしています（<a href="https://github.com/armaniacs/saniwalens/blob/main/docs/specs/"><code>docs/specs/</code></a> 参照）。<code>loop</code> など meta-skill の入れ子は推定しません。transcript には入れ子と連続実行を区別する 手がかりが無いため、各呼び出しはそれぞれ独立した span のまま扱います。</li>
+</ul>
   </main>
 
   <footer>
