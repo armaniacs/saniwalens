@@ -640,7 +640,14 @@ pub fn run_gui_headless_plan(
             render,
             Some(super::headless::DEFAULT_BRIEFING_TIMEOUT),
         )
-        .context("run the headless advisor")?;
+        .map_err(|err| {
+            // Same contract as the non-zero path below: the `Err` chain
+            // carries the log path (`raw output: <path>`), and nothing after
+            // this point references the file — so it goes here, before the
+            // context wraps the error, instead of leaking into temp.
+            super::headless::remove_raw_log_from_error(&err);
+            err.context("run the headless advisor")
+        })?;
     if !status.success() {
         let _ = fs::remove_file(&log_path);
         anyhow::bail!("advisor_failed: the advisor exited with {status}");
