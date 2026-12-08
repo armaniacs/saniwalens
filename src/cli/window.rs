@@ -828,6 +828,8 @@ mod tests {
             | Command::Cleanup { .. }
             | Command::Config { .. }
             | Command::Export { .. }
+            | Command::Apply { .. }
+            | Command::Rollback { .. }
             | Command::Tui
             | Command::Web(..) => {
                 unreachable!("the whole-history commands take no period flags")
