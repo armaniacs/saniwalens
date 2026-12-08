@@ -30,6 +30,7 @@ use anyhow::{Context, Result};
 
 use crate::adapter::harness::Harness;
 use crate::core::optimize_apply::{self as apply_core, AllowRoots};
+use crate::core::{audit, period::TimeRange};
 use crate::session::Session;
 use crate::session_env::SessionEnv;
 use crate::web::optimize_transact::{self as transact, ApplyError, PendingWrite, RollbackError};
@@ -223,8 +224,17 @@ fn parse_items(text: &str) -> Result<Vec<PendingWrite>> {
 /// `dry_run_apply`, the same refusal ladder the real apply runs); with
 /// `--yes` perform the backup-backed apply. Needs no refresh: the store
 /// opens read-only, like `sql`.
+///
+/// A `--yes` apply leaves three traces: the mutated targets, the backup
+/// generation (written before the first byte changes, restored from on
+/// mid-apply failure), and one append-only audit line per applied path
+/// (`core::audit`, at the state home's `apply-audit.jsonl`, beside `plans/`
+/// so `cleanup` never prunes it). It then re-analyzes incrementally and
+/// prints the findings-delta summary; a verification failure only prints the
+/// reason (the apply itself stands), never fails the command.
 pub(crate) fn run_apply(ctx: EditCtx<'_>, items: Option<String>, yes: bool) -> Result<()> {
-    let pending = parse_items(&read_items(items)?)?;
+    let raw_items = read_items(items)?;
+    let pending = parse_items(&raw_items)?;
     let sess = ctx.session()?;
     let roots = ctx.roots(&sess)?;
     let format = ctx.format;
@@ -253,6 +263,7 @@ pub(crate) fn run_apply(ctx: EditCtx<'_>, items: Option<String>, yes: bool) -> R
         .render(format);
         return Ok(());
     }
+    let before = snapshot_findings_best_effort(&sess);
     let backups_root = ctx.backups_root()?;
     let outcome =
         transact::apply_selected(&backups_root, &roots, &pending, false).map_err(|err| {
@@ -266,23 +277,122 @@ pub(crate) fn run_apply(ctx: EditCtx<'_>, items: Option<String>, yes: bool) -> R
         .iter()
         .map(|path| path.display().to_string())
         .collect();
+    append_apply_audit(&ctx, &sess, &raw_items, &outcome.generation);
     if format == Format::Json {
-        return emit_json(&serde_json::json!({
+        emit_json(&serde_json::json!({
             "applied": applied,
             "generation": outcome.generation.display().to_string(),
-        }));
+        }))?;
+    } else {
+        TableSpec {
+            headers: &["applied"],
+            aligns: &[Align::Left],
+            rows: applied.into_iter().map(|path| vec![path]).collect(),
+        }
+        .render(format);
+        println!(
+            "backup generation: {} (restore with `rollback --generation <dir>`)",
+            outcome.generation.display()
+        );
     }
-    TableSpec {
-        headers: &["applied"],
-        aligns: &[Align::Left],
-        rows: applied.into_iter().map(|path| vec![path]).collect(),
-    }
-    .render(format);
-    println!(
-        "backup generation: {} (restore with `rollback --generation <dir>`)",
-        outcome.generation.display()
-    );
+    print_post_apply_verify(ctx.harness, &sess, before, format);
     Ok(())
+}
+
+/// The findings snapshot behind the post-apply verification, taken before
+/// the apply runs. Best-effort: a store that cannot be read yields `None`
+/// and the summary degrades to the unavailable line instead of failing.
+fn snapshot_findings_best_effort(sess: &Session) -> Option<audit::VerifySnapshot> {
+    let findings = super::collect_findings(&sess.store, TimeRange::ALL).ok()?;
+    Some(audit::snapshot_findings(&findings))
+}
+
+/// Write the machine-apply audit trail for one `--yes` run: the plan hash
+/// covers the raw items text (there is no plan file on this route), and the
+/// entries summarize each applied diff from the backup generation. Reports
+/// the log path on success; warns and moves on when the append fails.
+fn append_apply_audit(ctx: &EditCtx<'_>, sess: &Session, raw_items: &str, generation: &Path) {
+    let plan_sha256 = apply_core::sha256_hex(raw_items.as_bytes());
+    let plan_id = audit::plan_id_for("cli", &plan_sha256);
+    let timestamp = crate::time::now_rfc3339_utc();
+    let advisor = ctx.harness.label();
+    let language = sess.language.label();
+    let entries = super::handoff::audit_entries_for_generation(
+        generation,
+        &timestamp,
+        &plan_id,
+        &plan_sha256,
+        advisor,
+        advisor,
+        language,
+    );
+    let path = match super::handoff::audit_log_path(ctx.env.state_home, ctx.env.home.map(Path::new))
+    {
+        Ok(path) => path,
+        Err(_) => {
+            eprintln!("warning: cannot resolve the audit log path; skipping the audit trail");
+            return;
+        }
+    };
+    if super::handoff::append_audit_entries(&path, &entries) {
+        eprintln!(
+            "audit: {} decision(s) appended to {}",
+            entries.len(),
+            path.display()
+        );
+    }
+}
+
+/// Print the post-apply verification: one incremental re-analyze, then the
+/// findings-delta summary against the pre-apply snapshot. Every failure —
+/// the re-analyze, the findings re-read, a missing pre-apply snapshot —
+/// prints the graceful unavailable line instead of failing: verification
+/// must never turn a successful apply into an error. Human output rides
+/// stdout beside the apply table; JSON output keeps stdout machine-clean
+/// and moves the summary to stderr (the freshness-line rule).
+fn print_post_apply_verify(
+    harness: &Harness,
+    sess: &Session,
+    before: Option<audit::VerifySnapshot>,
+    format: Format,
+) {
+    let emit = |line: &str| {
+        if format == Format::Json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+    let Some(before) = before else {
+        emit(&audit::verify_unavailable(
+            "no pre-apply snapshot was captured",
+        ));
+        return;
+    };
+    let stats = match super::run_analyze(harness, None, &sess.db_path) {
+        Ok(stats) => stats,
+        Err(err) => {
+            emit(&audit::verify_unavailable(&format!(
+                "re-analyze failed: {err:#}"
+            )));
+            return;
+        }
+    };
+    let after = match super::collect_findings(&sess.store, TimeRange::ALL) {
+        Ok(findings) => audit::snapshot_findings(&findings),
+        Err(err) => {
+            emit(&audit::verify_unavailable(&format!(
+                "the findings re-read failed: {err:#}"
+            )));
+            return;
+        }
+    };
+    emit(&audit::format_verify_summary(
+        &before,
+        &after,
+        stats.sessions,
+        stats.skipped,
+    ));
 }
 
 /// The entry paths a generation would restore, read through the shared

@@ -51,8 +51,10 @@ const MANIFEST_FILE: &str = "manifest.json";
 /// The backup-copy file holding one entry's pre-apply bytes: the `index`-th
 /// manifest entry (request order) reads `generation.join(backup_copy_name(index))`.
 /// The index coupling is why duplicate targets are refused — two entries for
-/// one path would fork the restore.
-fn backup_copy_name(index: usize) -> String {
+/// one path would fork the restore. `pub(crate)` so the CLI audit trail can
+/// summarize each applied diff from the same bytes the restore would use,
+/// without re-spelling the name.
+pub(crate) fn backup_copy_name(index: usize) -> String {
     format!("{index:04}.bak")
 }
 

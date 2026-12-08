@@ -1368,6 +1368,9 @@ pub(crate) fn handle_apply(
         state.frozen,
     ) {
         Ok(outcome) => {
+            // Best-effort audit trail: the apply already happened, so a
+            // logging failure warns and never changes this response.
+            record_web_apply_audit(state, &harness, &pending, &outcome.generation);
             #[derive(serde::Serialize)]
             struct ApplyResponse {
                 applied: Vec<String>,
@@ -1383,6 +1386,60 @@ pub(crate) fn handle_apply(
             })
         }
         Err(err) => Err(map_apply_error(err)),
+    }
+}
+
+/// Append one audit line per applied path for a web `apply`: the plan hash
+/// covers the request items (there is no plan file on this route), and the
+/// entries summarize each applied diff from the backup generation. The
+/// response shape stays untouched; failures only warn on stderr.
+fn record_web_apply_audit(
+    state: &WebState,
+    harness: &Harness,
+    pending: &[crate::web::optimize_transact::PendingWrite],
+    generation: &Path,
+) {
+    let env = state.session_env();
+    let plan_text = pending
+        .iter()
+        .map(|item| {
+            format!(
+                "{}\n{}\n{}",
+                item.path.display(),
+                item.expected_sha256,
+                item.new_body
+                    .as_ref()
+                    .map(|bytes| apply_core::sha256_hex(bytes))
+                    .unwrap_or_else(|| "deleted".to_string())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let plan_sha256 = apply_core::sha256_hex(plan_text.as_bytes());
+    let plan_id = crate::core::audit::plan_id_for("web", &plan_sha256);
+    let advisor = harness.label();
+    let entries = crate::cli::handoff::audit_entries_for_generation(
+        generation,
+        &crate::time::now_rfc3339_utc(),
+        &plan_id,
+        &plan_sha256,
+        advisor,
+        advisor,
+        state.initial_language.label(),
+    );
+    let path = match crate::cli::handoff::audit_log_path(env.state_home, env.home.map(Path::new)) {
+        Ok(path) => path,
+        Err(_) => {
+            eprintln!("warning: cannot resolve the audit log path; skipping the audit trail");
+            return;
+        }
+    };
+    if crate::cli::handoff::append_audit_entries(&path, &entries) {
+        eprintln!(
+            "audit: {} decision(s) appended to {}",
+            entries.len(),
+            path.display()
+        );
     }
 }
 

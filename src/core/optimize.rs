@@ -964,7 +964,17 @@ pub fn apply_prompt(
          A blanket instruction such as \"do the rest\" never counts as a choice: unchosen items \
          stay unapplied, and you must restate that each item needs its own `y`/`n`/`q`.\n\
          \n\
-         To close, report a result summary with up to these two sections (omit `## Applied changes` when nothing was applied):\n\
+         6. Log this item's decision for the audit trail. After the choice, append one line to \
+         `$XDG_STATE_HOME/saniwalens/apply-audit.jsonl` (create the file owner-only when \
+         missing; append only, never rewrite): one JSON object per line with `timestamp` (now, \
+         RFC 3339 UTC), `plan_id` (this plan file's name), `plan_sha256` (this plan file's \
+         sha256, 64 lowercase hex), `target_path`, `diff_summary` (one line, e.g. `+3 -1`), \
+         `advisor` and `harness` (this session's harness label), `language` (the language you \
+         respond in, `en` or `ja`), and `decision` (`y` for an applied item, `n` for a skipped \
+         one, `q` for an aborted one -- the same letter as the choice above). If the append \
+         fails, say so and continue: the apply stands, a missing line never voids it.\n\
+         \n\
+         To close, re-verify, then report a result summary with up to three sections (omit `## Applied changes` when nothing was applied):\n\
          ## Applied changes\n\
          (one line per changed file: its path plus a one-line gist of what changed; \
          omit this section when nothing was applied)\n\
@@ -973,7 +983,12 @@ pub fn apply_prompt(
          or refusing the actual config — one line each with why; a reader must tell \
          applied from proposal-only here without re-reading the plan). \
          If no plan step applies to the actual config, change nothing and list everything \
-         under Proposal only.",
+         under Proposal only.\n\
+         ## Verification\n\
+         (re-run `saniwalens analyze` for the incremental refresh, then `saniwalens trend`, \
+         and show the before/after delta for the applied areas. If the re-analyze fails, \
+         report its reason and keep the apply: a verification failure never voids an applied \
+         change).",
         max_len = APPLY_CHOICE_LABEL_MAX_LEN,
     )
 }
@@ -1803,6 +1818,46 @@ mod tests {
             "{prompt}"
         );
         assert!(prompt.contains("gist"), "{prompt}");
+    }
+
+    #[test]
+    fn apply_prompt_logs_every_decision_to_the_audit_trail() {
+        // BDD "適用を承認したら監査ログが残る" + "y/n/qが区別できる": each
+        // item's decision is appended as one JSON line with the plan hash,
+        // the target, the diff summary, and the choice letter.
+        let prompt = apply_prompt(
+            "/tmp/state/saniwalens/plans/plan-abc.md",
+            "/tmp/oc.db",
+            &ScopeFilter::All,
+            &opencode_copy(),
+        );
+        assert!(prompt.contains("apply-audit.jsonl"), "{prompt}");
+        assert!(prompt.contains("plan_sha256"), "{prompt}");
+        assert!(prompt.contains("diff_summary"), "{prompt}");
+        assert!(prompt.contains("`y` for an applied item"), "{prompt}");
+        assert!(prompt.contains("`n` for a skipped"), "{prompt}");
+        assert!(prompt.contains("`q` for an aborted"), "{prompt}");
+        assert!(prompt.contains("append only, never rewrite"), "{prompt}");
+    }
+
+    #[test]
+    fn apply_prompt_closes_with_reanalyze_and_trend_verification() {
+        // BDD "適用後に効果検証が提示される": the session re-analyzes and
+        // shows the trend delta, and a verification failure never voids the
+        // apply.
+        let prompt = apply_prompt(
+            "/tmp/state/saniwalens/plans/plan-abc.md",
+            "/tmp/oc.db",
+            &ScopeFilter::All,
+            &opencode_copy(),
+        );
+        assert!(prompt.contains("## Verification"), "{prompt}");
+        assert!(prompt.contains("saniwalens analyze"), "{prompt}");
+        assert!(prompt.contains("saniwalens trend"), "{prompt}");
+        assert!(
+            prompt.contains("a verification failure never voids"),
+            "{prompt}"
+        );
     }
 
     #[test]
