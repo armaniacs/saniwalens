@@ -3,7 +3,7 @@
 //
 // What this is: a stand-in for opening the real window. It cross-checks
 // gui/dist/index.html against gui/dist/app.js with node stdlib only:
-// every one of the 10 views must have a tab button, a VIEWS entry, a
+// every one of the 11 views must have a tab button, a VIEWS entry, a
 // VIEW_RENDERERS entry pointing at a defined render function, and an
 // en/ja tabs.* label; and the trend view must keep its inline-SVG chart
 // path (renderTrend -> renderTrendChart -> .chart-svg via
@@ -44,6 +44,7 @@ const EXPECTED_VIEWS = [
   "models",
   "sessions",
   "prompts",
+  "sql",
 ];
 
 const failures = [];
@@ -60,21 +61,21 @@ function check(name, ok, detail) {
 const html = await readFile(htmlPath, "utf8");
 const js = await readFile(appPath, "utf8");
 
-// (1) Tab buttons in index.html: all 10 present exactly once, no extras.
+// (1) Tab buttons in index.html: all 11 present exactly once, no extras.
 const tabViews = [...html.matchAll(/data-view="([a-z]+)"/g)].map((m) => m[1]);
 check(
-  "index.html has all 10 data-view tabs",
+  "index.html has all 11 data-view tabs",
   JSON.stringify(tabViews) === JSON.stringify(EXPECTED_VIEWS),
   "found [" + tabViews.join(", ") + "]",
 );
 
-// (2) VIEWS array in app.js matches the same 10.
+// (2) VIEWS array in app.js matches the same 11.
 const viewsMatch = js.match(/const VIEWS = \[([^\]]*)\]/);
 const viewsList = viewsMatch
   ? [...viewsMatch[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1])
   : [];
 check(
-  "app.js VIEWS lists all 10 views",
+  "app.js VIEWS lists all 11 views",
   JSON.stringify(viewsList) === JSON.stringify(EXPECTED_VIEWS),
   "found [" + viewsList.join(", ") + "]",
 );
@@ -98,7 +99,7 @@ for (const view of EXPECTED_VIEWS) {
   );
 }
 
-// (4) en/ja dictionary key symmetry, with tabs.* labels for all 10.
+// (4) en/ja dictionary key symmetry, with tabs.* labels for all 11.
 function dictKeys(block) {
   return [...block.matchAll(/"([A-Za-z0-9_.]+)":/g)].map((m) => m[1]);
 }
@@ -737,6 +738,69 @@ check(
   "non-numeric keep refuses instead of sweeping wide",
   parseKeepInput("abc") === null && parseKeepInput("-1") === null && parseKeepInput("2.5") === null,
   "got " + JSON.stringify([parseKeepInput("abc"), parseKeepInput("-1"), parseKeepInput("2.5")]),
+);
+
+// (15) PBI 13 SQL tab wiring: the 11th rail tab renders a query panel, not
+// a get_view response. The schema preload and the run both ride dedicated
+// IPC commands; results reuse dataTable with textContent hygiene. The panel
+// renders dynamically into the shared view stage (uniform tab behavior), so
+// element ids are pinned as js string literals, not static HTML.
+for (const id of ["sql-query", "sql-run", "sql-schema", "sql-results"]) {
+  check(
+    "app.js creates #" + id,
+    js.includes('"' + id + '"'),
+    'no "' + id + '" literal in app.js',
+  );
+}
+check(
+  "sql tab loads its panel without get_view",
+  js.includes('activeView === "sql"'),
+  "no sql branch in the view loader",
+);
+check(
+  "schema preload rides get_sql_schema",
+  js.includes('invoke("get_sql_schema"'),
+  "no get_sql_schema invoke",
+);
+check(
+  "query runs ride run_sql_query",
+  js.includes('invoke("run_sql_query"'),
+  "no run_sql_query invoke",
+);
+const SQL_DICT_KEYS = [
+  "tabs.sql",
+  "sql.headType",
+  "sql.headName",
+  "sql.queryLabel",
+  "sql.run",
+  "sql.schemaTitle",
+  "sql.schemaHint",
+  "sql.emptyQuery",
+  "sql.rowCount",
+  "sql.truncated",
+];
+for (const key of SQL_DICT_KEYS) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+check(
+  "renderSqlPanel is defined and registered",
+  definedRenders.has("renderSqlPanel") &&
+    /sql:\s*renderSqlPanel/.test(js),
+  "no VIEW_RENDERERS sql entry pointing at a defined renderSqlPanel",
+);
+check(
+  "sql results reuse dataTable with textContent hygiene",
+  js.includes("renderSqlPanel(") && !/renderSqlPanel[\s\S]{0,2000}?\.innerHTML/.test(js),
+  "the sql panel must render through dataTable, never innerHTML",
+);
+check(
+  "query input is read as text, never parsed as HTML",
+  !/sqlQuery[\s\S]{0,400}?\.innerHTML/.test(js),
+  "the query box must flow through value/textContent only",
 );
 
 for (const line of passes) console.log(line);

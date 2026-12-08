@@ -14,7 +14,7 @@ const invoke = bridge && bridge.core ? bridge.core.invoke : undefined;
 const listen = bridge && bridge.event ? bridge.event.listen : undefined;
 
 const PROGRESS_EVENT = "saniwalens://progress";
-const VIEWS = ["doctor", "waste", "inventory", "usage", "failures", "stuck", "trend", "models", "sessions", "prompts"];
+const VIEWS = ["doctor", "waste", "inventory", "usage", "failures", "stuck", "trend", "models", "sessions", "prompts", "sql"];
 
 // --- i18n ----------------------------------------------------------------
 
@@ -66,6 +66,18 @@ const DICTIONARIES = {
     "tabs.models": "Models",
     "tabs.sessions": "Sessions",
     "tabs.prompts": "Prompts",
+    "tabs.sql": "SQL",
+    "sql.headType": "Type",
+    "sql.headName": "Name",
+    "sql.queryLabel": "SQL query",
+    "sql.run": "Run query",
+    "sql.schemaTitle": "Schema",
+    "sql.schemaHint": "SELECT sql FROM sqlite_master shows the schema",
+    "sql.emptyQuery": "Enter a SQL query first",
+    "sql.rowCount": "{count} rows",
+    "sql.truncated": "Showing first {limit} rows",
+    "sql.error.writeRefused": "Refusing: SQL writes are not allowed",
+    "sql.error.timeout": "The query took too long and was stopped",
     "empty.noStore.title": "No store yet",
     "empty.noStore.hint": "Run Analyze to build the store from this harness's transcripts; the views then read it. Nothing is written until you run it.",
     "empty.noData.title": "Nothing in this window",
@@ -263,6 +275,18 @@ const DICTIONARIES = {
     "tabs.models": "モデル",
     "tabs.sessions": "セッション",
     "tabs.prompts": "プロンプト",
+    "tabs.sql": "SQL",
+    "sql.headType": "種別",
+    "sql.headName": "名前",
+    "sql.queryLabel": "SQLクエリ",
+    "sql.run": "実行",
+    "sql.schemaTitle": "スキーマ",
+    "sql.schemaHint": "SELECT sql FROM sqlite_master でスキーマを確認できます",
+    "sql.emptyQuery": "SQLクエリを入力してください",
+    "sql.rowCount": "{count}件",
+    "sql.truncated": "先頭{limit}件を表示",
+    "sql.error.writeRefused": "拒否: SQLの書き込みはできません",
+    "sql.error.timeout": "クエリが時間切れで停止しました",
     "empty.noStore.title": "ストアがまだありません",
     "empty.noStore.hint": "「解析」を実行すると、このハーネスのトランスクリプトからストアが作られ、各ビューはその結果を読みます。実行するまで書き込みは行われません。",
     "empty.noData.title": "この期間のデータはありません",
@@ -716,6 +740,12 @@ function setCounts(storeExists, sessions, projects) {
 async function loadCurrentView() {
   const reqId = ++viewSeq;
   hideErrorPanel();
+  if (activeView === "sql") {
+    // The SQL tab is a query panel, not a get_view response: the schema
+    // preloads here and the run rides its own button.
+    await loadSqlPanel(reqId);
+    return;
+  }
   const params = { view: activeView };
   const harness = dom.harnessSelect.value;
   if (harness) params.harness = harness;
@@ -1349,6 +1379,122 @@ function renderPrompts(payload) {
   return frag;
 }
 
+// Live refs into the SQL panel; set by renderSqlPanel, read by the run
+// handler. The panel renders fresh on every tab open, so stale refs never
+// outlive their stage.
+let sqlEls = null;
+let sqlReqId = 0;
+
+// One JSON cell as table text: objects stringify, everything else rides the
+// table's own null/number shaping through textContent.
+function sqlCellText(value) {
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  return value;
+}
+
+// Classify a rejected query into dictionary copy: known refusal shapes get a
+// localized headline, everything else surfaces verbatim.
+function mapSqlError(message) {
+  const text = String(message);
+  if (/timed out|timeout/i.test(text)) return t("sql.error.timeout");
+  if (/read-only|readonly|not authorized/i.test(text)) return t("sql.error.writeRefused");
+  return text;
+}
+
+// The SQL panel: schema list, query box, run button, results region. Takes
+// the get_sql_schema payload — registered in VIEW_RENDERERS for the registry
+// pin, but driven by loadSqlPanel, never by a get_view response.
+function renderSqlPanel(schema) {
+  const frag = document.createDocumentFragment();
+  const schemaBox = el("div");
+  schemaBox.id = "sql-schema";
+  schemaBox.appendChild(section("section.sqlSchema", [dataTable(
+    [
+      { label: t("sql.headType") },
+      { label: t("sql.headName"), wrap: true },
+    ],
+    schema.objects.map((object) => [object.object_type, object.name]),
+  )]));
+  frag.appendChild(schemaBox);
+  const queryLabel = el("label", "field-label", t("sql.queryLabel"));
+  queryLabel.setAttribute("for", "sql-query");
+  frag.appendChild(queryLabel);
+  const queryBox = el("textarea", "text-input mono");
+  queryBox.id = "sql-query";
+  queryBox.rows = 4;
+  queryBox.setAttribute("autocomplete", "off");
+  queryBox.setAttribute("spellcheck", "false");
+  frag.appendChild(queryBox);
+  const runRow = el("div", "field-row optimize-actions");
+  const runButton = el("button", "analyze-button", t("sql.run"));
+  runButton.id = "sql-run";
+  runButton.type = "button";
+  runButton.addEventListener("click", onSqlRunClick);
+  runRow.appendChild(runButton);
+  frag.appendChild(runRow);
+  frag.appendChild(el("p", "table-note", t("sql.schemaHint")));
+  const results = el("div");
+  results.id = "sql-results";
+  frag.appendChild(results);
+  sqlEls = { query: queryBox, run: runButton, results };
+  return frag;
+}
+
+async function loadSqlPanel(reqId) {
+  dom.emptyPanel.hidden = true;
+  try {
+    const harness = dom.harnessSelect.value || undefined;
+    const schema = await invoke("get_sql_schema", harness ? { harness } : {});
+    if (reqId !== viewSeq) return;
+    setCounts(schema.storeExists, schema.sessionCount, schema.projectCount);
+    if (!schema.storeExists) {
+      showEmptyPanel(t("empty.noStore.title"), t("empty.noStore.hint"));
+      return;
+    }
+    hideErrorPanel();
+    dom.emptyPanel.hidden = true;
+    dom.viewStage.replaceChildren(VIEW_RENDERERS.sql(schema));
+  } catch (err) {
+    if (reqId !== viewSeq) return;
+    showErrorPanel(errorText(err));
+  }
+}
+
+function renderSqlResults(response) {
+  sqlEls.results.replaceChildren();
+  const lines = [t("sql.rowCount", { count: response.rowCount })];
+  if (response.truncated) lines.push(t("sql.truncated", { limit: response.limit }));
+  sqlEls.results.appendChild(el("p", "table-note", lines.join(" ")));
+  const columns = response.columns.map((name) => ({ label: name, wrap: true }));
+  sqlEls.results.appendChild(dataTable(
+    columns,
+    response.rows.map((row) => row.map(sqlCellText)),
+  ));
+}
+
+async function onSqlRunClick() {
+  hideErrorPanel();
+  if (!sqlEls) return;
+  const query = sqlEls.query.value;
+  if (!query.trim()) {
+    showErrorPanel(t("sql.emptyQuery"));
+    return;
+  }
+  const myRun = ++sqlReqId;
+  sqlEls.run.disabled = true;
+  try {
+    const harness = dom.harnessSelect.value || undefined;
+    const response = await invoke("run_sql_query", harness ? { harness, query } : { query });
+    if (myRun !== sqlReqId) return;
+    renderSqlResults(response);
+  } catch (err) {
+    if (myRun !== sqlReqId) return;
+    showErrorPanel(mapSqlError(err && err.message !== undefined ? err.message : err));
+  } finally {
+    if (myRun === sqlReqId && sqlEls) sqlEls.run.disabled = false;
+  }
+}
+
 const VIEW_RENDERERS = {
   doctor: renderDoctor,
   waste: renderWaste,
@@ -1360,6 +1506,7 @@ const VIEW_RENDERERS = {
   models: renderModels,
   sessions: renderSessions,
   prompts: renderPrompts,
+  sql: renderSqlPanel,
 };
 
 // --- progress ----------------------------------------------------------------
