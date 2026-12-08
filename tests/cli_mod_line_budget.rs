@@ -10,7 +10,10 @@
 //! tripwire does not grow the very file it guards.
 
 /// The measured size of `src/cli/mod.rs` at the latest budget change (the
-/// export command of 2026-12-06 (PBI 11): 1,150 lines, for the `Export`
+/// web-EOL note of 2026-12-08: 1,151 lines, one line over the PBI-11 export
+/// baseline for the two-line `Web` end-of-life doc comment. The briefing
+/// command removal of 2026-12-08 restored the PBI-11 (2026-12-06)
+/// export-command baseline of 1,150 lines, for the `Export`
 /// variant and its one dispatch arm (all assembly and scrubbing lives in
 /// `cli/export.rs`, beside the shared builders in `cli/views/`, not in the
 /// shell). The config command of 2026-12-06 (PBI 10): 1,133 lines, for the
@@ -44,7 +47,7 @@
 /// landing measured 3,383), with no slack — raising this constant is a review
 /// point, done in the same PR as the spec update it forces
 /// (`docs/specs/architecture.md`).
-const MOD_RS_LINE_BUDGET: usize = 1150;
+const MOD_RS_LINE_BUDGET: usize = 1151;
 
 /// The remedy half of the tripwire's failure message, pinned here so its
 /// wording cannot drift away from what it prescribes.
