@@ -48,6 +48,9 @@
           in
           craneLib.filterCargoSources path type
           || rel == "README.md"
+          # `build_index` also reads the Japanese README; without it the
+          # in-place regen (`tests/site_pages.rs`) fails in the sandbox.
+          || rel == "README.ja.md"
           || rel == "AGENTS.md"
           || rel == "CHANGELOG.md"
           || rel == "docs"

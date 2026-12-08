@@ -23,7 +23,7 @@ fixtures = [
     "A lens onto usage. `saniwalens` reads your agent's session\ntranscripts and shows `where time,\ntokens` are wasted.",
     "- **Interactive** (`a` under `--flag\n  more`): done.",
 ]
-sys.stdout.write("\0".join(mod.md_to_html(f) for f in fixtures))
+sys.stdout.buffer.write("\0".join(mod.md_to_html(f) for f in fixtures).encode("utf-8"))
 "#;
     let out = Command::new("python3")
         .args(["-c", PY])
