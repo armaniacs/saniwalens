@@ -210,8 +210,8 @@ override ― so one event never matches two surface rows. The full contract is i
 
 This section is about saniwalens's **own** config file (`config_file.rs`), not
 the analyzed surfaces above: the same save helpers serve the guided TUI and
-`saniwalens web`, so their contract is pinned once, here (PBI
-2026-11-30-17).
+the native GUI (the retired `saniwalens web` used them too), so their
+contract is pinned once, here (PBI 2026-11-30-17).
 
 **Line endings.** The line-based upsert preserves the file's majority line
 ending and its trailing-newline presence: re-saving an unchanged value is
@@ -221,7 +221,8 @@ tie falls to LF (the tool's own convention). Unchanged saves of uniform files
 are the byte-for-byte guarantee; a mixed file is normalized, never silently
 half-rewritten.
 
-**Permissions.** The web save path (`write_config_file_atomically`) creates its
+**Permissions.** The save path (`write_config_file_atomically`, inherited from
+the retired web save path) creates its
 sibling temp file exclusively (`create_new`) at `0600`, chmods it to the
 existing file's mode before the rename, and never widens or narrows what the
 user had. A first creation ― no file yet to inherit from ― is fixed at `0600`

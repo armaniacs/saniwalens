@@ -2,19 +2,21 @@
 
 `saniwalens-gui` adds a native desktop window on top of the existing SQLite
 store (`architecture.md`) and the typed view payloads it feeds. Where the
-CLI/TUI excels at terminal triage and `saniwalens web` (`web.md`) serves a
-browser dashboard over localhost, the desktop GUI is the same lens as a
+CLI/TUI excels at terminal triage and the retired `saniwalens web`
+(`archived/web.md`) once served a browser dashboard over localhost, the
+desktop GUI is the same lens as a
 double-clickable app: a dock icon, a real window, no port to bind, and no
 browser tab to keep open.
 
 The GUI is a **third consumer of the same store**, built with Tauri v2. It
-renders the same typed payload structs the CLI JSON output and the web API
-derive from, so a finding can never say one thing in the terminal and another
-in the window.
+renders the same typed payload structs the CLI JSON output and the retired
+web API derived from, so a finding can never say one thing in the terminal
+and another in the window.
 
 This specification defines the design intent and contract for the desktop GUI.
 Code lands in vertical slices (Slices 1-2 are landed; see the roadmap below);
-existing specs (`architecture.md`, `web.md`, `cli.md`) are updated alongside
+existing specs (`architecture.md`, `cli.md`; the retired web contract lives
+at `archived/web.md`) are updated alongside
 each slice's implementation PR per `.claude/rules/spec-sync.md`.
 
 ## Design Goals & Non-Goals
@@ -27,19 +29,19 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
 - **Single source of truth for view data.** The GUI backend (`gui/src-tauri`)
   is a thin IPC translation layer over the library crate. It calls the same
   typed `Serialize` payload builders (`build_*_payload` in `src/cli/views/*`)
-  the web API calls (`web.md`); it must never re-implement a metric, parse
+  the retired web API called (`archived/web.md`); it must never re-implement a metric, parse
   terminal tables, or shell out to the CLI binary.
 - **Zero-build frontend.** `gui/dist/` holds plain `index.html`, `styles.css`,
   and `app.js` (ES modules). `cargo build -p saniwalens-gui` must succeed with
   no `npm install`, no bundler, and no external CDN request (the Tauri CSP
-  blocks them anyway) ― the same discipline `web.md` applies to
-  `src/web/assets/`. `style-src 'unsafe-inline'` in `tauri.conf.json` is a
+  blocks them anyway) ― the same discipline the retired web applied to its assets (`archived/web.md`).
+  `style-src 'unsafe-inline'` in `tauri.conf.json` is a
   practical compromise (the WebView and future dynamic styling may need inline
   styles); `script-src` stays `'self'` with no remote origins, so no script
   can be injected.
 - **Privacy and local-only operation.** The GUI reads the store at rest and
   refreshes on explicit action. It opens no network socket at all ― one step
-  stricter than the web GUI's loopback-only server. Nothing leaves the machine.
+  stricter than the retired web GUI's loopback-only server. Nothing leaves the machine.
 - **Language parity (`en` | `ja`).** The initial UI language follows the
   existing `language` resolution order (`cli.md`) via the meta payload, with
   live in-page switching. Japanese display strings stay inside CP932 and are
@@ -50,7 +52,7 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
 
 - **Not a second analysis engine.** All domain logic stays in `core` and
   `store`; the GUI layer only translates IPC parameters into library calls.
-- **Not a replacement for browser access.** `saniwalens web` is end-of-life (critical fixes only); the desktop GUI is the resident-window answer. Neither duplicates the other's transport.
+- **Not a replacement for browser access.** `saniwalens web` is retired (removed in PBI 17; the design record lives at `archived/web.md`); the desktop GUI is the resident-window answer.
 - **Not a hosted or multi-tenant surface.** The window serves the single local
   user and their own stores.
 - **Not a chart engine yet.** Slice 1 shipped tables and numeric cards; Slice 2
@@ -62,25 +64,26 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
 ## Architecture & Layer Placement
 
 The desktop GUI is a peer presentation consumer of the store alongside `cli`
-and `web`:
+(the `web` layer below is retired ― PBI 17 ― and kept in the diagram only
+for orientation):
 
 ```mermaid
 flowchart LR
     raw["transcripts + config"] -->|analyze| db[("SQLite<br/>sessions ・ surfaces ・ events")]
     db --> core["pure core + typed view payloads<br/>(core::* ・ cli/views/* ・ WindowMeta)"]
     core --> cli["cli / tui<br/>(tables ・ markdown ・ json)"]
-    core --> web["web core<br/>(src/web/{mod,api,auth,http,jobs,query,assets}.rs)"]
+    core --> web["web core (retired)<br/>(src/web/{mod,api,auth,http,jobs,query,assets}.rs)"]
     core --> gui["gui backend<br/>(gui/src-tauri/src/lib.rs, thin IPC)"]
     gui <--> window["native window<br/>(gui/dist ES modules + Tauri IPC)"]
-    web <--> http["thin HTTP adapter<br/>(src/web/server.rs / tiny_http)"]
-    http <--> browser["local browser<br/>(src/web/assets/* ES modules + SVG)"]
+    web <--> http["thin HTTP adapter (retired)<br/>(src/web/server.rs / tiny_http)"]
+    http <--> browser["local browser (retired)<br/>(src/web/assets/* ES modules + SVG)"]
 ```
 
 ### Single Source of Truth for View Data
 
-CLI `--format json` and the GUI's `get_view` IPC command MUST derive from the same **typed `Serialize` payload structs** in `src/cli/views/*`. (`web.md` is end-of-life and frozen; new readers use the CLI and GUI pair.) Builders that are
+CLI `--format json` and the GUI's `get_view` IPC command MUST derive from the same **typed `Serialize` payload structs** in `src/cli/views/*`. (`archived/web.md` is the retired, frozen record; new readers use the CLI and GUI pair.) Builders that are
 `pub(crate)` today are lifted to `pub` only additively (the `cargo
-semver-checks` gate proves no breaking change), and the web layer keeps its own
+semver-checks` gate proves no breaking change), and the retired web layer kept its own
 HTTP-shaped response wrappers (`DoctorViewResponse`, …) ― the GUI defines its
 own IPC-shaped equivalents in `lib.rs` rather than importing transport types.
 
@@ -110,8 +113,8 @@ The root `Cargo.toml` becomes a workspace root:
 | Need | Seam | Notes |
 | --- | --- | --- |
 | Version badge | `saniwalens::version()` | Reads the same `SANIWALENS_VERSION` stamp the root `build.rs` produces (`git describe`); one `pub` fn instead of a duplicated build script. |
-| Harness list, store path, language | harness registry + `language` resolution (`cli.md` order) | The same pieces `GET /api/meta` assembles (`web.md`); the GUI's meta payload mirrors the fields it needs. |
-| Analyze | the `Harness::analyze` seam (`harness.md`) | The same entry the web jobs call; the GUI runs it inside `tauri::async_runtime::spawn_blocking`. |
+| Harness list, store path, language | harness registry + `language` resolution (`cli.md` order) | The same pieces `GET /api/meta` assembled (`archived/web.md`); the GUI's meta payload mirrors the fields it needs. |
+| Analyze | the `Harness::analyze` seam (`harness.md`) | The same entry the retired web jobs called; the GUI runs it inside `tauri::async_runtime::spawn_blocking`. |
 | View payloads | `build_*_payload` in `src/cli/views/*` | Lifted additively to `pub` where the GUI consumes them; pure joins stay in `core` (`.claude/rules/pure-join-placement.md`). |
 | Typed errors | the library's `thiserror` enums | Mapped into user-facing messages in one `format_gui_error` helper; never stringly re-invented per command. |
 
@@ -144,17 +147,17 @@ event emission. Invariants:
 | `get_app_version` | `() -> String` | From `saniwalens::version()`. |
 | `get_meta` | `() -> MetaPayload` | Harness options, default harness, store path, `store_exists`, `analyzed_at`, session/project counts, resolved language. GUI-shaped counterpart of `GET /api/meta`. |
 | `run_analyze` | `(harness, projects_root?) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. `projects_root` (Slice 3a) is the Analyze-time one-shot transcript-root override: `Some` replaces the store's recorded root for this run through the same `Harness::validate_projects_dir` gate the CLI `--projects` inputs run (empty / missing / not-a-directory fail with `parse projects root: …` wording the window maps to en/ja notices); `None` (the arg omitted) keeps the recorded-or-default resolution. The backend holds no root state — the window keeps the picked root until the user clears it. A downstream CLI refusal under an override (for example `no opencode database at …`) rides the normal `outcome.error` notice path with the picked root kept. |
-| `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the `/api/views/*` query parameters (`web.md`). |
+| `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the retired `/api/views/*` query parameters (`archived/web.md`). |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
 | `run_optimize_plan` | `(harness, scope?, directives?) -> OptimizePlanOutcome` | Slice 3b: builds the plan through the CLI's optimize path (library call, never a re-implementation); emits `optimize-plan` progress stages; takes the optimize guard slot. |
 | `apply_optimize` | `(harness, items, confirmed, dry_run) -> OptimizeApplyOutcome` | Slice 3b: `dry_run` previews the would-apply list into the inline confirm dialog, the real apply runs only on confirm; refuses while `frozen` and while the optimize slot is held (RAII guard, analyze-style). |
 | `get_cleanup` | `() -> CleanupPayload` | Slice 3b: lists the CLI `--apply` handoff's saved plans and backup generations (newest first, with sizes) through the same `cli::cleanup` seam the CLI `cleanup` command lists. Read-only: no guard, no progress. |
 | `run_cleanup_keep` | `(keep) -> CleanupSweepOutcome` | Slice 3b: sweeps both areas down to the newest `keep` entries each through the CLI sweep. Takes the optimize slot (the sweep deletes under the same `plans/`/`backups/` an apply writes to); victims that vanished since the listing are ignored, never reported removed. |
 
-A missing store is a **clean empty state, not the web's `store_not_found`
-error**: the web answers 404 because its config-`db` rule guards against
+A missing store is a **clean empty state, not the retired web's `store_not_found`
+error**: the retired web answered 404 because its config-`db` rule guards against
 read-write store materialization, while the GUI is read-only and has nothing
-to materialize. `get_meta` / `get_view` therefore answer with the web
+to materialize. `get_meta` / `get_view` therefore answer with the retired web
 handlers' `store_exists: false` payloads and the window guides to Analyze
 instead of surfacing an error (Task 2, 2026-12-04).
 
@@ -202,7 +205,7 @@ Zero-build, ES modules, talking to Tauri v2's global bridge
   older response can never overwrite a newer one.
 - **i18n (`en` | `ja`)**: a small in-page dictionary; initial language from the
   meta payload, live switching after. Japanese strings stay CP932-safe and are
-  checked by the same walk the web assets use, extended to `gui/dist/`.
+  checked by the same walk the retired web assets used, extended to `gui/dist/`.
 - **Version badge**: filled from `get_app_version` at boot; non-fatal if it
   fails.
 - **Transcript-root picker** (Slice 3a): a rail group with the current root
@@ -291,14 +294,14 @@ window-level `tauri://drag-drop` path.
 - **Code signing / notarization is ON HOLD**: paid signing (Apple Developer
   Program, Azure Trusted Signing) is recorded as backlog PBIs, never half-
   configured silently.
-- **Deliberately web-only**: the SQL-result CSV/JSON downloads (web Slice 2)
-  stay web-only with no GUI roadmap entry; revisit only if the owner
-  explicitly asks. (The read-only SQL explorer, the config.toml editor,
+- **Retired with the web**: the SQL-result CSV/JSON downloads (retired web
+  Slice 2) stay retired with the web, with no GUI roadmap entry; revisit only
+  if the owner explicitly asks. (The read-only SQL explorer, the config.toml editor,
   the backup-generation restore, and — per IPC API (export, PBI 14) — the
   redacted shareable bundle have been
-  ported to the GUI; the web's settings editor, HTML snapshot, and rollback
+  ported to the GUI; the retired web's settings editor, HTML snapshot, and rollback
   route retired in
-  the same changes. `web.md` is EOL/frozen.)
+  the same changes. `archived/web.md` is the retired, frozen record.)
 
 ## Roadmap
 
@@ -308,8 +311,8 @@ window-level `tauri://drag-drop` path.
   README + CHANGELOG.
 - **Slice 2 (landed)**: remaining read views (failures, stuck, trend, models,
   sessions, prompts) as tables through the same seam/IPC/tab idiom as
-  Slice 1, so all ten views now match the `web` typed payloads; the trend
-  previous-vs-current bar chart ported from the web assets' design as
+  Slice 1, so all ten views now match the retired `web` typed payloads; the trend
+  previous-vs-current bar chart ported from the retired web assets' design as
   inline SVG (`renderTrendChart`, no library / CDN / build step; hover
   tooltips, reason text, and ja direction labels deliberately cut).
 - **Slice 3a (landed)**: the transcript-root override — `tauri-plugin-dialog`
@@ -328,7 +331,7 @@ window-level `tauri://drag-drop` path.
   through the five change IPC
   (`run_optimize_plan` / `apply_optimize` / `rollback_optimize` /
   `get_cleanup` / `run_cleanup_keep`) with the optimize guard slot shared by
-  apply, restore, and sweep. The browser translation held: no web-only state (session storage,
+  apply, restore, and sweep. The browser translation held: no retired-web-only state (session storage,
   SSE jobs) crossed over — the window reuses the progress event, the rail
   controls, and the `cli::cleanup` seam instead.
 - **PBI 15 (landed)**: the config.toml editor as the twelfth rail tab,
@@ -336,14 +339,14 @@ window-level `tauri://drag-drop` path.
   the PBI-10 shared lib path (validation wording and line-preserving
   upsert identical to `saniwalens config --set`); refusals classify into
   en/ja dictionary copy while the form and its draft survive in a panel
-  notice. The web's config route, settings panel, and config e2e retired
+  notice. The retired web's config route, settings panel, and config e2e retired
   in the same change.
 - **PBI 14 (landed)**: the redacted bundle export as a thirteenth rail
   control, wired through one export IPC (`save_export_bundle`) reusing the
   PBI-11 shared builder (the file is the CLI's own pretty-JSON value, so
   the two surfaces can never drift). The window picks the destination
   through the native save dialog (`dialog:allow-save`); cancel leaves all
-  state untouched and a missing store guides to Analyze. The web's HTML
+  state untouched and a missing store guides to Analyze. The retired web's HTML
   snapshot builder, its redaction policy, the dashboard export button, and
   the export e2e retired in the same change.
 - **PBI 16 (landed)**: the backup-generation restore as per-row `Restore`
@@ -351,9 +354,9 @@ window-level `tauri://drag-drop` path.
   (`rollback_optimize`) reusing the PBI-12 shared transaction
   (`rollback_generation`; preview, confirm, and external-drift flag match the
   CLI `--dry-run` / `--yes` / `--confirm-external` vocabulary, refusals pin
-  the same wording). The web's `POST /api/optimize/rollback` route, its
+  the same wording). The retired web's `POST /api/optimize/rollback` route, its
   history-card restore UI, and its endpoint tests retired in the same change;
-  the web apply route and the briefing text editor (plan input, PBI 17
-  territory) stay.
+  the web apply route and the briefing text editor (plan input) retired with
+  PBI 17.
 - **ON HOLD**: code signing / notarization (paid; skip unless the owner
   explicitly triggers it).
