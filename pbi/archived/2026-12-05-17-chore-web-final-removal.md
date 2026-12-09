@@ -52,14 +52,14 @@ Scenario: 設計記録が残る
 
 ## 受け入れ基準
 
-- [ ] `Command::Web` と dispatch が削除され、`--help` に出ない
-- [ ] `src/web/` 全体・web 資産・web 由来 e2e・`web-check.mjs` 一式が削除済み
-- [ ] `justfile` の web-check/e2e 系レシピと CI の web ジョブが削除済み
+- [x] `Command::Web` と dispatch が削除され、`--help` に出ない
+- [x] `src/web/` 全体・web 資産・web 由来 e2e・`web-check.mjs` 一式が削除済み
+- [x] `justfile` の web-check/e2e 系レシピと CI の web ジョブが削除済み
       （`e2e-gui.sh` と GUI スモークは存続）
-- [ ] 残骸 grep が空（証拠: コマンド出力）
-- [ ] `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` /
+- [x] 残骸 grep が空（証拠: コマンド出力）
+- [x] `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` /
   `cargo test` / `cargo deny check` / `cargo build --release` が全て緑
-- [ ] `docs/specs/web.md` は `archived/` へ移動、README の EOL 帯は終了宣言に
+- [x] `docs/specs/web.md` は `archived/` へ移動、README の EOL 帯は終了宣言に
       書換え、CHANGELOG に終了宣言行（証拠: コミット）
 
 ## テスト戦略（t_wadaスタイル）
@@ -119,10 +119,10 @@ grep -rni "saniwalens web\|/api/views\|web-check" src/ e2e/ justfile .github/ --
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが実行証拠として担保されている
-- [ ] 残骸 grep 空＋全ゲート緑＋release ビルド成功
-- [ ] コードレビュー完了（削除差分のレビュー＋全体確認）
-- [ ] README（両言語）・CHANGELOG・spec アーカイブの同期済み
+- [x] 全 BDD シナリオが実行証拠として担保されている
+- [x] 残骸 grep 空＋全ゲート緑＋release ビルド成功
+- [x] コードレビュー完了（削除差分のレビュー＋全体確認）
+- [x] README（両言語）・CHANGELOG・spec アーカイブの同期済み
 
 ## 実施記録（PBI-17 着手時確定・落とし穴の明記）
 
