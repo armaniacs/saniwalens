@@ -1,9 +1,11 @@
 //! Slice 4 Task 3 (RED → GREEN): HTTP wiring for the optimize workflow.
 //!
 //! `POST /api/optimize/briefing`, `POST /api/optimize/plan` (+ `GET
-//! /api/optimize/plans/:job_id`), `POST /api/optimize/apply`, and `POST
-//! /api/optimize/rollback` over real TCP sockets against synthetic fixtures
-//! only. The advisor is a generated stub shell script (selected through the
+//! /api/optimize/plans/:job_id`), and `POST /api/optimize/apply` over real
+//! TCP sockets against synthetic fixtures only. (`POST
+//! /api/optimize/rollback` retired with PBI 16: the restore half is pinned
+//! by `tests/cli_briefing_edit.rs` and the GUI crate's rollback tests.)
+//! The advisor is a generated stub shell script (selected through the
 //! test-only `SANIWALENS_WEB_PLAN_STUB` seam) whose stdout is a deterministic
 //! sequence of opencode `--format json` text events, so every run exercises
 //! the real `HeadlessRun` guard (kill/reap/timeout) without spawning a real
@@ -757,7 +759,7 @@ fn interactive_refusal_quotes_a_metachar_scope_in_its_alternatives() {
 }
 
 #[test]
-fn frozen_rejects_plan_apply_rollback_but_allows_briefing() {
+fn frozen_rejects_plan_apply_but_allows_briefing() {
     let dir = ScratchDir::new("saniwalens-web-opt", "frozen");
     let project = dir.join("work").join("repo");
     std::fs::create_dir_all(&project).unwrap();
@@ -784,10 +786,6 @@ fn frozen_rejects_plan_apply_rollback_but_allows_briefing() {
             serde_json::json!({ "harness": "opencode" }),
         ),
         ("/api/optimize/apply", serde_json::json!({ "items": [] })),
-        (
-            "/api/optimize/rollback",
-            serde_json::json!({ "generation": "/tmp/nope" }),
-        ),
     ] {
         let resp = post_optimize(handle.addr(), &token, path, &body);
         assert_eq!(
@@ -912,13 +910,15 @@ fn apply_rejects_toctou_mismatch_with_409_and_touches_nothing() {
     handle.shutdown();
 }
 
-/// Briefing → plan (SSE to `done`) → apply → backup → rollback, one pass,
-/// with the stub child provably reaped afterwards.
+/// Briefing → plan (SSE to `done`) → apply → backup, one pass, with the
+/// stub child provably reaped afterwards. (The backup restore half retired
+/// with PBI 16: restores run through the GUI `rollback_optimize` IPC and the
+/// CLI `rollback`, pinned by `tests/cli_briefing_edit.rs`.)
 // The stub advisor is a POSIX shell script, so the run itself is unix-only;
 // the API surface it drives is covered platform-independently elsewhere.
 #[cfg(unix)]
 #[test]
-fn full_flow_briefing_plan_sse_apply_rollback() {
+fn full_flow_briefing_plan_sse_apply() {
     let _stub_guard = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let dir = ScratchDir::new("saniwalens-web-opt", "fullflow");
     let project = dir.join("work").join("repo");
@@ -1006,22 +1006,7 @@ fn full_flow_briefing_plan_sse_apply_rollback() {
     let generation = applied_json["generation"].as_str().unwrap().to_string();
     assert!(Path::new(&generation).is_dir(), "{applied_json}");
 
-    // 5. Rollback restores the pre-apply bytes exactly.
-    let rolled = post_optimize(
-        addr,
-        &token,
-        "/api/optimize/rollback",
-        &serde_json::json!({ "harness": "opencode", "generation": generation }),
-    );
-    assert_eq!(
-        rolled.status,
-        200,
-        "{}",
-        String::from_utf8_lossy(&rolled.body)
-    );
-    assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
-
-    // 6. The stub child was reaped, not left as a zombie.
+    // 5. The stub child was reaped, not left as a zombie.
     assert!(pid_is_dead(&pid_file), "stub child survived the run");
 
     handle.shutdown();
@@ -1500,106 +1485,6 @@ fn apply_dry_run_validates_without_writing() {
     assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
     assert_eq!(resp.json()["dry_run"], true);
     assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
-
-    handle.shutdown();
-}
-
-#[test]
-fn rollback_refuses_external_edit_without_confirm_and_restores_with_it() {
-    let dir = ScratchDir::new("saniwalens-web-opt", "rollback-confirm");
-    let project = dir.join("work").join("repo");
-    std::fs::create_dir_all(&project).unwrap();
-    let db = dir.join("store.db");
-    seed_store_with_project(&db, &project);
-
-    let handle =
-        ServerHandle::spawn(test_config(&dir, Some(db), false, Harness::Opencode), 0).unwrap();
-    let launch_url = handle.issue_launch_url().unwrap();
-    let token = exchange_token(handle.addr(), &launch_url);
-
-    let target = dir.join("config").join("opencode").join("opencode.json");
-    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    std::fs::write(&target, "before\n").unwrap();
-
-    let applied = post_optimize(
-        handle.addr(),
-        &token,
-        "/api/optimize/apply",
-        &serde_json::json!({
-            "harness": "opencode",
-            "items": [
-                {
-                    "path": target.display().to_string(),
-                    "expected_sha256": sha256_hex(b"before\n"),
-                    "new_body": "after\n",
-                },
-            ],
-        }),
-    );
-    assert_eq!(applied.status, 200);
-    let generation = applied.json()["generation"].as_str().unwrap().to_string();
-
-    // Someone else edits the file after the apply.
-    std::fs::write(&target, "external edit\n").unwrap();
-
-    let refused = post_optimize(
-        handle.addr(),
-        &token,
-        "/api/optimize/rollback",
-        &serde_json::json!({ "harness": "opencode", "generation": generation }),
-    );
-    assert_eq!(
-        refused.status,
-        409,
-        "{}",
-        String::from_utf8_lossy(&refused.body)
-    );
-    assert_eq!(refused.json()["error"]["code"], "externally_modified");
-    assert_eq!(std::fs::read(&target).unwrap(), b"external edit\n");
-
-    let restored = post_optimize(
-        handle.addr(),
-        &token,
-        "/api/optimize/rollback",
-        &serde_json::json!({
-            "harness": "opencode",
-            "generation": generation,
-            "confirm_external": true,
-        }),
-    );
-    assert_eq!(
-        restored.status,
-        200,
-        "{}",
-        String::from_utf8_lossy(&restored.body)
-    );
-    assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
-
-    // Unknown generations and generations outside the backups root are refused.
-    let missing = post_optimize(
-        handle.addr(),
-        &token,
-        "/api/optimize/rollback",
-        &serde_json::json!({
-            "harness": "opencode",
-            "generation": dir.join("state").join("saniwalens").join("backups").join("no-such-gen").display().to_string(),
-        }),
-    );
-    assert_eq!(missing.status, 404);
-
-    // The boundary refusal (403) needs a path that is a real directory on
-    // every platform but outside the backups root; `/tmp` does not exist on
-    // Windows, where the friendlier 404 would win the ordering instead.
-    let escape = post_optimize(
-        handle.addr(),
-        &token,
-        "/api/optimize/rollback",
-        &serde_json::json!({
-            "harness": "opencode",
-            "generation": std::env::temp_dir().display().to_string()
-        }),
-    );
-    assert_eq!(escape.status, 403);
 
     handle.shutdown();
 }

@@ -222,7 +222,7 @@ fn route_request(
             return Err(WebError::MethodNotAllowed);
         }
         // Slice 4 Task 3: optimize workflow (briefing, plan + result,
-        // selective apply, rollback). Auth, Origin, and body-cap guards above
+        // selective apply). Auth, Origin, and body-cap guards above
         // already apply — every route here lives under `/api/*`.
         if let Some(resp) = optimize::route_optimize(state, req) {
             return resp;

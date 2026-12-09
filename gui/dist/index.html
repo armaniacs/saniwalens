@@ -223,6 +223,28 @@
             </div>
           </div>
         </div>
+
+        <div id="rollback-dialog-overlay" class="dialog-overlay" hidden>
+          <div id="rollback-dialog" role="dialog" aria-modal="true" aria-labelledby="rollback-dialog-title">
+            <p id="rollback-dialog-title" class="panel-title" data-i18n="cleanup.dialog.title">Confirm restore</p>
+            <p id="rollback-dialog-lead" class="panel-hint"></p>
+            <p class="field-label" data-i18n="cleanup.dialog.wouldRestore">Files to restore</p>
+            <ul id="rollback-dialog-paths" class="dialog-paths mono"></ul>
+            <p id="rollback-dialog-generation" class="table-note mono"></p>
+            <label class="field-label" for="rollback-dialog-external">
+              <input id="rollback-dialog-external" type="checkbox" />
+              <span data-i18n="cleanup.dialog.external">Also restore files changed since the apply</span>
+            </label>
+            <div class="field-row dialog-buttons">
+              <button id="rollback-dialog-cancel" class="root-button" type="button" data-i18n="cleanup.dialog.cancel">
+                Cancel
+              </button>
+              <button id="rollback-dialog-confirm" class="analyze-button" type="button" data-i18n="cleanup.dialog.confirm">
+                Restore
+              </button>
+            </div>
+          </div>
+        </div>
       </main>
     </div>
     <script type="module" src="./app.js"></script>

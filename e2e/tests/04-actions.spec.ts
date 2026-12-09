@@ -23,6 +23,17 @@ test("analyze accepts job; cleanup dry-run previews; frozen blocks writes", asyn
     const cfgGone = await fetch(`http://127.0.0.1:${srv.port}/api/config`, { headers: apiHeaders(token) });
     expect(cfgGone.status).toBe(404);
 
+    // The briefing restore moved to the native GUI (`rollback_optimize`
+    // IPC) and `saniwalens rollback` (PBI 16): the web route is gone, so
+    // the unknown POST path 405s through the shared router instead of
+    // restoring.
+    const rollbackGone = await fetch(`http://127.0.0.1:${srv.port}/api/optimize/rollback`, {
+      method: "POST",
+      headers: { ...apiHeaders(token), Origin: origin },
+      body: JSON.stringify({ generation: "/tmp/nope" }),
+    });
+    expect(rollbackGone.status).toBe(405);
+
     const cleanupDry = await fetch(`http://127.0.0.1:${srv.port}/api/cleanup`, {
       method: "POST",
       headers: { ...apiHeaders(token), Origin: origin },

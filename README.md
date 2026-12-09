@@ -84,7 +84,9 @@ it), and en/ja switching ― in a double-clickable app that
 opens no network socket at all. An optimize workflow rides the same rail:
 plan preview with an applicable / proposal-only split, inline confirm,
 apply with per-generation backups, and a cleanup screen for saved plans
-and backups (newest kept per area, explicit delete only). **In development**;
+and backups (newest kept per area, explicit delete only) where each backup
+generation also restores — preview first, then confirm, through the same
+transaction as `saniwalens rollback`. **In development**;
 its screens and options may change between releases.
 
 The SQL Explorer panel runs read-only queries against the same store (`SELECT` only, with the same row window/ceiling/timeout bounds as `saniwalens sql`).
@@ -231,7 +233,10 @@ briefing goes through a private temp file, never the command line.
   proposal-only items.
 
 Prune saved plans and backups with `saniwalens cleanup --keep [N]`. A bare
-`saniwalens cleanup` only lists them.
+`saniwalens cleanup` only lists them. Restore a generation with
+`saniwalens rollback --yes --generation <dir>` (lists without `--yes`) or
+from the GUI cleanup screen; `tui` stays the terminal dialog route for the
+same workflow, and all three share the one transaction.
 
 ## Supported harnesses
 

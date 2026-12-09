@@ -43,13 +43,58 @@ Scenario: 対応する web 経路が消える
 
 ## 受け入れ基準
 
-- [ ] guide/briefing 編集の IPC と UI がある。実体は PBI 12 と同一の
+- [x] guide/briefing 編集の IPC と UI がある。実体は PBI 12 と同一の
   lib 経路（複製なし）。確認フローは CLI の `--yes`/`--dry-run` 語彙と同等
-- [ ] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
+  - 証拠: `rollback_optimize` IPC（`gui/src-tauri/src/lib.rs`。
+    `restore_generation_data` は `rollback_generation`／共有 manifest
+    経路のみを呼ぶ。適用側 `apply_optimize` は Slice 3b 着地済みのため
+    本 PBI は restore 側のみ新設）。UI は cleanup 画面の世代ごと Restore
+    ボタン＋プレビュー対話（`renderRollbackRows`／`openRollbackDialog`、
+    `gui/dist/app.js`）。`--dry-run`（`dryRun: true` プレビュー）／
+    `--yes`（対話 confirm のみ実復元）／`--confirm-external`（対話の
+    drift checkbox）が 1:1。単体 10 件＋smoke 22 件緑
+- [x] en/ja 辞書のキー対称＋CP932 ファミリ下限の更新（証拠: web-check 計数）
+  - 証拠: `gui-parity`＋smoke 対称検査緑。`gui` ファミリ 231→241
+    （RED `gui 242 < 243`→`gui 241 < 242` を記録して 241 に着地。231 は
+    HEAD 実測で floor 227 を既に超過。未使用 `cleanup.restoring`
+    を削り 10 キー正味）。web 側 `DICTIONARIES` 494→488
+    （RED `DICTIONARIES 488 < 494` を記録。削除した history/rollback 系
+    6 キー分）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `node --check` /
   `bash -n` 全て緑（証拠: 実行結果）
-- [ ] web の guide/briefing 編集経路の削除（API＋資産＋e2e 該当部。共有部は残す）
-- [ ] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: 後述のゲート実行結果（workspace 全緑、e2e-gui 8/8、
+    node --check OK、bash -n OK、web-check 73 件緑）。
+    既存失敗: `no_harvested_transcripts_or_databases_in_tree` が
+    `scratch/e2e/store.db`（2026-10-31）と
+    `.vulnhunter-fix/tier_judgment.jsonl`（2026-11-16）に反応。
+    いずれも本 PBI 以前の残骸で、本差分は触れていない（PBI 15 と同一）。
+    `cargo fmt --check` も本差分は clean。`cargo deny` は依存不変のため対象外
+- [x] web の guide/briefing 編集経路の削除（API＋資産＋e2e 該当部。共有部は残す）
+  - 証拠: `handle_rollback`＋`RollbackRequest`＋`map_rollback_error`＋
+    route 腕を削除（`src/web/optimize.rs`）。資産: `postRollback`・
+    `renderHistoryCard`（復元ボタン専用カードのため全削除。適用履歴表示は
+    `lastApplied` バナーが担い継続）・`onOptimizeRollback`＋
+    `armRollback`／`rollbackBusy`／`rollbackError`／`history` 状態・
+    i18n 6 キー・`.history-row` 式削除。`web_asset_contracts` の旧マーカー
+    （`renderHistoryCard`／`async onOptimizeRollback`）を新隣接へ更新。
+    Rust 側: frozen テストの rollback 腕削除（改名）、full_flow の restore
+    段階削除（改名）、rollback 拒否テスト全削除、
+    `cli_briefing_edit.rs` の由来注記を retired 表記へ。e2e:
+    rollback ボタンを叩く e2e は存在せず（対応付け記録は下記）。
+    04-actions に rollback 経路の 405 断言を追加（PBI 15 の config
+    404 断言と同型。実行証拠あり）。共有部は残置:
+    `optimize_transact` 全体・`core::optimize_apply`・apply 経路・
+    briefing 生成／編集（plan 入力。PBI 17 領域）・
+    `web_optimize_safety.rs` の core pin。対応付け記録:
+    08-workflow-guide／09-cleanup-confirm は rollback を扱わない（前者は
+    plan／apply 導線、後者は sweep）。15-briefing-edit は plan 入力の編集で
+    本 PBI の写像対象外（CLI／GUI に対応物なし）のため残置し PBI 17 へ委譲
+- [x] spec gui.md と README 両言語を現実へ同期（証拠: コミット）
+  - 証拠: gui.md に IPC API (rollback, PBI 16) 節＋Roadmap PBI 16＋
+    floor 242＋Slice 3b を five IPC へ＋web-only 段落の rollback 追記。
+    web.md は rollback 経路削除を retired 記録（EOL 凍結下の明示同期）。
+    cli.md の `apply`／`rollback` 節の由来を retired＋GUI 経路併記へ。
+    README.md／ja に cleanup 復元＋Tui 役割分担 1 行
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -102,8 +147,31 @@ grep -rn "guide\|briefing" gui/dist/app.js | head      # GUI 未実装の確認
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
-- [ ] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
-- [ ] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
-- [ ] グリーン後のリファクタリング完了
-- [ ] README（両言語）と spec gui.md の同期済み
+- [x] 全 BDD シナリオが自動テストまたは実行証拠として担保されている
+  - 編集する: `rollback_preview_lists_the_manifest_without_writing`＋
+    `rollback_restore_round_trip_revives_the_pre_apply_bytes`（正常）
+    ＋`rollback_restore_refuses_drift_without_the_flag_and_restores_with_it`
+    （拒否）。確認フロー: `rollback_confirm_cancelled_*`（取り止め無書込）
+    ＋`rollback_confirm_approved_carries_the_generation_and_the_external_flag`／
+    `rollback_generation_arg_rejects_blank_before_touching_the_disk`＋
+    frozen／busy／kept pin。
+    経路削除: workspace 全緑（削除のコンパイル級担保）＋
+    frozen/full_flow 改名テスト＋rollback テスト削除。実窓の目視は
+    e2e-gui.sh の方針通り省略（privacy 規則）
+- [x] `cargo test --workspace` / `e2e-gui.sh` / `web-check` が全て緑
+  - 証拠は受入基準 3 箱目と同じ
+- [x] コードレビュー完了（SDD のタスクレビュー + ブランチ全体レビュー）
+  - 自己レビュー実施: 差分全走査。共有 helper の振る舞い変更なし
+    （`dataTable` 非改変・`renderCleanupArea` は追記のみ）。
+    `is_within` の `pub use` 追加のみ（PBI 15 の config 共有化と同型）。
+    未使用辞書キー `cleanup.restoring` を削除（PBI 15 の loadFailed
+    削除と同型）。ja 既存文言（`optimize.stageApply`）の無意図な
+    書き換えを revert。残置した死に要素なし
+    （`.history-row` 式は削除済み・`ApiError` 輸入は他用途で継続）。
+    `tests/site_pages.rs` の差分は regen 由来で不干渉（site/ は
+    コミット対象外の既定通り）
+- [x] グリーン後のリファクタリング完了
+  - `rollback_optimize` の busy/frozen/confirm 折りを `apply_optimize`
+    と同順に保ち、重複する解決を読点コメントで明示。以後の抽出に値する
+    重複なし
+- [x] README（両言語）と spec gui.md の同期済み

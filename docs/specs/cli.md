@@ -858,9 +858,11 @@ bundle.
 
 `saniwalens apply` and `saniwalens rollback` (`cli/briefing.rs`) are the
 non-interactive, scriptable route to the briefing/guide edit workflow the
-`tui` guide walks through as a dialog and the web optimize workflow serves
-as `POST /api/optimize/apply` (plus `dry_run`) and `POST
-/api/optimize/rollback` (`web.md`). Items arrive as JSON through an argument
+`tui` guide walks through as a dialog, the native GUI serves as the cleanup
+screen's per-generation Restore (`rollback_optimize` IPC, `gui.md`), and the
+web optimize workflow serves as `POST /api/optimize/apply` (plus `dry_run`;
+its `POST /api/optimize/rollback` restore route retired with PBI 16)
+(`web.md`). Items arrive as JSON through an argument
 or, when omitted, stdin (the `sql` contract), so a generated batch pipes
 straight in. Both commands take no period flags (`WHOLE_HISTORY` in
 `tests/cli_help_golden.rs`); both open the store read-only and never
