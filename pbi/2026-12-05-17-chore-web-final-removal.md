@@ -123,3 +123,74 @@ grep -rni "saniwalens web\|/api/views\|web-check" src/ e2e/ justfile .github/ --
 - [ ] 残骸 grep 空＋全ゲート緑＋release ビルド成功
 - [ ] コードレビュー完了（削除差分のレビュー＋全体確認）
 - [ ] README（両言語）・CHANGELOG・spec アーカイブの同期済み
+
+## 実施記録（PBI-17 着手時確定・落とし穴の明記）
+
+### e2e / playwright 決定: 完全撤去
+
+- `e2e/` ディレクトリ全体を削除する（`package.json`・`package-lock.json`・
+  `playwright.config.ts`・`helpers/`・`tests/*.spec.ts` 17 件・web 由来
+  `scripts/*.mjs` 一式）。playwright 依存も lock ごと消える。
+- 理由: e2e/ の中身は 100% web ダッシュボード由来だった。Playwright
+  browser suite（`tests/`＋`helpers/`＋config）は GUI 用に残す理由がない
+  （GUI e2e は `scripts/e2e-gui.sh` が別口で担う）。junit 集計系
+  （`junitagg.mjs`・`junit-summary.mjs`・`keydiff.test.mjs`・
+  `first-paint.test.mjs`・fixture 群）は junit.xml の生産者（Playwright
+  reporter）と共に死ぬため同時撤去し、空ゲートを残さない。
+- GUI 用に残すのは辞書ゲートのみで、置き場所を `e2e/` から `scripts/` へ
+  移す（下記）。`e2e/` という器自体は残さない。
+
+### GUI 辞書ゲートの継承（`just gui-check`）
+
+- 移設: `e2e/scripts/cp932-check.mjs` → `scripts/cp932-check.mjs`
+  （web i18n walk `jaDisplayEntries` を削除し GUI walk のみに縮小）、
+  `cp932-gui.test.mjs`・`gui-parity.test.mjs`・`keydiff.mjs`・
+  `cp932-generate.mjs`・`fixtures/cp932-violating-gui.app.js` →
+  `scripts/` 配下（`appUrl` の `../gui/dist/app.js` 修正ほか）。
+- 新規 `just gui-check`（＝`node --test scripts/cp932-gui.test.mjs
+  scripts/gui-parity.test.mjs`）＋ `make gui-check`。
+  CI は `.github/workflows/ci.yml` の check ジョブに `setup-node`＋同
+  コマンドを追加し、全 OS（ubuntu/macos/windows）で回す。旧 `web-check`
+  が ubuntu（e2e.yml）のみだったのに対し、実行範囲は広がる。
+- 削除した `just web-check` / `e2e` / `e2e-smoke` / `e2e-summary`、
+  `make e2e` / `e2e-smoke`、`.github/workflows/e2e.yml`（Playwright
+  Chromium 全体）は復活させない。
+
+### deny / lock の整理
+
+- `tiny_http`・`ctrlc` は web 専用依存だったため `Cargo.toml` から削除し、
+  `Cargo.lock` を更新する。
+- ついでに yanked されていた `serde` 系（1.0.229 → 1.0.230）へ
+  `cargo update -p serde` で上げる（deny の `yanked` error 解消。
+  CI の main 赤の原因だった既存 issue を本 PBI のゲート達成に必要なので
+  同梱する）。
+
+### 共有部の移設マップ（削除ではなく再配置するもの）
+
+- `src/web/optimize_transact.rs` → `src/cli/optimize_transact.rs`
+  （`pub mod`。`global_root_for`・`adopt_project_roots` も同モジュールへ
+  移動。GUI の `adopt_project_roots_gui` ミラーは共有版に一本化）。
+- `src/web/query.rs` → `src/cli/query.rs`（`pub mod`。`WebError` をやめ
+  `ParamError{code,message}` に。web 専用 fn は持たない）。
+- `ConfigResponse`・`ConfigProfile`・`read_config_data`・
+  `config_db_for_harness` → `src/cli/config.rs`（`pub mod config` 化）。
+- SQL 上限 3 定数 → `src/store/mod.rs`（bounded 照会 API の隣）。
+- `redact_paths` → `gui/src-tauri/src/redact.rs`（GUI のみが使う純粋関数）。
+- `ErrorCategory::WebError`（`core/friction.rs`）は fetched-URL 分類で
+  web ダッシュボードと無関係のため残す。
+
+### semver 懸念の事前検証
+
+- `pub mod web` 削除は lib 公開 API の破壊的変更だが、`cargo-semver-checks
+  --baseline-rev v0.6.10` は現行 main でも `0 checks: 0 pass, 279 skip`
+  （version `0.0.0` のため全 lint skip）で緑だった。削除後も同条件で
+  再実行し、skip のまま緑であることを確認する。
+
+### PBI-13 残件の扱い
+
+- PBI-13 が PBI-17 へ繰り延べた「web SQL 経路の削除」は、
+  `src/web/api.rs` の SQL ハンドラ群（`/api/sql/schema`・`POST /api/sql`）
+  の削除で完了する（`src/web/` 全体削除に内包）。GUI の SQL パネルは
+  PBI-13 着地時点で既に CLI `Sql` と同一の `store` 経路で動いており、
+  本 PBI での追加作業は不要。よって PBI-13 の残件ボックスは本 PBI の
+  close と同時に閉じる。

@@ -1,7 +1,6 @@
 /**
- * Pure key-set comparison for the i18n dictionaries. No Node APIs, no I/O —
- * unit-tested by keydiff.test.mjs and reused by the real-dictionary parity
- * check in i18n-parity.test.mjs.
+ * Pure key-set comparison for the GUI dictionaries. No Node APIs, no I/O —
+ * exercised by the desktop GUI parity gate in gui-parity.test.mjs.
  */
 
 /**

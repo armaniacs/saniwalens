@@ -25,7 +25,7 @@ pub struct StuckEpisodePayload {
     pub span_secs: i64,
 }
 
-/// Typed payload for `saniwalens stuck --format json` and `/api/views/stuck`.
+/// Typed payload for `saniwalens stuck --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StuckPayload {
     pub episodes: Vec<StuckEpisodePayload>,

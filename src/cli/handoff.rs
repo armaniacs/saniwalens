@@ -30,8 +30,8 @@ use super::deliver::{
     BriefingFile, ProcessAdvisor, create_private_dir_all, unique_temp_stem, write_private_tempfile,
 };
 use super::headless::{Beat, run_headless};
+use super::optimize_transact as transact;
 use super::{AdvisorLaunch, write_private_file};
-use crate::web::optimize_transact as transact;
 
 /// The `--apply`-capable harness labels, derived from the launch table: every
 /// harness whose [`RunMode`](optimize_mod::RunMode) is headless. Generated —
@@ -135,7 +135,7 @@ pub fn audit_log_path(state_home: Option<&Path>, home: Option<&Path>) -> Result<
 }
 
 /// The manifest file inside every backup generation. Mirrors the private
-/// `MANIFEST_FILE` in `web::optimize_transact` (the on-disk format owner):
+/// `MANIFEST_FILE` in `optimize_transact` (the on-disk format owner):
 /// only this one name is mirrored, so the parse contract stays single-source.
 const MANIFEST_FILE: &str = "manifest.json";
 
@@ -565,7 +565,7 @@ pub fn run_apply(
 // of its own: the store guard, the briefing render, the prompt, the headless
 // spawn, the capped log read, the plan extraction, the parse, and the save
 // are all the existing calls. The refresh (analyze) stays the caller's job,
-// like the web worker's: this seam never writes the store. Progress reports
+// like the retired web worker's: this seam never writes the store. Progress reports
 // are counts-only (`Prepare`, then `Advisor`): file bodies and advisor text
 // never ride the sink.
 
@@ -593,7 +593,7 @@ pub struct GuiHeadlessPlanOutput {
 
 /// Run one headless plan for the GUI: the briefing-to-validated-text
 /// pipeline through the shared headless route. Error wording mirrors the
-/// web worker's plan failures (`empty_plan`, `plan_format`,
+/// shared plan failures (`empty_plan`, `plan_format`,
 /// `plan_truncated_log`, `plan_over_budget`, `advisor_failed`), minus the
 /// run-event stats the GUI channel never carries.
 pub fn run_gui_headless_plan(

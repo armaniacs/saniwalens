@@ -1,23 +1,21 @@
 //! Scriptable briefing/guide edits (`docs/specs/cli.md`).
 //!
-//! The web optimize workflow lets a reviewed briefing apply single file
-//! changes and roll a whole applied generation back (`POST
-//! /api/optimize/apply`, `POST /api/optimize/rollback` in
-//! `src/web/optimize.rs`); the interactive `tui` guide is the dialog route
+//! A reviewed briefing applies single file changes and rolls a whole
+//! applied generation back through the shared `optimize_transact`
+//! transaction; the interactive `tui` guide is the dialog route
 //! to the same workflow. These two commands are the non-interactive route:
 //! items arrive as JSON through an argument or stdin, so scripts can drive
-//! them, and both run the very same transaction the endpoints run
-//! (`web::optimize_transact::{dry_run_apply, apply_selected,
+//! them, and both run the very same transaction the native GUI runs
+//! (`optimize_transact::{dry_run_apply, apply_selected,
 //! rollback_generation}` over the same allowlist roots) — never a second
 //! spelling of the checks.
 //!
-//! Refusal wording mirrors the endpoints' messages verbatim (the mapping
-//! below cites `src/web/optimize.rs` per arm), so the CLI stderr and the
-//! endpoint body stay interchangeable; `tests/cli_briefing_edit.rs` pins
-//! both arms. Success JSON mirrors the endpoint bodies too (`dry_run` /
-//! `applied` + `generation`, `restored` + `generation`); the rollback
-//! preview adds `dry_run` / `would_restore`, which has no endpoint
-//! counterpart because the endpoint never previews a rollback.
+//! Refusal wording is shared verbatim with the GUI (the mapping
+//! below cites the shared transaction per arm), so the CLI stderr and the
+//! GUI notifications stay interchangeable; `tests/cli_briefing_edit.rs` pins
+//! both arms. Success JSON carries `dry_run` / `applied` + `generation`,
+//! `restored` + `generation`; the rollback
+//! preview adds `dry_run` / `would_restore`.
 //!
 //! Both commands are safe by default: without `--yes` they only validate
 //! (the apply dry run) or list (the rollback manifest) and write nothing.
@@ -28,12 +26,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use super::optimize_transact::{self as transact, ApplyError, PendingWrite, RollbackError};
 use crate::adapter::harness::Harness;
 use crate::core::optimize_apply::{self as apply_core, AllowRoots};
 use crate::core::{audit, period::TimeRange};
 use crate::session::Session;
 use crate::session_env::SessionEnv;
-use crate::web::optimize_transact::{self as transact, ApplyError, PendingWrite, RollbackError};
 
 use super::{Align, Format, TableSpec, emit_json};
 
@@ -65,7 +63,7 @@ impl EditCtx<'_> {
     }
 }
 /// The manifest file inside every backup generation. Mirrors the private
-/// `MANIFEST_FILE` in `web::optimize_transact` (the on-disk format owner):
+/// `MANIFEST_FILE` in `optimize_transact` (the on-disk format owner):
 /// the preview lists entries through the shared `manifest_from_json`
 /// parser, so only this one name is mirrored, and the apply→preview
 /// round-trip test pins it.
@@ -92,21 +90,20 @@ struct ApplyItemRequest {
 }
 
 /// The write boundary both commands enforce: the harness global root plus
-/// every project root the store knows. Mirrors `allow_roots_for` in
-/// `src/web/optimize.rs` (same constructors, same sort/dedup, same
-/// fail-when-empty), so the allowlist cannot decide differently between the
-/// two surfaces.
+/// every project root the store knows (same constructors, same sort/dedup,
+/// same fail-when-empty as the GUI's `allow_roots_gui`), so the allowlist
+/// cannot decide differently between the two surfaces.
 fn allow_roots(sess: &Session, harness: &Harness, env: &SessionEnv) -> Result<AllowRoots> {
     let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    let global = crate::web::optimize::global_root_for(
+    let global = super::optimize_transact::global_root_for(
         *harness,
         claude_dir,
         env.config_home,
         env.home.map(Path::new),
     );
-    let mut projects: Vec<PathBuf> = crate::web::optimize::adopt_project_roots(
+    let mut projects: Vec<PathBuf> = super::optimize_transact::adopt_project_roots(
         sess.store
             .session_roots()?
             .into_iter()
@@ -124,10 +121,10 @@ fn allow_roots(sess: &Session, harness: &Harness, env: &SessionEnv) -> Result<Al
     })
 }
 
-/// The endpoint's refusal message for an apply failure, verbatim (see
-/// `map_apply_error` in `src/web/optimize.rs`): CLI stderr carries the same
-/// text the endpoint body would. `None` for the I/O failures the endpoint
-/// maps to `500` — those keep their chain here, where the reader owns the
+/// The shared refusal message for an apply failure, verbatim (see
+/// `ApplyError` in `optimize_transact`): CLI stderr carries the same
+/// text the GUI notification would. `None` for the I/O failures that keep
+/// their chain here, where the reader owns the
 /// files and the full detail is actionable, not a leak.
 fn apply_refusal(err: &ApplyError) -> Option<&'static str> {
     match err {
@@ -153,9 +150,9 @@ fn apply_refusal(err: &ApplyError) -> Option<&'static str> {
     }
 }
 
-/// The endpoint's refusal message for a rollback failure, verbatim (see
-/// `map_rollback_error` in `src/web/optimize.rs`); same `None` rule as
-/// [`apply_refusal`] for the failures the endpoint maps to `500`.
+/// The shared refusal message for a rollback failure, verbatim (see
+/// `RollbackError` in `optimize_transact`); same `None` rule as
+/// [`apply_refusal`].
 fn rollback_refusal(err: &RollbackError) -> Option<&'static str> {
     match err {
         RollbackError::Frozen => Some("server is running with --frozen; rollback is disabled"),
@@ -509,11 +506,10 @@ mod tests {
     }
 
     #[test]
-    fn apply_refusals_carry_the_endpoint_wording() {
-        // Pinned against `map_apply_error` in `src/web/optimize.rs`: the CLI
-        // stderr and the endpoint body share these strings, so either
-        // surface can change only with the other (the e2e parity tests
-        // assert the CLI side end to end).
+    fn apply_refusals_carry_the_shared_wording() {
+        // Pinned against the shared transaction: the CLI
+        // stderr and the GUI notification share these strings, so either
+        // surface can change only with the other.
         let cases: Vec<(ApplyError, &str)> = vec![
             (ApplyError::NotAllowed(vec![]), "not_allowed"),
             (
@@ -542,9 +538,8 @@ mod tests {
     }
 
     #[test]
-    fn rollback_refusals_carry_the_endpoint_wording() {
-        // Pinned against `map_rollback_error` in `src/web/optimize.rs`;
-        // same two-surface rule as above.
+    fn rollback_refusals_carry_the_shared_wording() {
+        // Same two-surface rule as above.
         let cases: Vec<(RollbackError, &str)> = vec![
             (
                 RollbackError::GenerationMissing(PathBuf::from("/x")),

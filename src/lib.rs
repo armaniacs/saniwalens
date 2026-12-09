@@ -14,7 +14,6 @@ pub mod session;
 pub mod session_env;
 pub mod store;
 pub mod time;
-pub mod web;
 
 /// The version stamped by the root `build.rs` (`git describe`).
 pub fn version() -> &'static str {

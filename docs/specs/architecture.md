@@ -30,7 +30,6 @@ The design follows from three facts about the problem:
 flowchart LR
     raw["transcripts + config"] -->|analyze| db[("SQLite<br/>sessions ・ surfaces ・ events")]
     db -->|views / sql| out["CLI tables / Markdown"]
-    db -->|views / typed payloads| web["web GUI (saniwalens web)"]
     db -->|views / typed payloads| gui["desktop GUI (saniwalens-gui)"]
     db -->|optimize| ai["interactive claude session<br/>(AI optimization proposals)"]
 ```
@@ -40,20 +39,17 @@ flowchart LR
   not build an artifact.
 - **The read commands** ― the curated views and the arbitrary-query `sql` ―
   query the store and render. See `cli.md`.
-- **The Web GUI (`saniwalens web`)** serves a local browser dashboard
-  (`127.0.0.1`) over the same store via shared typed view payloads
-  (`web.md`).
 - **The desktop GUI (`saniwalens-gui`)** is the same lens as a native Tauri
   window: a thin IPC layer over the same typed view payloads, no socket at
   all (`gui.md`).
 
 The stages are decoupled *only* by the store. The read commands' **rendering**
 never reads raw input; `analyze` never renders. But the stages **compose**: a
-view (and `saniwalens web` at startup) runs the incremental `analyze` stage first
+view runs the incremental `analyze` stage first
 by default (`cli.md` `--frozen`), the way `optimize` always has ― otherwise the
 store silently goes stale and the user cannot notice. Composition is
-stage-before-stage, not a leak: the view's queries and the Web GUI's per-request
-queries still see only the store. Consumers read the same store. Two analytical
+stage-before-stage, not a leak: the view's queries still see only the store.
+Consumers read the same store. Two analytical
 consumers were anticipated from the start, and shape what `analyze` must
 capture:
 
@@ -104,9 +100,7 @@ flowchart TD
     A["adapter<br/>(owns both Claude Code input formats)"] -->|domain model| C["core<br/>(pure: records→events, catalog×usage, aggregates)"]
     C -->|surfaces / events| S["store (SQLite)"]
     S --> R["report (store → CLI presentation & typed payloads)"]
-    S --> W["web (stateless ReadOnly store + tiny_http adapter)"]
     S --> G["gui backend (thin Tauri IPC adapter)"]
-    R -.->|shared typed payloads| W
     R -.->|shared typed payloads| G
 ```
 
@@ -116,21 +110,19 @@ flowchart TD
 | **core** | Event extraction, static-cost weighing inputs, the catalog×usage join, the trend view's two-window joins (`core::trend`), the briefing's findings assembly (`core::findings`), the job progress digest and its `ProgressSink` seam (`core::progress`, time passed in by the caller), and aggregation ― all **pure functions** over the domain model; a function that only shapes rows already fetched from the store is core's wherever it is called from today (the placement rule below). No I/O, no clock, no DB. | Claude Code field names or config path conventions; SQL. |
 | **store** | Persisting and querying `sessions` / `surfaces` / `events` in SQLite. | Raw input shapes. |
 | **report** | Turning query results into tables / Markdown / typed JSON payloads and ranking wedges (`src/cli/`, laid out below). | Raw input shapes; SQL beyond the store's API. |
-| **web** | Local loopback HTTP dashboard (`src/web/`, `docs/specs/web.md`): HTTP-library-isolated router, auth, query parsing, typed API handlers reusing the views' shared payloads, embedded zero-build assets, and a thin `tiny_http` adapter. Opens `Store` statelessly per request (`OpenMode::ReadOnly`). | Raw input shapes; SQL beyond the store's API; HTTP crate types outside `src/web/server.rs`. |
 | **gui** | Native Tauri window (`gui/src-tauri/`, `docs/specs/gui.md`): a thin IPC translation layer calling the same views' shared payloads and the `Harness::analyze` seam, with all blocking work off the UI thread. Owns no transport of its own beyond Tauri IPC. | Raw input shapes; SQL beyond the store's API; any metric computation (it never re-derives what a payload builder already returns). |
 
 The report layer is laid out as:
 
-- `cli/mod.rs`: the shell, dispatch and the public CLI API (`Command::Web`
-  delegates in one arm to `crate::web::run_web` so the shell stays within its
-  line budget).
+- `cli/mod.rs`: the shell, dispatch and the public CLI API (kept within its
+  line budget by the view-landing rule below).
 - `cli/views/`: one file per view. `cli/views/guide.rs` (the interactive entry),
   and the eleven report views — `cli/views/doctor.rs`, `cli/views/overhead.rs`,
   `cli/views/waste.rs`, `cli/views/inventory.rs`, `cli/views/failures.rs`,
   `cli/views/stuck.rs`, `cli/views/trend.rs`, `cli/views/usage.rs`,
   `cli/views/models.rs`, `cli/views/sessions.rs`, and `cli/views/prompts.rs` —
   each owning the typed `Serialize` payload shared by CLI `--format json` and
-  `saniwalens web`.
+  the GUI `get_view` IPC.
 - `cli/window.rs`: the windowed flag surface every view shares: the period flags
   declared once as clap arg groups, the `--format` values each view accepts,
   the shared `WindowMeta` payload struct, and the windowed session-open dispatch
@@ -141,27 +133,14 @@ The report layer is laid out as:
   owning the child and the heartbeat for the run's lifetime).
 - `cli/report.rs`: format, renderer, framing.
 
-The web layer (`src/web/`, `docs/specs/web.md`) keeps HTTP-crate types isolated
-behind `RawRequest` / `RawResponse` and never holds an open `Store` (which wraps
-`!Sync` `rusqlite::Connection`):
-
-- `src/web/mod.rs`: `WebState`, `WebStateConfig`, and transport-independent
-  routing (`handle_request`).
-- `src/web/http.rs`, `src/web/auth.rs`, `src/web/query.rs`: `Method`,
-  `RawRequest`/`RawResponse`, `WebError`, security headers, 256-bit
-  `SessionToken` + one-time exchange + `Host`/`Origin` guards, and
-  percent-decoded query parsing.
-- `src/web/api.rs`: `/api/auth/exchange`, `/api/meta`, all eleven
-  `/api/views/*` handlers, `GET /api/sql/schema`, and read-only `POST /api/sql`,
-  each opening `Store` with `OpenMode::ReadOnly` per request and reusing the
-  typed payloads in `src/cli/views/`.
-- `src/web/assets.rs` and `src/web/assets/`: embedded zero-build ES modules
-  (`index.html`, `styles.css`, `app.js`, `api.js`, `i18n.js`, `charts.js`,
-  `charts_extra.js`, `views.js`, `views_extra.js`, `export.js`) and inline SVG
-  dashboard (`include_str!`), plus opt-in `SANIWALENS_WEB_DEV_DIR`.
-- `src/web/server.rs`: the thin `tiny_http` adapter, bounded worker pool,
-  `ServerHandle`, and `run_web` entrypoint (`tiny_http` stays strictly confined
-  here).
+The web layer is retired (PBI 17): `src/web/`, the `saniwalens web`
+subcommand, the browser e2e suite, and the Playwright CI workflow are deleted;
+`docs/specs/web.md` is archived at `docs/specs/archived/web.md`. The shared
+kernels the CLI and the native GUI both serve survived the removal under new
+homes: the apply/rollback transaction plus the write-boundary roots in
+`cli/optimize_transact.rs`, the typed window/query parsing in `cli/query.rs`,
+the config loader in `cli/config.rs`, and the read-only SQL bounds in
+`src/store/mod.rs`.
 
 ### The view-landing rule (per PR)
 

@@ -40,7 +40,7 @@ pub struct GlobalFindingsPayload {
     pub correct_pct: Option<i64>,
 }
 
-/// Typed payload for `saniwalens doctor --format json` and `/api/views/doctor`.
+/// Typed payload for `saniwalens doctor --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DoctorPayload {
     pub global: Option<GlobalFindingsPayload>,
@@ -389,8 +389,8 @@ pub(crate) fn doctor(
 ///
 /// The catalog lives in this view file — never in `cli/mod.rs` (line budget,
 /// `architecture.md` view-landing rule) and never in core (display-only, no
-/// metric recomputation). The browser GUI keeps its own JS dictionary
-/// (`src/web/assets/i18n.js`): the two runtimes share no wording source, so
+/// metric recomputation). The native GUI keeps its own JS dictionary
+/// (`gui/dist/app.js`): the two runtimes share no wording source, so
 /// this catalog documents that boundary instead of duplicating it. This PBI
 /// covers doctor only; every other view stays English unconditionally.
 pub(crate) struct DoctorText {

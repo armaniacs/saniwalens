@@ -2,7 +2,7 @@
 //!
 //! The retired web snapshot (PBI 14) embedded the typed view payloads after
 //! scrubbing them; this command assembles the same payloads through the same
-//! builders the web endpoints use and scrubs them with the policy it owns
+//! builders the shared views own and scrubs them with the policy it owns
 //! outright since that retirement — `redact_export_str` and
 //! `shareable_project_name` below are the single copy, shared by the CLI
 //! and the GUI's `save_export_bundle` IPC alike.
@@ -331,7 +331,7 @@ pub fn parse_export_version(bundle: &serde_json::Value) -> Result<u64> {
     Ok(version)
 }
 
-/// Assemble the bundle: every view through its web-endpoint builder, scrubbed
+/// Assemble the bundle: every view through its shared view builder, scrubbed
 /// whole. The store opens read-only with no refresh — the caller analyzes
 /// first, like every other read command.
 ///

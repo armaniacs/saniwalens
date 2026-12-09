@@ -30,7 +30,7 @@ pub struct ModelSubagentRowPayload {
     pub out_tokens: u64,
 }
 
-/// Typed payload for `saniwalens models --format json` and `/api/views/models`.
+/// Typed payload for `saniwalens models --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ModelsPayload {
     pub main: Vec<ModelMainRowPayload>,

@@ -448,7 +448,7 @@ where
 
 /// Measured v1 capability boundaries for a harness (`docs/specs/harness.md`).
 ///
-/// Surfaces structural telemetry gaps honestly to API/Web consumers so absent
+/// Surfaces structural telemetry gaps honestly to API consumers so absent
 /// signals (such as unharvested prompt texts or subagent splits) are never
 /// presented as measured zeros.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

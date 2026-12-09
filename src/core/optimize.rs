@@ -398,7 +398,7 @@ pub const DIRECTIVES_MAX_COUNT: usize = 20;
 
 /// One user note collapsed to a single line, uncapped. Empty notes vanish,
 /// so blank adds never create an empty section. The uncapped form is the
-/// caller's length contract: the web flow rejects an over-limit note with
+/// caller's length contract: the shared flow rejects an over-limit note with
 /// the true limit, the CLI render caps it via [`sanitize_directive`].
 pub fn collapse_directive(raw: &str) -> Option<String> {
     let single: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");

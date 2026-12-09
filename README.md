@@ -28,7 +28,7 @@ tasks, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ![saniwalens-gui doctor view](./site/assets/gui-doctor.png)
 
-`saniwalens-gui` is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads as `saniwalens web`, in a native window that opens no network socket.
+`saniwalens-gui` is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads, in a native window that opens no network socket.
 
 1. Download the archive for your OS from a [GitHub Release](https://github.com/armaniacs/saniwalens/releases) and unzip it.
 2. First launch takes one extra step (binaries are unsigned): macOS 15+ uses System Settings → Privacy & Security → Open Anyway (`xattr -dr com.apple.quarantine /Applications/saniwalens.app` if it says damaged); Windows uses SmartScreen → More info → Run anyway.
@@ -74,7 +74,7 @@ reading.
 ## Desktop GUI
 
 The same lens in a native window. `saniwalens-gui` is a Tauri desktop app that
-reads the same store and renders the same typed payloads as `saniwalens web` ―
+reads the same store and renders the same typed payloads ―
 all ten read views (doctor / waste / inventory / usage / failures / stuck /
 trend / models / sessions / prompts) as tables, plus an inline-SVG chart on
 the trend tab (no chart library, no CDN, no build step), an Analyze button
@@ -142,7 +142,7 @@ Linux needs the WebKitGTK dev packages first;
 | `saniwalens analyze` | Load transcripts and config into the store (incremental). Read commands run it automatically. |
 | `saniwalens sql '<query>'` | Run any read-only SQL against the store. |
 | `saniwalens optimize` | Hand the findings to an advisor session to act on. |
-| `saniwalens web` | Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to `127.0.0.1`. **End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`).** |
+| ~~`saniwalens web`~~ | **Removed.** The local Web dashboard is gone as of PBI 17 (the `web` subcommand, its assets, and its e2e suite are deleted; the design record lives in `docs/specs/archived/web.md`). Use the CLI views or `saniwalens-gui`. |
 | `saniwalens cleanup` | List (`--list`, the default) or prune (`--keep [N]`, default 10) saved `--apply` plans and backups. Needs no store. |
 | `saniwalens config [--set KEY=VALUE]` | Read or rewrite the tool's own `config.toml` (validated, no store). |
 | `saniwalens export [--format json]` | Export a redacted, shareable bundle of the analyzed store. |

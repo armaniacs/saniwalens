@@ -33,7 +33,7 @@ pub struct UnknownLabelsPayload {
     pub labels: Vec<String>,
 }
 
-/// Typed payload for `saniwalens failures --format json` and `/api/views/failures`.
+/// Typed payload for `saniwalens failures --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct FailuresPayload {
     pub total: i64,

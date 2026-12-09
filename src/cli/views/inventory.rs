@@ -29,7 +29,7 @@ pub struct InventoryItemPayload {
     pub status: String,
 }
 
-/// Typed payload for `saniwalens inventory --format json` and `/api/views/inventory`.
+/// Typed payload for `saniwalens inventory --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InventoryPayload {
     pub surfaces: Vec<InventoryItemPayload>,

@@ -77,7 +77,7 @@ transcript は飛ばすので速く、更新時刻の行を stderr に出しま�
 ## デスクトップ GUI
 
 同じレンズをネイティブウィンドウで。`saniwalens-gui` は Tauri のデスクトップ
-アプリで、`saniwalens web` と同じストアを読み、同じ型付きペイロードを描画
+アプリで、CLI と同じストアを読み、同じ型付きペイロードを描画
 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures /
 stuck / trend / models / sessions / prompts）を表で示し、trend タブには
 インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて
@@ -143,7 +143,7 @@ gh attestation verify saniwalens-gui-<tag>-aarch64-apple-darwin.app.zip --repo a
 | `saniwalens analyze` | transcript と設定をストアに取り込みます（差分のみ）。読み取り系のコマンドが自動で呼びます。 |
 | `saniwalens sql '<query>'` | ストアに対して任意の読み取り専用 SQL を実行します。 |
 | `saniwalens optimize` | 所見を advisor セッションに渡し、改善を進めます。 |
-| `saniwalens web` | ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは `127.0.0.1` 限定。**廃止予定: 新機能の追加は行いません(致命的な不具合の修正のみ)。今後の開発は CLI とネイティブ GUI(`saniwalens-gui`)に集約します。** |
+| ~~`saniwalens web`~~ | **廃止済み。** ローカルの Web ダッシュボードは PBI 17 で撤去しました（`web` サブコマンド・資産・e2e 一式を削除。設計記録は `docs/specs/archived/web.md`）。CLI の各ビューか `saniwalens-gui` を使ってください。 |
 | `saniwalens cleanup` | 保存済みの `--apply` 計画と backup を一覧（`--list`、既定）または整理（`--keep [N]`、既定は 10 件残す）します。ストアは不要です。 |
 | `saniwalens config [--set キー=値]` | ツール自身の設定ファイルを読む・書き換える（検証付き、ストア不要）。 |
 | `saniwalens export [--format json]` | 解析ストアの redacted バンドルを共有用に出す。 |

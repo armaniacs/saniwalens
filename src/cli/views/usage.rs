@@ -25,7 +25,7 @@ pub struct UsageTokensPayload {
     pub sub_agents: i64,
 }
 
-/// Typed payload for `saniwalens usage --format json` and `/api/views/usage`.
+/// Typed payload for `saniwalens usage --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct UsagePayload {
     pub tokens: UsageTokensPayload,
@@ -48,7 +48,7 @@ pub(crate) struct UsageBucketRowPayload {
     pub duration_sec: f64,
 }
 
-/// Typed payload for `saniwalens usage --by <bucket> --format json` and time-bucketed `/api/views/usage`.
+/// Typed payload for `saniwalens usage --by <bucket> --format json` and the time-bucketed GUI `get_view` IPC.
 /// Crate-internal: the time-bucketed shape has no Slice 1 GUI consumer
 /// (charts are a later slice), so it stays `pub(crate)` like its builder.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]

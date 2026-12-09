@@ -65,27 +65,27 @@
 
   <main id="main">
     <h1>Desktop GUI Specification (<code>saniwalens-gui</code>, Tauri)</h1>
-<p><code>saniwalens-gui</code> adds a native desktop window on top of the existing SQLite store (<code>architecture.md</code>) and the typed view payloads it feeds. Where the CLI/TUI excels at terminal triage and <code>saniwalens web</code> (<code>web.md</code>) serves a browser dashboard over localhost, the desktop GUI is the same lens as a double-clickable app: a dock icon, a real window, no port to bind, and no browser tab to keep open.</p>
-<p>The GUI is a <strong>third consumer of the same store</strong>, built with Tauri v2. It renders the same typed payload structs the CLI JSON output and the web API derive from, so a finding can never say one thing in the terminal and another in the window.</p>
-<p>This specification defines the design intent and contract for the desktop GUI. Code lands in vertical slices (Slices 1-2 are landed; see the roadmap below); existing specs (<code>architecture.md</code>, <code>web.md</code>, <code>cli.md</code>) are updated alongside each slice&#x27;s implementation PR per <code>.claude/rules/spec-sync.md</code>.</p>
+<p><code>saniwalens-gui</code> adds a native desktop window on top of the existing SQLite store (<code>architecture.md</code>) and the typed view payloads it feeds. Where the CLI/TUI excels at terminal triage and the retired <code>saniwalens web</code> (<code>archived/web.md</code>) once served a browser dashboard over localhost, the desktop GUI is the same lens as a double-clickable app: a dock icon, a real window, no port to bind, and no browser tab to keep open.</p>
+<p>The GUI is a <strong>third consumer of the same store</strong>, built with Tauri v2. It renders the same typed payload structs the CLI JSON output and the retired web API derived from, so a finding can never say one thing in the terminal and another in the window.</p>
+<p>This specification defines the design intent and contract for the desktop GUI. Code lands in vertical slices (Slices 1-2 are landed; see the roadmap below); existing specs (<code>architecture.md</code>, <code>cli.md</code>; the retired web contract lives at <code>archived/web.md</code>) are updated alongside each slice&#x27;s implementation PR per <code>.claude/rules/spec-sync.md</code>.</p>
 <h2>Design Goals &amp; Non-Goals</h2>
 <h3>Goals</h3>
 <ul>
 <li><strong>Native window, zero ceremony.</strong> The app opens from Finder/Explorer or the dock with no server process, no port, and no browser dependency. Quitting the window quits the app; nothing keeps listening.</li>
-<li><strong>Single source of truth for view data.</strong> The GUI backend (<code>gui/src-tauri</code>) is a thin IPC translation layer over the library crate. It calls the same typed <code>Serialize</code> payload builders (<code>build_*_payload</code> in <code>src/cli/views/*</code>) the web API calls (<code>web.md</code>); it must never re-implement a metric, parse terminal tables, or shell out to the CLI binary.</li>
-<li><strong>Zero-build frontend.</strong> <code>gui/dist/</code> holds plain <code>index.html</code>, <code>styles.css</code>, and <code>app.js</code> (ES modules). <code>cargo build -p saniwalens-gui</code> must succeed with no <code>npm install</code>, no bundler, and no external CDN request (the Tauri CSP blocks them anyway) ― the same discipline <code>web.md</code> applies to <code>src/web/assets/</code>. <code>style-src &#x27;unsafe-inline&#x27;</code> in <code>tauri.conf.json</code> is a practical compromise (the WebView and future dynamic styling may need inline styles); <code>script-src</code> stays <code>&#x27;self&#x27;</code> with no remote origins, so no script can be injected.</li>
-<li><strong>Privacy and local-only operation.</strong> The GUI reads the store at rest and refreshes on explicit action. It opens no network socket at all ― one step stricter than the web GUI&#x27;s loopback-only server. Nothing leaves the machine.</li>
-<li>**Language parity (<code>en</code> | <code>ja</code>).** The initial UI language follows the existing <code>language</code> resolution order (<code>cli.md</code>) via the meta payload, with live in-page switching. Japanese display strings stay inside CP932 and are walked by the same style of check the web assets use (<code>e2e/scripts/cp932-check.mjs</code>).</li>
+<li><strong>Single source of truth for view data.</strong> The GUI backend (<code>gui/src-tauri</code>) is a thin IPC translation layer over the library crate. It calls the same typed <code>Serialize</code> payload builders (<code>build_*_payload</code> in <code>src/cli/views/*</code>) the retired web API called (<code>archived/web.md</code>); it must never re-implement a metric, parse terminal tables, or shell out to the CLI binary.</li>
+<li><strong>Zero-build frontend.</strong> <code>gui/dist/</code> holds plain <code>index.html</code>, <code>styles.css</code>, and <code>app.js</code> (ES modules). <code>cargo build -p saniwalens-gui</code> must succeed with no <code>npm install</code>, no bundler, and no external CDN request (the Tauri CSP blocks them anyway) ― the same discipline the retired web applied to its assets (<code>archived/web.md</code>). <code>style-src &#x27;unsafe-inline&#x27;</code> in <code>tauri.conf.json</code> is a practical compromise (the WebView and future dynamic styling may need inline styles); <code>script-src</code> stays <code>&#x27;self&#x27;</code> with no remote origins, so no script can be injected.</li>
+<li><strong>Privacy and local-only operation.</strong> The GUI reads the store at rest and refreshes on explicit action. It opens no network socket at all ― one step stricter than the retired web GUI&#x27;s loopback-only server. Nothing leaves the machine.</li>
+<li>**Language parity (<code>en</code> | <code>ja</code>).** The initial UI language follows the existing <code>language</code> resolution order (<code>cli.md</code>) via the meta payload, with live in-page switching. Japanese display strings stay inside CP932 and are walked by the shared GUI checker (<code>scripts/cp932-check.mjs</code>, run via <code>just gui-check</code>).</li>
 </ul>
 <h3>Non-Goals</h3>
 <ul>
 <li><strong>Not a second analysis engine.</strong> All domain logic stays in <code>core</code> and <code>store</code>; the GUI layer only translates IPC parameters into library calls.</li>
-<li><strong>Not a replacement for browser access.</strong> <code>saniwalens web</code> is end-of-life (critical fixes only); the desktop GUI is the resident-window answer. Neither duplicates the other&#x27;s transport.</li>
+<li><strong>Not a replacement for browser access.</strong> <code>saniwalens web</code> is retired (removed in PBI 17; the design record lives at <code>archived/web.md</code>); the desktop GUI is the resident-window answer.</li>
 <li><strong>Not a hosted or multi-tenant surface.</strong> The window serves the single local user and their own stores.</li>
 <li><strong>Not a chart engine yet.</strong> Slice 1 shipped tables and numeric cards; Slice 2 (landed) added the one ported chart so far, the trend previous-vs-current bar chart as inline SVG (<code>renderTrendChart</code> in <code>gui/dist/app.js</code>, <code>createElementNS</code> + <code>textContent</code> only). Further charts, if any, arrive through the same design-port idiom.</li>
 </ul>
 <h2>Architecture &amp; Layer Placement</h2>
-<p>The desktop GUI is a peer presentation consumer of the store alongside <code>cli</code> and <code>web</code>:</p>
+<p>The desktop GUI is a peer presentation consumer of the store alongside <code>cli</code> (the <code>web</code> layer below is retired ― PBI 17 ― and kept in the diagram only for orientation):</p>
 <pre><code class="language-mermaid">
 flowchart LR
 
@@ -99,7 +99,7 @@ flowchart LR
     core --&gt; cli[&quot;cli / tui&lt;br/&gt;(tables ・ markdown ・ json)&quot;]
 
 
-    core --&gt; web[&quot;web core&lt;br/&gt;(src/web/{mod,api,auth,http,jobs,query,assets}.rs)&quot;]
+    core --&gt; web[&quot;web core (retired)&lt;br/&gt;(src/web/{mod,api,auth,http,jobs,query,assets}.rs)&quot;]
 
 
     core --&gt; gui[&quot;gui backend&lt;br/&gt;(gui/src-tauri/src/lib.rs, thin IPC)&quot;]
@@ -108,15 +108,15 @@ flowchart LR
     gui &lt;--&gt; window[&quot;native window&lt;br/&gt;(gui/dist ES modules + Tauri IPC)&quot;]
 
 
-    web &lt;--&gt; http[&quot;thin HTTP adapter&lt;br/&gt;(src/web/server.rs / tiny_http)&quot;]
+    web &lt;--&gt; http[&quot;thin HTTP adapter (retired)&lt;br/&gt;(src/web/server.rs / tiny_http)&quot;]
 
 
-    http &lt;--&gt; browser[&quot;local browser&lt;br/&gt;(src/web/assets/* ES modules + SVG)&quot;]
+    http &lt;--&gt; browser[&quot;local browser (retired)&lt;br/&gt;(src/web/assets/* ES modules + SVG)&quot;]
 
 
 </code></pre>
 <h3>Single Source of Truth for View Data</h3>
-<p>CLI <code>--format json</code> and the GUI&#x27;s <code>get_view</code> IPC command MUST derive from the same **typed <code>Serialize</code> payload structs** in <code>src/cli/views/*</code>. (<code>web.md</code> is end-of-life and frozen; new readers use the CLI and GUI pair.) Builders that are <code>pub(crate)</code> today are lifted to <code>pub</code> only additively (the <code>cargo semver-checks</code> gate proves no breaking change), and the web layer keeps its own HTTP-shaped response wrappers (<code>DoctorViewResponse</code>, …) ― the GUI defines its own IPC-shaped equivalents in <code>lib.rs</code> rather than importing transport types.</p>
+<p>CLI <code>--format json</code> and the GUI&#x27;s <code>get_view</code> IPC command MUST derive from the same **typed <code>Serialize</code> payload structs** in <code>src/cli/views/*</code>. (<code>archived/web.md</code> is the retired, frozen record; new readers use the CLI and GUI pair.) Builders that are <code>pub(crate)</code> today are lifted to <code>pub</code> only additively (the <code>cargo semver-checks</code> gate proves no breaking change), and the retired web layer kept its own HTTP-shaped response wrappers (<code>DoctorViewResponse</code>, …) ― the GUI defines its own IPC-shaped equivalents in <code>lib.rs</code> rather than importing transport types.</p>
 <h3>Workspace Layout</h3>
 <p>The root <code>Cargo.toml</code> becomes a workspace root:</p>
 <ul>
@@ -141,12 +141,12 @@ flowchart LR
 <tr>
 <th scope="row">Harness list, store path, language</th scope="row">
 <td>harness registry + <code>language</code> resolution (<code>cli.md</code> order)</td>
-<td>The same pieces <code>GET /api/meta</code> assembles (<code>web.md</code>); the GUI&#x27;s meta payload mirrors the fields it needs.</td>
+<td>The same pieces <code>GET /api/meta</code> assembled (<code>archived/web.md</code>); the GUI&#x27;s meta payload mirrors the fields it needs.</td>
 </tr>
 <tr>
 <th scope="row">Analyze</th scope="row">
 <td>the <code>Harness::analyze</code> seam (<code>harness.md</code>)</td>
-<td>The same entry the web jobs call; the GUI runs it inside <code>tauri::async_runtime::spawn_blocking</code>.</td>
+<td>The same entry the retired web jobs called; the GUI runs it inside <code>tauri::async_runtime::spawn_blocking</code>.</td>
 </tr>
 <tr>
 <th scope="row">View payloads</th scope="row">
@@ -193,7 +193,7 @@ flowchart LR
 <tr>
 <th scope="row"><code>get_view</code></th scope="row">
 <td><code>(view, harness, scope, window…) -&gt; ViewPayload</code></td>
-<td><code>view</code> ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the <code>/api/views/*</code> query parameters (<code>web.md</code>).</td>
+<td><code>view</code> ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the retired <code>/api/views/*</code> query parameters (<code>archived/web.md</code>).</td>
 </tr>
 <tr>
 <th scope="row"><code>reveal_store</code></th scope="row">
@@ -221,9 +221,9 @@ flowchart LR
 <td>Slice 3b: sweeps both areas down to the newest <code>keep</code> entries each through the CLI sweep. Takes the optimize slot (the sweep deletes under the same <code>plans/</code>/<code>backups/</code> an apply writes to); victims that vanished since the listing are ignored, never reported removed.</td>
 </tr>
 </tbody></table></div>
-<p>A missing store is a **clean empty state, not the web&#x27;s <code>store_not_found</code> error**: the web answers 404 because its config-<code>db</code> rule guards against read-write store materialization, while the GUI is read-only and has nothing to materialize. <code>get_meta</code> / <code>get_view</code> therefore answer with the web handlers&#x27; <code>store_exists: false</code> payloads and the window guides to Analyze instead of surfacing an error (Task 2, 2026-12-04).</p>
+<p>A missing store is a **clean empty state, not the retired web&#x27;s <code>store_not_found</code> error**: the retired web answered 404 because its config-<code>db</code> rule guards against read-write store materialization, while the GUI is read-only and has nothing to materialize. <code>get_meta</code> / <code>get_view</code> therefore answer with the retired web handlers&#x27; <code>store_exists: false</code> payloads and the window guides to Analyze instead of surfacing an error (Task 2, 2026-12-04).</p>
 <h3>IPC API (SQL panel)</h3>
-<p>The SQL panel issues read-only queries through the same bounds the CLI shares (<code>DEFAULT_SQL_LIMIT</code>, <code>MAX_SQL_LIMIT</code>, <code>SQL_QUERY_TIMEOUT</code> in <code>src/web/api.rs</code>, which are <code>pub</code> and shared with the GUI). Writes are rejected with the same message path as the CLI.</p>
+<p>The SQL panel issues read-only queries through the same bounds the CLI shares (<code>DEFAULT_SQL_LIMIT</code>, <code>MAX_SQL_LIMIT</code>, <code>SQL_QUERY_TIMEOUT</code> in <code>src/store/mod.rs</code>, which are <code>pub</code> and shared with the GUI). Writes are rejected with the same message path as the CLI.</p>
 <h3>IPC API (config editor, PBI 15)</h3>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>
@@ -255,6 +255,19 @@ flowchart LR
 <td>Writes the PBI-11 redacted shareable bundle to the window-chosen file as the same pretty JSON <code>saniwalens export --format json</code> prints ― one builder (<code>cli::export::build_export_bundle</code>, <code>pub</code> for this), two surfaces. The window picks the destination through the native save dialog (<code>dialog:allow-save</code>); cancel never reaches the IPC. Read-only throughout (a missing store refuses instead of materializing), so allowed under <code>--frozen</code>, like the retired web snapshot this replaces.</td>
 </tr>
 </tbody></table></div>
+<h3>IPC API (rollback, PBI 16)</h3>
+<div class="table-scroll" role="region" tabindex="0">
+<table><thead><tr>
+<th scope="col">Command</th>
+<th scope="col">Signature (shape)</th>
+<th scope="col">Notes</th>
+</tr></thead><tbody>
+<tr>
+<th scope="row"><code>rollback_optimize</code></th scope="row">
+<td><code>(harness, generation, confirm_external?, confirmed, dry_run) -&gt; RollbackOutcome</code></td>
+<td>Restores one backup generation through the PBI-12 lib path (<code>cli::optimize_transact::rollback_generation</code>, never a reimplementation): <code>dry_run</code> previews the manifest&#x27;s entries into the inline confirm dialog, the real restore runs only on <code>confirmed</code>, and files changed since the apply need the explicit <code>confirm_external</code> flag ― the CLI <code>--yes</code> / <code>--dry-run</code> / <code>--confirm-external</code> vocabulary, one for one. Cancel folds before the slot, the store, and the boundary (<code>Aborted</code>: the generation stays, nothing changes). Refuses while <code>frozen</code> (the same bit doubles into the transaction) and while the optimize slot is held (shared with plan/apply/sweep); a missing store refuses instead of materializing. Emits the <code>optimize-rollback</code> stage frame plus the terminal <code>done</code> / <code>failed</code> frame on the shared progress event.</td>
+</tr>
+</tbody></table></div>
 <h2>Frontend Contract (<code>gui/dist/</code>)</h2>
 <p>Zero-build, ES modules, talking to Tauri v2&#x27;s global bridge (<code>window.__TAURI__</code>, enabled by <code>&quot;withGlobalTauri&quot;: true</code>):</p>
 <ul>
@@ -263,14 +276,14 @@ flowchart LR
 <li><strong>Layout</strong>: a flat two-pane workspace ― a compact left control rail (harness, window, scope, language, analyze button, store status) and a generous right stage with tabs for the views.</li>
 <li><strong>DOM hygiene</strong>: everything the backend returns (paths, error strings, surface names) reaches the DOM through <code>textContent</code>, never <code>innerHTML</code>.</li>
 <li><strong>Race safety</strong>: async renders carry a monotonic request counter so a slower older response can never overwrite a newer one.</li>
-<li>**i18n (<code>en</code> | <code>ja</code>)**: a small in-page dictionary; initial language from the meta payload, live switching after. Japanese strings stay CP932-safe and are checked by the same walk the web assets use, extended to <code>gui/dist/</code>.</li>
+<li>**i18n (<code>en</code> | <code>ja</code>)**: a small in-page dictionary; initial language from the meta payload, live switching after. Japanese strings stay CP932-safe and are checked by the same walk the retired web assets used, extended to <code>gui/dist/</code>.</li>
 <li><strong>Version badge</strong>: filled from <code>get_app_version</code> at boot; non-fatal if it fails.</li>
 <li><strong>Transcript-root picker</strong> (Slice 3a): a rail group with the current root (localized <code>Default</code> when no override is set), a folder-picker button (the dialog plugin&#x27;s <code>open</code> with <code>{ directory: true, multiple: false }</code>, array-shaped answer, cancel leaves all root state untouched), a drop zone fed only by the <code>tauri://drag-drop</code> window event (<code>dragDropEnabled</code> stays on; no raw DOM drop handlers compete with it), a clear-override button, and a re-Analyze nudge while the picked root differs from the last root an Analyze accepted. The override rides <code>run_analyze</code> as <code>projectsRoot</code>; progress, <code>analyzed_at</code>, and count refresh reuse the Analyze completion path. A refused override reverts to the previous root with an en/ja notice mapped from the backend&#x27;s <code>parse projects root: …</code> wording (the three refusals never surface in backend English); a downstream CLI refusal (for example <code>no opencode database at …</code>) keeps the picked root and shows through the normal notice path.</li>
 </ul>
 <p>Native drag-and-drop and file dialogs were <strong>not</strong> in Slice 1 (see the roadmap); <code>tauri-plugin-dialog</code> was deliberately not a dependency yet, which kept the deny-checked graph smaller. Slice 3a adds exactly the one dialog command the root picker needs (<code>dialog:allow-open</code>, folder <code>open</code> only); PBI 14 adds exactly the one the export download needs (<code>dialog:allow-save</code>, file <code>save</code> only) ― message/ask/confirm stay unwired ― plus the window-level <code>tauri://drag-drop</code> path.</p>
 <ul>
 <li><strong>Optimize workflow</strong> (Slice 3b): a rail <code>Optimize...</code> button opens the plan → review flow in a <code>[hidden]</code> panel ― directives textarea, <code>Run plan</code> through <code>run_optimize_plan</code> (harness/scope ride the shared rail controls), an applicable / proposal-only preview split (applicable rows carry checkboxes feeding <code>buildApplyItems</code>, proposal-only rows never do), an inline confirm dialog (never an OS dialog; Escape cancels, focus lands on cancel, cancel keeps the plan and changes nothing), and the result with the per-generation backup display. A headless-harness refusal routes to a CLI copy notice instead of the error panel. The apply button goes inert while <code>frozen</code> (the backend refuses at its own entry too).</li>
-<li><strong>Cleanup screen</strong> (Slice 3b): a rail <code>Cleanup...</code> button opens a second <code>[hidden]</code> panel listing the saved plans and backup generations newest first with sizes (<code>get_cleanup</code>), plus a keep-count input (default 3, non-negative integers only) and one explicit <code>Delete older</code> sweep button (<code>run_cleanup_keep</code>). Loading the list never deletes; the sweep button is the only deletion path and goes inert while <code>frozen</code> or while an optimize/cleanup run holds the slot. The window never names victims ― it passes <code>keep</code> and the backend keeps the newest per area (the Task A pin).</li>
+<li><strong>Cleanup screen</strong> (Slice 3b): a rail <code>Cleanup...</code> button opens a second <code>[hidden]</code> panel listing the saved plans and backup generations newest first with sizes (<code>get_cleanup</code>), plus a keep-count input (default 3, non-negative integers only) and one explicit <code>Delete older</code> sweep button (<code>run_cleanup_keep</code>). PBI 16 adds a per-generation <code>Restore</code> button to the backups list: the click previews through <code>rollback_optimize</code> (<code>dry_run</code>) into an inline dialog with the would-restore list and an explicit external-drift checkbox, and only the dialog&#x27;s confirm runs the real restore (<code>confirmed</code>, <code>confirm_external</code>) ― the CLI <code>--yes</code> / <code>--dry-run</code> / <code>--confirm-external</code> vocabulary, through the same transaction. Cancel keeps the generation and changes nothing. Loading the list never deletes; the sweep button is the only deletion path and goes inert while <code>frozen</code> or while an optimize/cleanup run holds the slot, and the restore buttons go inert under the same bit. The window never names victims ― it passes <code>keep</code> and the backend keeps the newest per area (the Task A pin).</li>
 </ul>
 <h2>Icons &amp; Bundling</h2>
 <ul>
@@ -284,16 +297,17 @@ flowchart LR
 <li><strong>Release</strong>: the GUI ships as <code>saniwalens-gui-&lt;tag&gt;-&lt;triple&gt;.zip</code> archives (macOS <code>.app</code> zipped with <code>ditto</code>, Windows exe renamed friendly inside the zip) attached to the same GitHub Release as the CLI archives, covered by the same <code>SHA256SUMS.txt</code> and <code>actions/attest-build-provenance</code> provenance. The crates.io publish and the Homebrew tap are untouched (CLI-only by design).</li>
 <li><strong>Unsigned first-launch honesty</strong>: the README documents the OS matrix and the exact first-launch steps (macOS Gatekeeper: System Settings → Privacy &amp; Security → Open Anyway, or <code>xattr -dr com.apple.quarantine</code> if macOS calls the app damaged; Windows SmartScreen: More info → Run anyway), plus optional <code>shasum -a 256 -c</code> and <code>gh attestation verify</code> commands.</li>
 <li><strong>Code signing / notarization is ON HOLD</strong>: paid signing (Apple Developer Program, Azure Trusted Signing) is recorded as backlog PBIs, never half- configured silently.</li>
-<li><strong>Deliberately web-only</strong>: the SQL-result CSV/JSON downloads (web Slice 2) stay web-only with no GUI roadmap entry; revisit only if the owner explicitly asks. (The read-only SQL explorer, the config.toml editor, and ― per IPC API (export, PBI 14) ― the redacted shareable bundle have been ported to the GUI; the web&#x27;s settings editor and HTML snapshot retired in the same changes. <code>web.md</code> is EOL/frozen.)</li>
+<li><strong>Retired with the web</strong>: the SQL-result CSV/JSON downloads (retired web Slice 2) stay retired with the web, with no GUI roadmap entry; revisit only if the owner explicitly asks. (The read-only SQL explorer, the config.toml editor, the backup-generation restore, and ― per IPC API (export, PBI 14) ― the redacted shareable bundle have been ported to the GUI; the retired web&#x27;s settings editor, HTML snapshot, and rollback route retired in the same changes. <code>archived/web.md</code> is the retired, frozen record.)</li>
 </ul>
 <h2>Roadmap</h2>
 <ul>
 <li><strong>Slice 1 (landed)</strong>: workspace conversion; <code>saniwalens-gui</code> crate; meta + analyze + doctor / waste / inventory / usage views; progress events; en/ja; icons, <code>.app</code> assembly, e2e script; Makefile targets; CI + release wiring; README + CHANGELOG.</li>
-<li><strong>Slice 2 (landed)</strong>: remaining read views (failures, stuck, trend, models, sessions, prompts) as tables through the same seam/IPC/tab idiom as Slice 1, so all ten views now match the <code>web</code> typed payloads; the trend previous-vs-current bar chart ported from the web assets&#x27; design as inline SVG (<code>renderTrendChart</code>, no library / CDN / build step; hover tooltips, reason text, and ja direction labels deliberately cut).</li>
-<li><strong>Slice 3a (landed)</strong>: the transcript-root override ― <code>tauri-plugin-dialog</code> (capability <code>dialog:allow-open</code>, folder <code>open</code> only) and the window-level <code>tauri://drag-drop</code> path feeding one rail picker (choose / drop / current root / clear / re-Analyze nudge); <code>run_analyze</code> takes the optional <code>projects_root</code> through the CLI <code>--projects</code> validation gate, with the picked root owned by the window and the backend stateless. The en/ja dictionary holds 144 keys per language at landing with key symmetry enforced by the web-check gate (plus a boot-time console check); the CP932 gate&#x27;s <code>gui</code> family floor has since moved with the copy (231 after the PBI 14 export rail).</li>
-<li><strong>Slice 3b (landed)</strong>: the optimize workflow (plan preview → inline confirm → apply with per-generation backups, plus the cleanup screen for saved plans and backups), wired through the four change IPC (<code>run_optimize_plan</code> / <code>apply_optimize</code> / <code>get_cleanup</code> / <code>run_cleanup_keep</code>) with the optimize guard slot shared by apply and sweep. The browser translation held: no web-only state (session storage, SSE jobs) crossed over ― the window reuses the progress event, the rail controls, and the <code>cli::cleanup</code> seam instead.</li>
-<li><strong>PBI 15 (landed)</strong>: the config.toml editor as the twelfth rail tab, wired through the two config IPC (<code>get_config</code> / <code>save_config</code>) reusing the PBI-10 shared lib path (validation wording and line-preserving upsert identical to <code>saniwalens config --set</code>); refusals classify into en/ja dictionary copy while the form and its draft survive in a panel notice. The web&#x27;s config route, settings panel, and config e2e retired in the same change.</li>
-<li><strong>PBI 14 (landed)</strong>: the redacted bundle export as a thirteenth rail control, wired through one export IPC (<code>save_export_bundle</code>) reusing the PBI-11 shared builder (the file is the CLI&#x27;s own pretty-JSON value, so the two surfaces can never drift). The window picks the destination through the native save dialog (<code>dialog:allow-save</code>); cancel leaves all state untouched and a missing store guides to Analyze. The web&#x27;s HTML snapshot builder, its redaction policy, the dashboard export button, and the export e2e retired in the same change.</li>
+<li><strong>Slice 2 (landed)</strong>: remaining read views (failures, stuck, trend, models, sessions, prompts) as tables through the same seam/IPC/tab idiom as Slice 1, so all ten views now match the retired <code>web</code> typed payloads; the trend previous-vs-current bar chart ported from the retired web assets&#x27; design as inline SVG (<code>renderTrendChart</code>, no library / CDN / build step; hover tooltips, reason text, and ja direction labels deliberately cut).</li>
+<li><strong>Slice 3a (landed)</strong>: the transcript-root override ― <code>tauri-plugin-dialog</code> (capability <code>dialog:allow-open</code>, folder <code>open</code> only) and the window-level <code>tauri://drag-drop</code> path feeding one rail picker (choose / drop / current root / clear / re-Analyze nudge); <code>run_analyze</code> takes the optional <code>projects_root</code> through the CLI <code>--projects</code> validation gate, with the picked root owned by the window and the backend stateless. The en/ja dictionary holds 144 keys per language at landing with key symmetry enforced by the <code>just gui-check</code> gate (plus a boot-time console check); the CP932 gate&#x27;s <code>gui</code> family floor has since moved with the copy (241 after the PBI 16 rollback rail).</li>
+<li><strong>Slice 3b (landed)</strong>: the optimize workflow (plan preview → inline confirm → apply with per-generation backups, plus the cleanup screen for saved plans and backups, plus the per-generation restore (PBI 16)), wired through the five change IPC (<code>run_optimize_plan</code> / <code>apply_optimize</code> / <code>rollback_optimize</code> / <code>get_cleanup</code> / <code>run_cleanup_keep</code>) with the optimize guard slot shared by apply, restore, and sweep. The browser translation held: no retired-web-only state (session storage, SSE jobs) crossed over ― the window reuses the progress event, the rail controls, and the <code>cli::cleanup</code> seam instead.</li>
+<li><strong>PBI 15 (landed)</strong>: the config.toml editor as the twelfth rail tab, wired through the two config IPC (<code>get_config</code> / <code>save_config</code>) reusing the PBI-10 shared lib path (validation wording and line-preserving upsert identical to <code>saniwalens config --set</code>); refusals classify into en/ja dictionary copy while the form and its draft survive in a panel notice. The retired web&#x27;s config route, settings panel, and config e2e retired in the same change.</li>
+<li><strong>PBI 14 (landed)</strong>: the redacted bundle export as a thirteenth rail control, wired through one export IPC (<code>save_export_bundle</code>) reusing the PBI-11 shared builder (the file is the CLI&#x27;s own pretty-JSON value, so the two surfaces can never drift). The window picks the destination through the native save dialog (<code>dialog:allow-save</code>); cancel leaves all state untouched and a missing store guides to Analyze. The retired web&#x27;s HTML snapshot builder, its redaction policy, the dashboard export button, and the export e2e retired in the same change.</li>
+<li><strong>PBI 16 (landed)</strong>: the backup-generation restore as per-row <code>Restore</code> buttons in the cleanup panel, wired through one rollback IPC (<code>rollback_optimize</code>) reusing the PBI-12 shared transaction (<code>rollback_generation</code>; preview, confirm, and external-drift flag match the CLI <code>--dry-run</code> / <code>--yes</code> / <code>--confirm-external</code> vocabulary, refusals pin the same wording). The retired web&#x27;s <code>POST /api/optimize/rollback</code> route, its history-card restore UI, and its endpoint tests retired in the same change; the web apply route and the briefing text editor (plan input) retired with PBI 17.</li>
 <li><strong>ON HOLD</strong>: code signing / notarization (paid; skip unless the owner explicitly triggers it).</li>
 </ul>
     <nav aria-label="Spec pages">

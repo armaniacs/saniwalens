@@ -28,7 +28,7 @@ prematurely). A change to code maps to the spec that owns its concern:
 | Pure shaping of fetched rows (the trend two-window joins: pairing, ordering, deltas; position owned by `.claude/rules/pure-join-placement.md` and `docs/specs/architecture.md`) | `docs/specs/cli.md` |
 | SQLite schema, incremental ingest, idempotency (the store layer) | `docs/specs/storage.md` |
 | CLI commands, flags, time bucketing, output formats | `docs/specs/cli.md` |
-| Web GUI (`saniwalens web`, HTTP adapter, auth/security, API endpoints, embedded UI assets) | `docs/specs/web.md` |
+| Web GUI, retired PBI 17 (`saniwalens web` removed; design record only) | `docs/specs/archived/web.md` |
 | Desktop GUI (`saniwalens-gui`, Tauri IPC commands, `gui/dist/` frontend, icons, `.app` bundling) | `docs/specs/gui.md` |
 | Layer boundaries, two-stage flow, resilience to upstream format changes (cross-cutting) | `docs/specs/architecture.md` |
 

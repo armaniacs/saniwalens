@@ -1,12 +1,11 @@
-//! Pure safety core for the `saniwalens web` optimize workflow (Slice 4,
-//! Task 1: steps 1-2 of the PBI's implementation plan).
+//! Pure safety core for the scriptable optimize workflow (the CLI edit
+//! commands and the native GUI apply/rollback IPCs).
 //!
 //! This module only decides; it never touches the filesystem beyond resolving
 //! the paths it is asked about, never opens a store, and never logs or
-//! returns file bodies. The HTTP layer (a later task) maps these decisions to
-//! status codes (`403` / `409`); the backup/apply transaction (also later)
-//! calls [`check_toctou`] before writing anything and [`check_rollback`]
-//! before restoring anything.
+//! returns file bodies. The surfaces map these decisions to their refusals;
+//! the backup/apply transaction calls [`check_toctou`] before writing
+//! anything and [`check_rollback`] before restoring anything.
 //!
 //! Contents: a dependency-free SHA-256 digest ([`sha256_hex`]), the allowlist
 //! predicate ([`is_allowed_path`]), the pre-write checksum comparison

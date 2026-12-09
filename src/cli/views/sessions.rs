@@ -25,7 +25,7 @@ pub struct SessionItemPayload {
     pub friction: i64,
 }
 
-/// Typed payload for `saniwalens sessions --format json` and `/api/views/sessions`.
+/// Typed payload for `saniwalens sessions --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionsPayload {
     pub sessions: Vec<SessionItemPayload>,
@@ -66,17 +66,6 @@ pub enum SessionSort {
     Tokens,
     Duration,
     Friction,
-}
-
-impl SessionSort {
-    /// Canonical lowercase label matching `--sort` / `?sort=`.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Tokens => "tokens",
-            Self::Duration => "duration",
-            Self::Friction => "friction",
-        }
-    }
 }
 
 /// Parse `--sort`. Unknown values fail with the accepted list, like `--by`.

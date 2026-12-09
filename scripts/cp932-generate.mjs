@@ -1,5 +1,5 @@
 // Regenerates the CP932 range table embedded in cp932-check.mjs
-// (PBI 2026-12-03-03). Run from e2e/:
+// (PBI 2026-12-03-03). Run from the repo root:
 //
 //   node scripts/cp932-generate.mjs
 //
@@ -14,8 +14,8 @@
 //   4. compress to sorted inclusive [start, end] ranges and rewrite ONLY the
 //      block between the GENERATED markers in cp932-check.mjs
 //
-// Then verify: `git diff scripts/cp932-check.mjs && node --test
-// scripts/cp932.test.mjs`. The fetched index self-identifies its date and
+// Then verify: `git diff scripts/cp932-check.mjs && just gui-check`.
+// The fetched index self-identifies its date and
 // sha256 identifier in its header lines; note them in the commit message
 // when a regeneration changes the table's content.
 import { readFileSync, writeFileSync } from "node:fs";
