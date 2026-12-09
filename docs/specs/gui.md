@@ -43,8 +43,8 @@ each slice's implementation PR per `.claude/rules/spec-sync.md`.
 - **Language parity (`en` | `ja`).** The initial UI language follows the
   existing `language` resolution order (`cli.md`) via the meta payload, with
   live in-page switching. Japanese display strings stay inside CP932 and are
-  walked by the same style of check the web assets use
-  (`e2e/scripts/cp932-check.mjs`).
+  walked by the shared GUI checker
+  (`scripts/cp932-check.mjs`, run via `just gui-check`).
 
 ### Non-Goals
 
@@ -160,7 +160,7 @@ instead of surfacing an error (Task 2, 2026-12-04).
 
 ### IPC API (SQL panel)
 
-The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/web/api.rs`, which are `pub` and shared with the GUI). Writes are rejected with the same message path as the CLI.
+The SQL panel issues read-only queries through the same bounds the CLI shares (`DEFAULT_SQL_LIMIT`, `MAX_SQL_LIMIT`, `SQL_QUERY_TIMEOUT` in `src/store/mod.rs`, which are `pub` and shared with the GUI). Writes are rejected with the same message path as the CLI.
 
 ### IPC API (config editor, PBI 15)
 
@@ -179,7 +179,7 @@ The SQL panel issues read-only queries through the same bounds the CLI shares (`
 
 | Command | Signature (shape) | Notes |
 | --- | --- | --- |
-| `rollback_optimize` | `(harness, generation, confirm_external?, confirmed, dry_run) -> RollbackOutcome` | Restores one backup generation through the PBI-12 lib path (`web::optimize_transact::rollback_generation`, never a reimplementation): `dry_run` previews the manifest's entries into the inline confirm dialog, the real restore runs only on `confirmed`, and files changed since the apply need the explicit `confirm_external` flag — the CLI `--yes` / `--dry-run` / `--confirm-external` vocabulary, one for one. Cancel folds before the slot, the store, and the boundary (`Aborted`: the generation stays, nothing changes). Refuses while `frozen` (the same bit doubles into the transaction) and while the optimize slot is held (shared with plan/apply/sweep); a missing store refuses instead of materializing. Emits the `optimize-rollback` stage frame plus the terminal `done` / `failed` frame on the shared progress event. |
+| `rollback_optimize` | `(harness, generation, confirm_external?, confirmed, dry_run) -> RollbackOutcome` | Restores one backup generation through the PBI-12 lib path (`cli::optimize_transact::rollback_generation`, never a reimplementation): `dry_run` previews the manifest's entries into the inline confirm dialog, the real restore runs only on `confirmed`, and files changed since the apply need the explicit `confirm_external` flag — the CLI `--yes` / `--dry-run` / `--confirm-external` vocabulary, one for one. Cancel folds before the slot, the store, and the boundary (`Aborted`: the generation stays, nothing changes). Refuses while `frozen` (the same bit doubles into the transaction) and while the optimize slot is held (shared with plan/apply/sweep); a missing store refuses instead of materializing. Emits the `optimize-rollback` stage frame plus the terminal `done` / `failed` frame on the shared progress event. |
 
 ## Frontend Contract (`gui/dist/`)
 
@@ -319,7 +319,7 @@ window-level `tauri://drag-drop` path.
   `projects_root` through the CLI `--projects` validation gate, with the
   picked root owned by the window and the backend stateless. The en/ja
   dictionary holds 144 keys per language at landing with key symmetry
-  enforced by the web-check gate (plus a boot-time console check); the
+  enforced by the `just gui-check` gate (plus a boot-time console check); the
   CP932 gate's `gui` family floor has since moved with the copy (241 after
   the PBI 16 rollback rail).
 - **Slice 3b (landed)**: the optimize workflow (plan preview → inline

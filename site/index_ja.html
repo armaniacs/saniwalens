@@ -137,7 +137,7 @@ saniwalens optimize --scope global
 <p>ストアはユーザーごとに 1 ファイルです。分析が、実行したディレクトリではなく 全プロジェクトにまたがるためです。既定の場所は <code>${XDG_STATE_HOME:-~/.local/state}/saniwalens/saniwalens.db</code> で、すべての コマンドが <code>--db &lt;path&gt;</code> で変更できます（プロジェクト内に置くなら <code>.gitignore</code> に入れてください）。</p>
 <p>読み取り系のコマンドは、報告の前にストアを自動で更新します。変わっていない transcript は飛ばすので速く、更新時刻の行を stderr に出します。更新せずに今の ストアをそのまま読むなら <code>--frozen</code> を付けます。<code>saniwalens analyze</code> を 自分で打つのは、読まずに更新だけしたいときです。</p>
 <h2>デスクトップ GUI</h2>
-<p>同じレンズをネイティブウィンドウで。<code>saniwalens-gui</code> は Tauri のデスクトップ アプリで、<code>saniwalens web</code> と同じストアを読み、同じ型付きペイロードを描画 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts）を表で示し、trend タブには インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて います。進捗が流れる Analyze、transcript の場所の指定（フォルダ選択か ドロップで上書きし、消すまで保持。再解析で反映）、en/ja の切り替えを、ダブルクリックで開ける アプリに載せました。ネットワーク接続は一切行いません。同じレールに最適化の 流れも載せました。プランのプレビュー（適用可能と提案のみの区分）、画面内の確認、 世代ごとのバックアップ付き適用、保存済みプランとバックアップの整理画面 （新しい世代を残し、削除は明示操作のみ）です。<strong>開発中</strong>のため、 画面やオプションはリリース間で変わります。</p>
+<p>同じレンズをネイティブウィンドウで。<code>saniwalens-gui</code> は Tauri のデスクトップ アプリで、CLI と同じストアを読み、同じ型付きペイロードを描画 します。10 の読み取りビュー（doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts）を表で示し、trend タブには インライン SVG のグラフ（chart ライブラリ・CDN・ビルド工程なし）を載せて います。進捗が流れる Analyze、transcript の場所の指定（フォルダ選択か ドロップで上書きし、消すまで保持。再解析で反映）、en/ja の切り替えを、ダブルクリックで開ける アプリに載せました。ネットワーク接続は一切行いません。同じレールに最適化の 流れも載せました。プランのプレビュー（適用可能と提案のみの区分）、画面内の確認、 世代ごとのバックアップ付き適用、保存済みプランとバックアップの整理画面 （新しい世代を残し、削除は明示操作のみ）です。<strong>開発中</strong>のため、 画面やオプションはリリース間で変わります。</p>
 <p>SQL Explorer パネルは同じストアに読取専用クエリを実行します（<code>SELECT</code> のみ。行ウィンドウ／上限／タイムアウトは <code>saniwalens sql</code> と同一です）。</p>
 <p>Config タブはツール自身の <code>config.toml</code>（既定のハーネス・表示言語・名前付き プロファイル）を <code>saniwalens config --set</code> と同じ検証経路で編集します。 不正な値は同じ文言で拒否され、保存してもコメントや未知のキーは保持されます。</p>
 <p>書き出しボタンは redaction 済みの共有バンドルを、保存ダイアログで選んだ 場所に書き込みます。<code>saniwalens export --format json</code> と同じ内容なので、 CLI とウィンドウのバンドルは常に一致します。</p>
@@ -202,8 +202,8 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 <td>所見を advisor セッションに渡し、改善を進めます。</td>
 </tr>
 <tr>
-<th scope="row"><code>saniwalens web</code></th scope="row">
-<td>ストアを見るローカルの Web ダッシュボード。健康診断・overhead・catalog × usage の可視化。待ち受けは <code>127.0.0.1</code> 限定。**廃止予定: 新機能の追加は行いません(致命的な不具合の修正のみ)。今後の開発は CLI とネイティブ GUI(<code>saniwalens-gui</code>)に集約します。**</td>
+<th scope="row">~~<code>saniwalens web</code>~~</th scope="row">
+<td><strong>廃止済み。</strong> ローカルの Web ダッシュボードは PBI 17 で撤去しました（<code>web</code> サブコマンド・資産・e2e 一式を削除。設計記録は <code>docs/specs/archived/web.md</code>）。CLI の各ビューか <code>saniwalens-gui</code> を使ってください。</td>
 </tr>
 <tr>
 <th scope="row"><code>saniwalens cleanup</code></th scope="row">

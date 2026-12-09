@@ -91,11 +91,10 @@ Commands:
   optimize   Act on the findings: opens an advisor session pre-loaded with the full analysis, which investigates each problem and proposes concrete config fixes (interactively under Claude Code, headless under opencode)
   tui        Step-by-step guide to the typical patterns (doctor / waste / failures). Needs an interactive terminal; without one it refuses instead of hanging
   cleanup    List or prune the `--apply` handoff&#x27;s saved plans and backups. Needs no store: it only reads (and, with `--keep`, deletes) under $XDG_STATE_HOME/saniwalens/plans/ and .../backups/
-  config     Read or rewrite the tool&#x27;s own config file (`config.toml`): with no `--set` it prints the file, with `--set` it validates and persists through the same path the web `POST /api/config` uses. See `docs/specs/cli.md`
+  config     Read or rewrite the tool&#x27;s own config file (`config.toml`): with no `--set` it prints the file, with `--set` it validates and persists through the shared `config_file::apply_config_update`. See `docs/specs/cli.md`
   export     Export a shareable redacted bundle of the analyzed store: the snapshot&#x27;s views scrubbed with the snapshot&#x27;s policy. See `docs/specs/cli.md`
-  web        Interactive local Web dashboard (visual health check, overhead, and catalog x usage explorer). Binds strictly to 127.0.0.1. End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`)
-  apply      Apply reviewed briefing items non-interactively: the scriptable counterpart to the `tui` guide and the web `POST /api/optimize/apply` endpoint, running its very same transaction. Items arrive as JSON (an argument, or stdin when omitted). Without `--yes` this only validates and writes nothing; with `--yes` it writes through a backup generation `rollback` restores. See `docs/specs/cli.md`
-  rollback   Restore a backup generation `apply --yes` left behind: the scriptable counterpart to the web `POST /api/optimize/rollback` endpoint, running its very same transaction. Without `--yes` this only lists what the generation would restore. See `docs/specs/cli.md`
+  apply      Apply reviewed briefing items non-interactively: the scriptable counterpart to the `tui` guide, running the shared `optimize_transact` transaction the native GUI reuses. Items arrive as JSON (an argument, or stdin when omitted). Without `--yes` this only validates and writes nothing; with `--yes` it writes through a backup generation `rollback` restores. See `docs/specs/cli.md`
+  rollback   Restore a backup generation `apply --yes` left behind: the scriptable counterpart to the GUI restore, running the shared `optimize_transact` transaction. Without `--yes` this only lists what the generation would restore. See `docs/specs/cli.md`
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -392,7 +391,7 @@ Options:
     </figure>
     <figure>
       <figcaption id="cli-17"><code>saniwalens config --help</code></figcaption>
-      <pre role="region" aria-labelledby="cli-17" tabindex="0"><code>Read or rewrite the tool&#x27;s own config file (`config.toml`): with no `--set` it prints the file, with `--set` it validates and persists through the same path the web `POST /api/config` uses. See `docs/specs/cli.md`
+      <pre role="region" aria-labelledby="cli-17" tabindex="0"><code>Read or rewrite the tool&#x27;s own config file (`config.toml`): with no `--set` it prints the file, with `--set` it validates and persists through the shared `config_file::apply_config_update`. See `docs/specs/cli.md`
 
 Usage: saniwalens config [OPTIONS]
 
@@ -419,24 +418,8 @@ Options:
   -h, --help                 Print help</code></pre>
     </figure>
     <figure>
-      <figcaption id="cli-19"><code>saniwalens web --help</code></figcaption>
-      <pre role="region" aria-labelledby="cli-19" tabindex="0"><code>Interactive local Web dashboard (visual health check, overhead, and catalog x usage explorer). Binds strictly to 127.0.0.1. End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`)
-
-Usage: saniwalens web [OPTIONS]
-
-Options:
-      --harness &lt;HARNESS&gt;    Which agent harness to analyze: claude (default) | opencode | kilocode. Global so every command resolves its store and input roots through it. See `docs/specs/harness.md`
-      --port &lt;PORT&gt;          Loopback port to bind on 127.0.0.1 (0 picks an OS-assigned ephemeral port) [default: 0]
-      --no-open              Print the authenticated launch URL on stderr without launching a browser
-      --profile &lt;PROFILE&gt;    Named preset from the config file to run under. Global so every command resolves through it; an explicit --harness or --db still wins over whatever the profile sets. See `docs/specs/cli.md`
-      --frozen               Skip startup refresh, open the existing store read-only, and reject mutating endpoints
-      --language &lt;LANGUAGE&gt;  Advisor output language: en (the default) | ja. Global so every command resolves it through the same flag-beats-file order; only `optimize` renders it into a prompt today. See `docs/specs/cli.md`
-      --db &lt;DB&gt;              Store path (default: $XDG_STATE_HOME/saniwalens/saniwalens.db)
-  -h, --help                 Print help</code></pre>
-    </figure>
-    <figure>
-      <figcaption id="cli-20"><code>saniwalens apply --help</code></figcaption>
-      <pre role="region" aria-labelledby="cli-20" tabindex="0"><code>Apply reviewed briefing items non-interactively: the scriptable counterpart to the `tui` guide and the web `POST /api/optimize/apply` endpoint, running its very same transaction. Items arrive as JSON (an argument, or stdin when omitted). Without `--yes` this only validates and writes nothing; with `--yes` it writes through a backup generation `rollback` restores. See `docs/specs/cli.md`
+      <figcaption id="cli-19"><code>saniwalens apply --help</code></figcaption>
+      <pre role="region" aria-labelledby="cli-19" tabindex="0"><code>Apply reviewed briefing items non-interactively: the scriptable counterpart to the `tui` guide, running the shared `optimize_transact` transaction the native GUI reuses. Items arrive as JSON (an argument, or stdin when omitted). Without `--yes` this only validates and writes nothing; with `--yes` it writes through a backup generation `rollback` restores. See `docs/specs/cli.md`
 
 Usage: saniwalens apply [OPTIONS] [ITEMS]
 
@@ -453,8 +436,8 @@ Options:
   -h, --help                 Print help</code></pre>
     </figure>
     <figure>
-      <figcaption id="cli-21"><code>saniwalens rollback --help</code></figcaption>
-      <pre role="region" aria-labelledby="cli-21" tabindex="0"><code>Restore a backup generation `apply --yes` left behind: the scriptable counterpart to the web `POST /api/optimize/rollback` endpoint, running its very same transaction. Without `--yes` this only lists what the generation would restore. See `docs/specs/cli.md`
+      <figcaption id="cli-20"><code>saniwalens rollback --help</code></figcaption>
+      <pre role="region" aria-labelledby="cli-20" tabindex="0"><code>Restore a backup generation `apply --yes` left behind: the scriptable counterpart to the GUI restore, running the shared `optimize_transact` transaction. Without `--yes` this only lists what the generation would restore. See `docs/specs/cli.md`
 
 Usage: saniwalens rollback [OPTIONS] --generation &lt;GENERATION&gt;
 

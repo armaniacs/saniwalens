@@ -10,16 +10,20 @@
 
 ## [Unreleased]
 
-### Deprecated
+### Removed
 
-- Web UI（`saniwalens web`）の廃止予定を宣言する。新機能の追加は行わず、
-  致命的な不具合の修正のみとする。以降の開発は CLI とネイティブ GUI
-  （`saniwalens-gui`）に集約する。詳細は
+- Web UI（`saniwalens web`）を撤去する（PBI 17、廃止ラウンド終末）。
+  `web` サブコマンド・`src/web/` 全体と Web 資産・Web 由来 e2e と
+  `web-check`・`just` の web/e2e 系レシピ・Playwright CI ワークフローを
+  削除し、`docs/specs/web.md` は `docs/specs/archived/web.md` へ移動する。
+  以降の開発は CLI とネイティブ GUI（`saniwalens-gui`）に集約する。
+  両者が使う共有部（apply/rollback トランザクション・window/query 解析・
+  config 読込・SQL 上限）は `cli/`・`store` へ移設し存続する。詳細は
   `docs/specs/2026-12-05-web-removal-design.md` を参照。
 
 ### Added
 
-- Tauri ネイティブ GUI（`saniwalens-gui`）: `saniwalens web` と同じストア・
+- Tauri ネイティブ GUI（`saniwalens-gui`）: CLI と同じストア・
   同じ型付きペイロードを読むデスクトップアプリ。doctor / waste / inventory /
   usage の 4 ビュー、進捗イベント付きの analyze、en/ja 切り替えを、ソケットを
   開かないネイティブウィンドウで提供する。バックエンドはライブラリの薄い IPC
@@ -33,8 +37,7 @@
 - `optimize --apply` の監査証跡：適用判断（`y`/`n`/`q`）を1行1JSONで
   `apply-audit.jsonl` に追記する（backup-first 順序を保持、`cleanup` の削除
   対象外）。適用後は増分再 analyze＋trend 差分の検証サマリを表示し、検証
-  失敗でも適用は維持する。Web の apply も同行を最善努力で追記する
-  （レスポンス形状不変）。
+  失敗でも適用は維持する。
 - `export` バンドルの安定契約（`meta.version: 1`）：フィールド一覧と
   redact 方針を `docs/specs/cli.md`・`storage.md` に固定し、破壊的変更は
   version bump、未知フィールド無視の前方互換と新版拒否を実装する。

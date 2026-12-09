@@ -84,9 +84,6 @@ flowchart LR
     db --&gt;|views / sql| out[&quot;CLI tables / Markdown&quot;]
 
 
-    db --&gt;|views / typed payloads| web[&quot;web GUI (saniwalens web)&quot;]
-
-
     db --&gt;|views / typed payloads| gui[&quot;desktop GUI (saniwalens-gui)&quot;]
 
 
@@ -97,10 +94,9 @@ flowchart LR
 <ul>
 <li>**<code>analyze</code>** reads both inputs and writes the normalized store. The verb is <code>analyze</code> (not <code>build</code>): the command *analyzes* raw input into facts, it does not build an artifact.</li>
 <li><strong>The read commands</strong> ― the curated views and the arbitrary-query <code>sql</code> ― query the store and render. See <code>cli.md</code>.</li>
-<li>**The Web GUI (<code>saniwalens web</code>)** serves a local browser dashboard (<code>127.0.0.1</code>) over the same store via shared typed view payloads (<code>web.md</code>).</li>
 <li>**The desktop GUI (<code>saniwalens-gui</code>)** is the same lens as a native Tauri window: a thin IPC layer over the same typed view payloads, no socket at all (<code>gui.md</code>).</li>
 </ul>
-<p>The stages are decoupled *only* by the store. The read commands&#x27; <strong>rendering</strong> never reads raw input; <code>analyze</code> never renders. But the stages <strong>compose</strong>: a view (and <code>saniwalens web</code> at startup) runs the incremental <code>analyze</code> stage first by default (<code>cli.md</code> <code>--frozen</code>), the way <code>optimize</code> always has ― otherwise the store silently goes stale and the user cannot notice. Composition is stage-before-stage, not a leak: the view&#x27;s queries and the Web GUI&#x27;s per-request queries still see only the store. Consumers read the same store. Two analytical consumers were anticipated from the start, and shape what <code>analyze</code> must capture:</p>
+<p>The stages are decoupled *only* by the store. The read commands&#x27; <strong>rendering</strong> never reads raw input; <code>analyze</code> never renders. But the stages <strong>compose</strong>: a view runs the incremental <code>analyze</code> stage first by default (<code>cli.md</code> <code>--frozen</code>), the way <code>optimize</code> always has ― otherwise the store silently goes stale and the user cannot notice. Composition is stage-before-stage, not a leak: the view&#x27;s queries still see only the store. Consumers read the same store. Two analytical consumers were anticipated from the start, and shape what <code>analyze</code> must capture:</p>
 <ul>
 <li><strong>Optimization proposals</strong> ― turning the findings into concrete advice. This is realized by <code>optimize</code> (<code>cli.md</code>): it composes the headline findings with a prescribed advisor prompt and hands them to the harness&#x27;s advisor session. The prompt composition is a pure transform (<code>core::optimize</code>); only the process launch is I/O. It reads aggregates; it needs nothing the store does not already hold.</li>
 <li><strong>Skill extraction</strong> ― clustering recurring user prompts into candidate new skills (the &quot;synthesize a new surface&quot; goal, distinct from pruning existing ones). The store keeps only the pointer (<code>events.prompt</code> → <code>(source_path, source_line)</code>; <code>storage.md</code>); the <code>prompts</code> view re-reads the text at report time, masks variable spans (quoted strings, paths, numbers) into a reusable template (<code>core::prompt</code>), and lists templates repeated at least three times as candidates with a count, an exemplar, and their sources. Rotated or missing transcripts count as pruned, never as errors. Reworded asks that no masking unifies stay unclustered ― that recall limit is documented, not papered over. Proposals are presented only, never advised.</li>
@@ -146,13 +142,7 @@ flowchart TD
     S --&gt; R[&quot;report (store → CLI presentation &amp; typed payloads)&quot;]
 
 
-    S --&gt; W[&quot;web (stateless ReadOnly store + tiny_http adapter)&quot;]
-
-
     S --&gt; G[&quot;gui backend (thin Tauri IPC adapter)&quot;]
-
-
-    R -.-&gt;|shared typed payloads| W
 
 
     R -.-&gt;|shared typed payloads| G
@@ -186,11 +176,6 @@ flowchart TD
 <td>Raw input shapes; SQL beyond the store&#x27;s API.</td>
 </tr>
 <tr>
-<th scope="row"><strong>web</strong></th scope="row">
-<td>Local loopback HTTP dashboard (<code>src/web/</code>, <code>docs/specs/web.md</code>): HTTP-library-isolated router, auth, query parsing, typed API handlers reusing the views&#x27; shared payloads, embedded zero-build assets, and a thin <code>tiny_http</code> adapter. Opens <code>Store</code> statelessly per request (<code>OpenMode::ReadOnly</code>).</td>
-<td>Raw input shapes; SQL beyond the store&#x27;s API; HTTP crate types outside <code>src/web/server.rs</code>.</td>
-</tr>
-<tr>
 <th scope="row"><strong>gui</strong></th scope="row">
 <td>Native Tauri window (<code>gui/src-tauri/</code>, <code>docs/specs/gui.md</code>): a thin IPC translation layer calling the same views&#x27; shared payloads and the <code>Harness::analyze</code> seam, with all blocking work off the UI thread. Owns no transport of its own beyond Tauri IPC.</td>
 <td>Raw input shapes; SQL beyond the store&#x27;s API; any metric computation (it never re-derives what a payload builder already returns).</td>
@@ -198,20 +183,13 @@ flowchart TD
 </tbody></table></div>
 <p>The report layer is laid out as:</p>
 <ul>
-<li><code>cli/mod.rs</code>: the shell, dispatch and the public CLI API (<code>Command::Web</code> delegates in one arm to <code>crate::web::run_web</code> so the shell stays within its line budget).</li>
-<li><code>cli/views/</code>: one file per view. <code>cli/views/guide.rs</code> (the interactive entry), and the eleven report views ― <code>cli/views/doctor.rs</code>, <code>cli/views/overhead.rs</code>, <code>cli/views/waste.rs</code>, <code>cli/views/inventory.rs</code>, <code>cli/views/failures.rs</code>, <code>cli/views/stuck.rs</code>, <code>cli/views/trend.rs</code>, <code>cli/views/usage.rs</code>, <code>cli/views/models.rs</code>, <code>cli/views/sessions.rs</code>, and <code>cli/views/prompts.rs</code> ― each owning the typed <code>Serialize</code> payload shared by CLI <code>--format json</code> and <code>saniwalens web</code>.</li>
+<li><code>cli/mod.rs</code>: the shell, dispatch and the public CLI API (kept within its line budget by the view-landing rule below).</li>
+<li><code>cli/views/</code>: one file per view. <code>cli/views/guide.rs</code> (the interactive entry), and the eleven report views ― <code>cli/views/doctor.rs</code>, <code>cli/views/overhead.rs</code>, <code>cli/views/waste.rs</code>, <code>cli/views/inventory.rs</code>, <code>cli/views/failures.rs</code>, <code>cli/views/stuck.rs</code>, <code>cli/views/trend.rs</code>, <code>cli/views/usage.rs</code>, <code>cli/views/models.rs</code>, <code>cli/views/sessions.rs</code>, and <code>cli/views/prompts.rs</code> ― each owning the typed <code>Serialize</code> payload shared by CLI <code>--format json</code> and the GUI <code>get_view</code> IPC.</li>
 <li><code>cli/window.rs</code>: the windowed flag surface every view shares: the period flags declared once as clap arg groups, the <code>--format</code> values each view accepts, the shared <code>WindowMeta</code> payload struct, and the windowed session-open dispatch the report arms resolve through (<code>open</code> for views without <code>--scope</code>, <code>open_scoped</code> for scoped ones, <code>open_scoped_table_json</code> for doctor&#x27;s narrower <code>--format</code>, <code>open_pair</code> for trend).</li>
 <li><code>cli/headless.rs</code>: the headless advisor run (the logged pipe and the one guard owning the child and the heartbeat for the run&#x27;s lifetime).</li>
 <li><code>cli/report.rs</code>: format, renderer, framing.</li>
 </ul>
-<p>The web layer (<code>src/web/</code>, <code>docs/specs/web.md</code>) keeps HTTP-crate types isolated behind <code>RawRequest</code> / <code>RawResponse</code> and never holds an open <code>Store</code> (which wraps <code>!Sync</code> <code>rusqlite::Connection</code>):</p>
-<ul>
-<li><code>src/web/mod.rs</code>: <code>WebState</code>, <code>WebStateConfig</code>, and transport-independent routing (<code>handle_request</code>).</li>
-<li><code>src/web/http.rs</code>, <code>src/web/auth.rs</code>, <code>src/web/query.rs</code>: <code>Method</code>, <code>RawRequest</code>/<code>RawResponse</code>, <code>WebError</code>, security headers, 256-bit <code>SessionToken</code> + one-time exchange + <code>Host</code>/<code>Origin</code> guards, and percent-decoded query parsing.</li>
-<li><code>src/web/api.rs</code>: <code>/api/auth/exchange</code>, <code>/api/meta</code>, all eleven <code>/api/views/*</code> handlers, <code>GET /api/sql/schema</code>, and read-only <code>POST /api/sql</code>, each opening <code>Store</code> with <code>OpenMode::ReadOnly</code> per request and reusing the typed payloads in <code>src/cli/views/</code>.</li>
-<li><code>src/web/assets.rs</code> and <code>src/web/assets/</code>: embedded zero-build ES modules (<code>index.html</code>, <code>styles.css</code>, <code>app.js</code>, <code>api.js</code>, <code>i18n.js</code>, <code>charts.js</code>, <code>charts_extra.js</code>, <code>views.js</code>, <code>views_extra.js</code>, <code>export.js</code>) and inline SVG dashboard (<code>include_str!</code>), plus opt-in <code>SANIWALENS_WEB_DEV_DIR</code>.</li>
-<li><code>src/web/server.rs</code>: the thin <code>tiny_http</code> adapter, bounded worker pool, <code>ServerHandle</code>, and <code>run_web</code> entrypoint (<code>tiny_http</code> stays strictly confined here).</li>
-</ul>
+<p>The web layer is retired (PBI 17): <code>src/web/</code>, the <code>saniwalens web</code> subcommand, the browser e2e suite, and the Playwright CI workflow are deleted; <code>docs/specs/web.md</code> is archived at <code>docs/specs/archived/web.md</code>. The shared kernels the CLI and the native GUI both serve survived the removal under new homes: the apply/rollback transaction plus the write-boundary roots in <code>cli/optimize_transact.rs</code>, the typed window/query parsing in <code>cli/query.rs</code>, the config loader in <code>cli/config.rs</code>, and the read-only SQL bounds in <code>src/store/mod.rs</code>.</p>
 <h3>The view-landing rule (per PR)</h3>
 <p>A PR that adds a <code>Command</code> variant (a new view) lands the view as one file under <code>src/cli/views/</code>, so views never re-grow a shared file:</p>
 <ul>

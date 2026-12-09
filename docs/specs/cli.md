@@ -1,7 +1,7 @@
 # CLI Specification
 
 The CLI is the user's surface onto the stages (`architecture.md`): `analyze`
-populates the store, the **views**, `sql`, and `web` read it, and `optimize`
+populates the store, the **views** and `sql` read it, and `optimize`
 hands the findings to the harness's advisor session. This spec defines the
 command contract and the reporting model; exact flag spellings live with the
 implementation and stay in sync via `.claude/rules/spec-sync.md`.
@@ -190,10 +190,10 @@ Every command has a human form and a machine form, strictly separated.
 - **`doctor`, `overhead`, `waste`, and `inventory`** likewise serialize from
   typed payload structs (`cli/views/doctor.rs`, `cli/views/overhead.rs`,
   `cli/views/waste.rs`, `cli/views/inventory.rs`, with shared `WindowMeta` in
-  `cli/window.rs`) so CLI `--format json` and `saniwalens web`'s `/api/views/*`
-  endpoints share a single source (`web.md`). `waste`'s `cli_json` omits
-  `unresolved_rules` (CLI prints those on stderr) while `/api/views/waste`
-  exposes them in JSON.
+  `cli/window.rs`) so CLI `--format json` and the GUI `get_view` IPC share
+  a single source (`cli/views/*`; the retired `web.md` is archived). `waste`'s
+  `cli_json` omits `unresolved_rules` (CLI prints those on stderr) while the
+  full payload exposes them in JSON.
 
 `doctor`'s `--format` vocabulary is `table | json` only: `markdown` (and the
 `md` shorthand the other views accept) is refused at the flag stage
@@ -282,9 +282,8 @@ the variable is test-only, unsupported, and must never be set by users.
 
 The windowed report views take `--since` / `--until` / `--last`, so "what did
 the agent cost last week" is a flag, not a `sql` query. `analyze`, `sql`,
-`optimize`, `tui`, `cleanup`, and `web` take none (`WHOLE_HISTORY` in
-`tests/cli_help_golden.rs`); `web` selects time windows interactively per API
-request in the browser instead of fixing one on argv. Which commands are
+`optimize`, `tui`, and `cleanup` take none (`WHOLE_HISTORY` in
+`tests/cli_help_golden.rs`). Which commands are
 windowed is derived from the subcommand tree (a command carrying `--last`),
 never a hand-maintained list; `tests/cli_help_golden.rs` pins that partition
 beside the `--help` captures.
@@ -486,40 +485,6 @@ slice off as complete; the JSON payload keeps its bare-array shape. The SQL
 text itself (argument or stdin) is unbounded ― it is user-supplied input, not
 an amplification: only fetched rows balloon memory, and those are capped.
 
-## `web` ― interactive local dashboard
-
-> End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (`saniwalens-gui`). See `docs/specs/2026-12-05-web-removal-design.md`.
-
-```
-saniwalens web [--port <PORT>] [--no-open] [--frozen] [--db <path>]
-```
-
-Launches a local loopback-only HTTP server (`127.0.0.1:<port>`, default `0` for
-an OS-assigned ephemeral port) serving the embedded zero-build Web dashboard and
-typed JSON endpoints over the SQLite store. Full HTTP, security, API, and UI
-contracts live in `web.md` (`src/web/`).
-
-- **Global flags & language.** `--harness`, `--profile`, and `--language`
-  resolve through the same precedence chain as every other command; resolved
-  `language` (`en` | `ja`, via flag, `config.toml`, or OS locale) drives the Web
-  GUI's initial UI language, with live `EN / JA` toggling in the browser.
-- **Freshness & `--frozen`.** Startup opens the store through
-  `Session::open_read` ― running incremental `analyze` first unless `--frozen`
-  is set ― then drops the `Session` so each HTTP handler opens
-  `OpenMode::ReadOnly` independently. Under `--frozen`, an absent store fails
-  immediately with a non-zero exit before any listener binds.
-- **Explicit `--db`.** Locks the server to that single database file and disables
-  live harness switching (`harness_switchable: false`; requests naming another
-  harness fail with `409 Conflict`).
-- **Whole-history CLI.** `web` takes no `--last` / `--since` / `--until` flags
-  (`WHOLE_HISTORY` in `tests/cli_help_golden.rs`); time windows are chosen
-  interactively per API request.
-- **Browser launch & shutdown.** Prints the authenticated launch URL carrying a
-  single-use `#exchange=<hex>` fragment on stderr and opens the OS default
-  browser unless `--no-open` is passed (a browser-launch failure is non-fatal).
-  Installs `SIGINT` / `SIGTERM` handling before printing the URL so the server
-  exits cleanly with status 0.
-
 ## `optimize` ― act on the findings with an advisor session
 
 ```
@@ -540,10 +505,9 @@ launches the harness's agent seeded with it:
 
 The private log lives for the whole run. A failure keeps it and names it in the
 error; a success removes it (the raw stream may echo secrets) unless
-`SANIWALENS_KEEP_RUN_LOG=1` — a CLI opt-in only: the web plan flow keeps the
-log as a per-run parameter (it must read the log to extract the plan) and
-deletes it itself the moment the plan file carries the content, so the server
-process never rewrites its environment. Ingestion is bounded: a stream line or
+`SANIWALENS_KEEP_RUN_LOG=1` — a CLI-only opt-in: the retired web plan flow
+kept the log as a per-run parameter and deleted it itself the moment the
+plan file carried the content. Ingestion is bounded: a stream line or
 a whole run's output past the run budget (`RUN_OUTPUT_BUDGET`, derived from
 `PLAN_MAX_BYTES`) ends the run in a typed over-budget failure — never a
 timeout — and the log stops with it. The child and heartbeat thread are torn
@@ -570,20 +534,20 @@ raw-input pointers name the harness whose rows the briefing renders.
 **Language.** `--language en|ja` (and the `language` config key, with the
 locale fallback beneath) switches the user-facing language for the `optimize`
 advisor prompt, the `guide` TUI dialog, the `doctor` text form, and the initial
-Web GUI (`web.md`); other CLI report tables stay English. The advisor instruction is one sentence from a
+native GUI language (`gui.md`); other CLI report tables stay English. The advisor instruction is one sentence from a
 single source (`AdvisorLanguage::instruction_sentence` in `core::optimize`,
 carried on `HarnessCopy`); the briefing, headless, and apply instructions and
 the launch pointer all route through `instructions_for`, so every
 advisor-facing prompt carries it. Unset means English with no sentence,
 byte-identical to before. The guided entry passes its `--language` preset (or
-the file default) to the inline run, and `saniwalens web` passes the resolved
-language and source via `/api/meta`. Fixed protocol tokens are never translated:
+the file default) to the inline run, and the native GUI resolves the same
+language and source for its window. Fixed protocol tokens are never translated:
 the `y`/`n`/`q` choice lines, the display-recovery line, and the headless
 proposal-only status line, so the `y`/`n`/`q` parse contract is
 language-independent. `optimize --verbose` names the deciding layer on stderr
 (`language: <en|ja> (decided by flag|config|locale|default)`), so prompt bytes
 are identical with or without the flag. The browser GUI keeps its own JS
-dictionary (`src/web/assets/i18n.js`): the Rust CLI catalog and the JS
+dictionary (`gui/dist/app.js`): the Rust CLI catalog and the JS
 dictionary share no source across runtimes (each layer owns its wording), so
 doctor's CLI `DoctorText` and the GUI dictionary are documented as separate —
 this PBI covers doctor's CLI text form only.
@@ -788,10 +752,10 @@ secret-bearing files. Tightening it is a review call.
 ## `config` ― read and rewrite the tool's own config file
 
 `saniwalens config` reads `config.toml` (no flags) or rewrites it (`--set`),
-for scripts and for surfaces the browser-based web editor cannot serve
-(`cli/config.rs`). It needs no store and opens none. `--format` is the shared
-`table | markdown | json`; the JSON machine contract is the web
-`GET /api/config` response struct serialized, so the CLI and the endpoint
+for scripts and for surfaces the retired browser-based web editor could not
+serve (`cli/config.rs`). It needs no store and opens none. `--format` is the
+shared `table | markdown | json`; the JSON machine contract is the shared
+`ConfigResponse` struct serialized, so the CLI and the GUI
 carry the same keys (`exists`, `path`, `default_harness`, `language`,
 `profiles`, `resolved_default_harness`, `resolved_language`,
 `language_source`).
@@ -802,11 +766,11 @@ carry the same keys (`exists`, `path`, `default_harness`, `language`,
 - **Write** (`--set KEY=VALUE`, repeatable): keys are `default_harness`,
   `language`, or `profile.<name>` (each a harness). Every value is validated
   before anything is written, through the one path
-  (`config_file::apply_config_update`) the web `POST /api/config` uses — the
-  refusal wording is shared, never paraphrased — and the write is the same
+  (`config_file::apply_config_update`) — the
+  refusal wording is shared with the GUI, never paraphrased — and the write is the same
   byte-preserving line upsert, so comments, unknown keys, line endings, and
   file permissions keep their contract. After a write the command prints the
-  resulting config, like the endpoint returns it.
+  resulting config, like the GUI `get_config` returns it.
 - **Order.** Values validate before the file is located (a typo fails on its
   own, identical to the endpoint's invalid-before-unavailable order); an
   untouched `--set`-less run writes nothing.
@@ -827,7 +791,7 @@ bundle.
   `meta.version` (integer; `EXPORT_CONTRACT_VERSION` in `cli/export.rs` is the
   single source). `meta` carries exactly `version`, `harness`, `views`, and
   `redacted` (extra keys may be added later); `views` carries exactly the five
-  payloads above, each assembled through its web-endpoint builder. Consumers
+  payloads above, each assembled through its shared view builder. Consumers
   (the AI advisor, external tools) must ignore fields they do not know, so an
   additive change keeps old readers working. A breaking change — renaming or
   removing a contracted field, changing a type — bumps `meta.version` instead,
@@ -836,8 +800,8 @@ bundle.
   it fails on a renamed or removed field, and it requires this paragraph to
   name the current version, so a bump without a spec update fails like a
   missing test.
-- **Same builders.** Every view is assembled through the builder the web
-  endpoint serves (`cli/views/*`), whole-history and whole-store — never a
+- **Same builders.** Every view is assembled through the shared builder
+  (`cli/views/*`), whole-history and whole-store — never a
   second query path paraphrasing the first. The desktop GUI's
   `save_export_bundle` IPC writes the same builder's value (`gui.md`), so the
   CLI and the GUI cannot fork a second derivation.
@@ -859,23 +823,23 @@ bundle.
 `saniwalens apply` and `saniwalens rollback` (`cli/briefing.rs`) are the
 non-interactive, scriptable route to the briefing/guide edit workflow the
 `tui` guide walks through as a dialog, the native GUI serves as the cleanup
-screen's per-generation Restore (`rollback_optimize` IPC, `gui.md`), and the
-web optimize workflow serves as `POST /api/optimize/apply` (plus `dry_run`;
-its `POST /api/optimize/rollback` restore route retired with PBI 16)
-(`web.md`). Items arrive as JSON through an argument
+screen's per-generation Restore (`rollback_optimize` IPC, `gui.md`); the
+retired web optimize workflow served the same transaction as
+`POST /api/optimize/apply` (plus `dry_run`; its `POST /api/optimize/rollback`
+restore route retired with PBI 16, the whole dashboard with PBI 17). Items
+arrive as JSON through an argument
 or, when omitted, stdin (the `sql` contract), so a generated batch pipes
 straight in. Both commands take no period flags (`WHOLE_HISTORY` in
 `tests/cli_help_golden.rs`); both open the store read-only and never
 auto-refresh, so a mutation can never smuggle an ingest into a write.
 
 - **Same transaction.** `apply` runs `dry_run_apply` / `apply_selected` and
-  `rollback` runs `rollback_generation` (`web::optimize_transact`) over the
-  same allowlist roots the endpoints build (`global_root_for` plus the
+  `rollback` runs `rollback_generation` (`cli/optimize_transact.rs`) over the
+  same allowlist roots the GUI builds (`global_root_for` plus the
   store's session roots through `adopt_project_roots`) — never a second
-  spelling of the checks. Refusal wording is the endpoints' verbatim (see
-  `map_apply_error` / `map_rollback_error`), and success JSON mirrors the
-  endpoint bodies (`dry_run` / `would_apply`, `applied` + `generation`,
-  `restored` + `generation`); `tests/cli_briefing_edit.rs` pins both arms
+  spelling of the checks. Refusal wording is shared verbatim with the GUI,
+  and success JSON carries `dry_run` / `would_apply`, `applied` + `generation`,
+  `restored` + `generation`; `tests/cli_briefing_edit.rs` pins both arms
   end to end on synthetic fixtures.
 - **Safe by default.** Without `--yes` nothing is written: `apply` only
   validates (the shared dry run, so a refusal can never surface only in
@@ -883,8 +847,7 @@ auto-refresh, so a mutation can never smuggle an ingest into a write.
   through the shared manifest parser). With `--yes`, `apply` writes through
   a fresh backup generation first — printed on success, restorable with
   `rollback --yes --generation <dir>` — and `rollback` refuses drifted
-  files unless `--confirm-external` says to restore over them, like the
-  endpoint's confirm flag.
+  files unless `--confirm-external` says to restore over them.
 - **Audit trail and verification.** A `--yes` apply appends one `y` audit
   line per applied path to `$XDG_STATE_HOME/saniwalens/apply-audit.jsonl`
   (`core::audit` shapes the entry — timestamp, plan id/hash over the raw
@@ -893,11 +856,9 @@ auto-refresh, so a mutation can never smuggle an ingest into a write.
   prunes it), then runs the incremental re-analyze and prints the
   findings-delta summary. A dry run logs nothing. Any verification failure
   (no pre-apply snapshot, a failed re-analyze) prints its reason and keeps
-  the apply: verification never fails the command. The web `POST
-  /api/optimize/apply` appends the same lines (best-effort, stderr-only on
-  failure) without changing its response shape. A path that is not a directory is refused before
-  the boundary check, and a generation outside the backups root is refused
-  like the endpoint's `403`, both without touching a target.
+  the apply: verification never fails the command. A path that is not a directory is refused before
+  the boundary check, and a generation outside the backups root is refused,
+  both without touching a target.
 - **Role split.** The `tui` guide stays the interactive route (it explains
   each step and asks before writing); these two are its scriptable
   counterpart for runs no dialog can attend. `optimize --apply` is a

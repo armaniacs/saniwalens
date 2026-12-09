@@ -223,7 +223,7 @@ flowchart LR
 </tbody></table></div>
 <p>A missing store is a **clean empty state, not the web&#x27;s <code>store_not_found</code> error**: the web answers 404 because its config-<code>db</code> rule guards against read-write store materialization, while the GUI is read-only and has nothing to materialize. <code>get_meta</code> / <code>get_view</code> therefore answer with the web handlers&#x27; <code>store_exists: false</code> payloads and the window guides to Analyze instead of surfacing an error (Task 2, 2026-12-04).</p>
 <h3>IPC API (SQL panel)</h3>
-<p>The SQL panel issues read-only queries through the same bounds the CLI shares (<code>DEFAULT_SQL_LIMIT</code>, <code>MAX_SQL_LIMIT</code>, <code>SQL_QUERY_TIMEOUT</code> in <code>src/web/api.rs</code>, which are <code>pub</code> and shared with the GUI). Writes are rejected with the same message path as the CLI.</p>
+<p>The SQL panel issues read-only queries through the same bounds the CLI shares (<code>DEFAULT_SQL_LIMIT</code>, <code>MAX_SQL_LIMIT</code>, <code>SQL_QUERY_TIMEOUT</code> in <code>src/store/mod.rs</code>, which are <code>pub</code> and shared with the GUI). Writes are rejected with the same message path as the CLI.</p>
 <h3>IPC API (config editor, PBI 15)</h3>
 <div class="table-scroll" role="region" tabindex="0">
 <table><thead><tr>

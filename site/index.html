@@ -86,7 +86,7 @@ nix profile install github:armaniacs/saniwalens  # put it on PATH (append /vX.Y.
 <p>On Windows, download the <code>-pc-windows-msvc</code> archive for your architecture from the GitHub Release, or build from source. For building from source and the dev tasks, see <a href="CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>
 <h2>Start with the GUI</h2>
 <p><img src="./assets/gui-doctor.png" alt="saniwalens-gui doctor view"></p>
-<p><code>saniwalens-gui</code> is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads as <code>saniwalens web</code>, in a native window that opens no network socket.</p>
+<p><code>saniwalens-gui</code> is the easiest entry point. It reads the same store as the CLI and shows the same typed payloads, in a native window that opens no network socket.</p>
 <ol>
 <li>Download the archive for your OS from a <a href="https://github.com/armaniacs/saniwalens/releases">GitHub Release</a> and unzip it.</li>
 <li>First launch takes one extra step (binaries are unsigned): macOS 15+ uses System Settings → Privacy &amp; Security → Open Anyway (<code>xattr -dr com.apple.quarantine /Applications/saniwalens.app</code> if it says damaged); Windows uses SmartScreen → More info → Run anyway.</li>
@@ -134,7 +134,7 @@ saniwalens optimize --scope global
 <p>The store is a single per-user file, because the analysis spans every project rather than the directory you run from. The default is <code>${XDG_STATE_HOME:-~/.local/state}/saniwalens/saniwalens.db</code>; every command accepts <code>--db &lt;path&gt;</code> to override it (gitignore it if you keep it in a project).</p>
 <p>Read commands refresh the store before reporting, skipping unchanged transcripts, and print a freshness line on stderr. Pass <code>--frozen</code> to read the store as it is. Run <code>saniwalens analyze</code> yourself only to refresh without reading.</p>
 <h2>Desktop GUI</h2>
-<p>The same lens in a native window. <code>saniwalens-gui</code> is a Tauri desktop app that reads the same store and renders the same typed payloads as <code>saniwalens web</code> ― all ten read views (doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts) as tables, plus an inline-SVG chart on the trend tab (no chart library, no CDN, no build step), an Analyze button with progress events, a transcript-root picker (native folder dialog or drop a folder onto the drop zone; kept until cleared, re-Analyze applies it), and en/ja switching ― in a double-clickable app that opens no network socket at all. An optimize workflow rides the same rail: plan preview with an applicable / proposal-only split, inline confirm, apply with per-generation backups, and a cleanup screen for saved plans and backups (newest kept per area, explicit delete only). <strong>In development</strong>; its screens and options may change between releases.</p>
+<p>The same lens in a native window. <code>saniwalens-gui</code> is a Tauri desktop app that reads the same store and renders the same typed payloads ― all ten read views (doctor / waste / inventory / usage / failures / stuck / trend / models / sessions / prompts) as tables, plus an inline-SVG chart on the trend tab (no chart library, no CDN, no build step), an Analyze button with progress events, a transcript-root picker (native folder dialog or drop a folder onto the drop zone; kept until cleared, re-Analyze applies it), and en/ja switching ― in a double-clickable app that opens no network socket at all. An optimize workflow rides the same rail: plan preview with an applicable / proposal-only split, inline confirm, apply with per-generation backups, and a cleanup screen for saved plans and backups (newest kept per area, explicit delete only). <strong>In development</strong>; its screens and options may change between releases.</p>
 <p>The SQL Explorer panel runs read-only queries against the same store (<code>SELECT</code> only, with the same row window/ceiling/timeout bounds as <code>saniwalens sql</code>).</p>
 <p>A Config tab edits the tool&#x27;s own <code>config.toml</code> (default harness, display language, named profiles) through the same validated path as <code>saniwalens config --set</code>: invalid values are refused with the same wording, and saving preserves comments and unknown keys.</p>
 <p>An Export button writes the redacted shareable bundle to a file you pick in the native save dialog: the same value <code>saniwalens export --format json</code> prints, so the CLI and the window always share the same bundle.</p>
@@ -199,8 +199,8 @@ gh attestation verify saniwalens-gui-&lt;tag&gt;-aarch64-apple-darwin.app.zip --
 <td>Hand the findings to an advisor session to act on.</td>
 </tr>
 <tr>
-<th scope="row"><code>saniwalens web</code></th scope="row">
-<td>Local Web dashboard over the store: a visual health check, the overhead picture, and a catalog × usage explorer, bound to <code>127.0.0.1</code>. **End-of-life: no new features; critical fixes only. New work goes to the CLI and the native GUI (<code>saniwalens-gui</code>).**</td>
+<th scope="row">~~<code>saniwalens web</code>~~</th scope="row">
+<td><strong>Removed.</strong> The local Web dashboard is gone as of PBI 17 (the <code>web</code> subcommand, its assets, and its e2e suite are deleted; the design record lives in <code>docs/specs/archived/web.md</code>). Use the CLI views or <code>saniwalens-gui</code>.</td>
 </tr>
 <tr>
 <th scope="row"><code>saniwalens cleanup</code></th scope="row">
