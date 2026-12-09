@@ -310,3 +310,84 @@ fn doctor_rejects_an_unknown_language_with_the_valid_list() {
         "a failed invocation prints no report: {out:?}"
     );
 }
+
+#[test]
+fn doctor_markdown_refusal_is_identical_in_english_and_japanese() {
+    // PBI 2026-12-08-03 contract box: doctor's `--format` vocabulary stays
+    // `table | json` in every language — `markdown` is refused before the
+    // store opens, with the same bytes whether ja resolves or not.
+    let dir = scratch_dir("markdown-refusal");
+    let db = doctor_store(&dir);
+    let en = run(&dir, &db, &["doctor", "--format", "markdown", "--frozen"]);
+    let ja = run(
+        &dir,
+        &db,
+        &[
+            "--language",
+            "ja",
+            "doctor",
+            "--format",
+            "markdown",
+            "--frozen",
+        ],
+    );
+    for out in [&en, &ja] {
+        assert!(!out.status.success(), "markdown must fail: {out:?}");
+        assert!(
+            out.stdout.is_empty(),
+            "a refused format prints no report: {out:?}"
+        );
+    }
+    let en_err = String::from_utf8_lossy(&en.stderr).to_string();
+    let ja_err = String::from_utf8_lossy(&ja.stderr).to_string();
+    assert!(
+        en_err.contains("unknown --format 'markdown' (table|json)"),
+        "the refusal names the two accepted values: {en_err}"
+    );
+    assert_eq!(
+        ja_err, en_err,
+        "the refusal is language-independent: ja {ja_err:?} vs en {en_err:?}"
+    );
+}
+
+#[test]
+fn doctor_table_output_carries_no_ansi_codes_in_either_language() {
+    // PBI 2026-12-08-03 `NO_COLOR`/pipe box: the Style gate takes no
+    // language input, so ja text stays plain bytes under capture — pinned
+    // here with `NO_COLOR` set explicitly, in both languages.
+    let dir = scratch_dir("no-ansi");
+    let db = doctor_store(&dir);
+    for args in [
+        vec!["doctor", "--frozen"],
+        vec!["--language", "ja", "doctor", "--frozen"],
+    ] {
+        let out = run_with_env(
+            &dir,
+            &db,
+            &args,
+            &[("NO_COLOR", "1"), ("TERM", "xterm-256color")],
+            &[],
+        );
+        let text = stdout_text(&out);
+        assert!(
+            !text.contains('\x1b'),
+            "no ANSI escapes with NO_COLOR ({}): {text:?}",
+            args.join(" ")
+        );
+        // A pipe is not a TTY, so even without `NO_COLOR` the captured
+        // output stays plain bytes.
+        let out = run_with_env(
+            &dir,
+            &db,
+            &args,
+            &[("TERM", "xterm-256color")],
+            &["NO_COLOR"],
+        );
+        let text = stdout_text(&out);
+        assert!(
+            !text.contains('\x1b'),
+            "no ANSI escapes on a pipe ({}): {text:?}",
+            args.join(" ")
+        );
+    }
+}

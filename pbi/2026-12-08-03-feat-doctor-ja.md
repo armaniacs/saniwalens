@@ -32,11 +32,11 @@ Scenario: 英語既定は壊れない
 ```
 
 ## 受け入れ基準
-- [ ] 言語解決順 (`--language` > config `language` > locale > en) がdoctorにも適用される
-- [ ] ja時に見出し・説明・提案文が日本語化される (数値・キー・scope名は不変)
-- [ ] `--format markdown/json`でも契約破壊なし (jsonキーは言語非依存)
-- [ ] `NO_COLOR`/pipe時の既存振る舞いを維持
-- [ ] GUIのen/ja切替と文言の発生源が二重管理にならない
+- [x] 言語解決順 (`--language` > config `language` > locale > en) がdoctorにも適用される（`tests/doctor_language.rs`＋`session_env.rs`解決順テスト）
+- [x] ja時に見出し・説明・提案文が日本語化される (数値・キー・scope名は不変)（`--language ja`表示テスト＋`DoctorText`単体テスト）
+- [x] `--format markdown/json`でも契約破壊なし (jsonキーは言語非依存)（json日英バイト同一＋markdown拒否の日英同一テスト。語彙は`table | json`）
+- [x] `NO_COLOR`/pipe時の既存振る舞いを維持（両言語でANSI混入なしテスト。`Style`ゲートは言語入力を持たない）
+- [x] GUIのen/ja切替と文言の発生源が二重管理にならない（CLI側`DoctorText`カタログ、GUI辞書と非共有をコード・specで明記。GUI資産不変）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -87,8 +87,8 @@ grep -rn "language" docs/specs/cli.md | head -20
 - 実データ由来の文言をテストに入れない
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み
+- [x] 全BDDシナリオが自動テストとして実装されパスする (`tests/doctor_language.rs` 8件＋`doctor.rs`単体テスト)
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] コードレビュー完了（実装者セルフレビュー。第三者レビューは未実施）
+- [x] リファクタリング完了（グリーン後。追加はテスト2件のみで表示層集約を維持）
+- [x] ドキュメント更新済み（`docs/specs/cli.md`・`CHANGELOG.md`・本PBI・バックログ）
