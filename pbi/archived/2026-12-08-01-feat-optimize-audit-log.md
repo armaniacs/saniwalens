@@ -29,11 +29,11 @@ Scenario: 中断したら何も変えない
 ```
 
 ## 受け入れ基準
-- [ ] `y`適用ごとに監査エントリ (時刻・plan id/hash・対象パス・diff要約・advisor/harness・言語) が追記される
-- [ ] `n`スキップ/`q`中断が監査ログ上で区別できる
-- [ ] 適用終了時に再analyze+trend差分のサマリが出る (失敗時は理由表示で落とさない)
-- [ ] 既存のbackup/cleanup動作を壊さない
-- [ ] 実transcript・実configをテストに含めない (privacy制約)
+- [x] `y`適用ごとに監査エントリ (時刻・plan id/hash・対象パス・diff要約・advisor/harness・言語) が追記される
+- [x] `n`スキップ/`q`中断が監査ログ上で区別できる
+- [x] 適用終了時に再analyze+trend差分のサマリが出る (失敗時は理由表示で落とさない)
+- [x] 既存のbackup/cleanup動作を壊さない
+- [x] 実transcript・実configをテストに含めない (privacy制約)
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -86,8 +86,8 @@ grep -rn "backup\|--apply\|handoff" src/cli/ | head -20
 - 実transcriptの取り込み・コミット禁止 (session-data-privacy)
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み (`docs/specs/cli.md`等)
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み (`docs/specs/cli.md`等)
