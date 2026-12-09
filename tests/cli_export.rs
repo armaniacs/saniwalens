@@ -1,8 +1,8 @@
 //! The redacted export bundle, outside-in
 //! (`pbi/2026-12-05-11-feat-cli-export.md`).
 //!
-//! `saniwalens export` assembles the same typed view payloads the web
-//! snapshot embeds and scrubs them with the snapshot's redaction policy, so
+//! `saniwalens export` assembles the same typed view payloads the retired web
+//! snapshot embedded and scrubs them with the snapshot's redaction policy, so
 //! the bundle is shareable. Every fixture is synthetic (a scratch HOME the
 //! binary resolves its store from, plus a scratch store file); no harness
 //! binary is ever spawned.

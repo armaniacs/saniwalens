@@ -20,6 +20,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # Static GUI dictionary gates (PBI 17): the desktop GUI's ja literals
+      # stay CP932-encodable with a pinned per-family floor, and its en/ja
+      # dictionaries stay key-symmetric. Node stdlib only, seconds, no npm
+      # install — and committed gui/dist needs no build. Runs on every OS
+      # (the retired browser gate lived in the Playwright workflow instead).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test scripts/cp932-gui.test.mjs scripts/gui-parity.test.mjs
       # Nix covers macOS/Linux like local dev; Windows is not a Nix target,
       # so it uses the plain Rust toolchain instead (PBI 02).
       - uses: cachix/install-nix-action@v31

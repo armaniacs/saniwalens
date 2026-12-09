@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use saniwalens::adapter::harness::{AnalyzeStats, Harness};
+use saniwalens::cli::config::config_db_for_harness;
+use saniwalens::cli::optimize_transact::PendingWrite;
+use saniwalens::cli::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
 use saniwalens::cli::run_analyze_with_progress;
 use saniwalens::cli::views::doctor::{DoctorPayload, GlobalFindingsPayload, build_doctor_payload};
 use saniwalens::cli::views::failures::{
@@ -46,14 +49,15 @@ use saniwalens::session::{Session, guard_harness};
 use saniwalens::session_env::{
     EnvRoots, SessionEnv, env_roots, home_dir, process_locale_language, resolve_cli_with_language,
 };
-use saniwalens::store::{OpenMode, SchemaObject, SqlQueryError, Store};
+use saniwalens::store::{
+    DEFAULT_SQL_LIMIT, MAX_SQL_LIMIT, OpenMode, SQL_QUERY_TIMEOUT, SchemaObject, SqlQueryError,
+    Store,
+};
 use saniwalens::time::now_epoch_secs;
-use saniwalens::web::api::{DEFAULT_SQL_LIMIT, MAX_SQL_LIMIT, SQL_QUERY_TIMEOUT};
-use saniwalens::web::config_db_for_harness;
-use saniwalens::web::optimize_transact::PendingWrite;
-use saniwalens::web::query::{parse_pair_window, parse_scope_param, parse_window_params_at};
 use serde::Serialize;
 use tauri::Emitter;
+
+mod redact;
 
 // The commands import the library directly, and this re-export keeps the
 // dependency consumed as a deliberate public surface (Task 1's shape).
@@ -69,7 +73,7 @@ fn format_gui_error(context: &str, err: impl std::fmt::Display) -> String {
     format!("{context}: {err:#}")
 }
 
-/// One-analyze-at-a-time: the same spirit as the web's in-flight guard,
+/// One-analyze-at-a-time: the same spirit as the CLI's analyze guard,
 /// held in [`GuiState`] and flipped by the `run_analyze` command. A plain
 /// [`AtomicBool`]: `try_begin` wins for exactly one caller until `end`,
 /// with [`AnalyzeSlot`] owning the release on drop.
@@ -160,8 +164,8 @@ pub struct GuiState {
     analyze_running: AnalyzeGuard,
     optimize_running: OptimizeGuard,
     /// The GUI's frozen mode: while set, mutations are disabled (the apply
-    /// IPC refuses) and plan runs skip the store refresh, mirroring the web
-    /// server's `--frozen` and the CLI's `--frozen` refresh skip. Default
+    /// IPC refuses) and plan runs skip the store refresh, mirroring the
+    /// CLI's `--frozen` refresh skip. Default
     /// false; the toggle IPC is Task B scope — Task A only reads it.
     frozen: AtomicBool,
 }
@@ -217,7 +221,7 @@ impl ProgressSink for EmitProgress {
     }
 }
 
-/// Which view `get_view` serves — the same vocabulary as `/api/views/*`.
+/// Which view `get_view` serves — the same vocabulary as the CLI views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ViewName {
     Doctor,
@@ -233,8 +237,8 @@ enum ViewName {
 }
 
 impl ViewName {
-    /// Lowercase names only, exactly the web route segments; anything else
-    /// fails naming the vocabulary, as every web parse error does.
+    /// Lowercase names only, exactly the view vocabulary; anything else
+    /// fails naming the vocabulary, as every parse error does.
     fn parse(value: &str) -> Result<Self, String> {
         match value {
             "doctor" => Ok(Self::Doctor),
@@ -272,13 +276,13 @@ impl ViewName {
     }
 }
 
-/// Treat absent and empty-string IPC args alike — the `non_empty_param`
-/// rule the web query parser applies.
+/// Treat absent and empty-string IPC args alike — the shared query-parser
+/// rule for absent-or-empty values.
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
 
-/// The discrete IPC window args as the web query map, skipping absent and
+/// The discrete IPC window args as the shared query map, skipping absent and
 /// empty values — the one map both the single-window and the trend-pair
 /// parsers read, so the window vocabulary has exactly one definition.
 fn window_param_map(
@@ -296,7 +300,7 @@ fn window_param_map(
 }
 
 /// `last` / `since` / `until` at an explicit clock: the same
-/// [`parse_window_params_at`] the web handlers run, fed from the discrete
+/// [`parse_window_params_at`] the CLI windows share, fed from the discrete
 /// IPC args so the window vocabulary has exactly one definition.
 fn window_from_parts(
     last: Option<&str>,
@@ -308,7 +312,7 @@ fn window_from_parts(
         .map_err(|err| format_gui_error("parse window", err))
 }
 
-/// `scope` at the web's vocabulary: absent/empty is `All`, anything else
+/// `scope` at the shared vocabulary: absent/empty is `All`, anything else
 /// must parse as `global | project | project:<slug>`.
 fn scope_from_parts(scope: Option<&str>) -> Result<ScopeFilter, String> {
     let mut params = BTreeMap::new();
@@ -363,7 +367,7 @@ fn resolve_analyze_inputs(
 }
 
 /// The parsed `get_view` request, owning its strings so it can cross into
-/// the blocking task. `pair` is the trend comparison the web handler resolves
+/// the blocking task. `pair` is the trend comparison the shared parser resolves
 /// from the same args, so every view parses the window vocabulary once.
 #[derive(Debug)]
 struct ViewParams {
@@ -374,9 +378,9 @@ struct ViewParams {
     pair: WindowPair,
 }
 
-/// Pure translation of the discrete IPC args into the web query vocabulary:
-/// the same parsers `/api/views/*` runs, so an unknown value fails with the
-/// web's message shape.
+/// Pure translation of the discrete IPC args into the shared query vocabulary:
+/// the same parsers the CLI windows run, so an unknown value fails with the
+/// shared message shape.
 fn parse_view_params(
     view: &str,
     harness: Option<&str>,
@@ -386,9 +390,9 @@ fn parse_view_params(
     until: Option<&str>,
     now_epoch_secs: i64,
 ) -> Result<ViewParams, String> {
-    // The pair parse runs on the same discrete args through the web's own
+    // The pair parse runs on the same discrete args through the shared
     // `parse_pair_window`, so trend's comparison windows fail exactly like
-    // `GET /api/views/trend` does on a bad window.
+    // the CLI trend command does on a bad window.
     let pair = parse_pair_window(&window_param_map(last, since, until), now_epoch_secs)
         .map_err(|err| format_gui_error("parse window", err))?;
     Ok(ViewParams {
@@ -400,7 +404,7 @@ fn parse_view_params(
     })
 }
 
-/// Harness options exactly as `GET /api/meta` lists them.
+/// Harness options in canonical order.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessOptionPayload {
@@ -408,7 +412,7 @@ pub struct HarnessOptionPayload {
     pub display_name: &'static str,
 }
 
-/// The registry, in canonical order — the same list the web meta serves.
+/// The registry, in canonical order — the same list the CLI serves.
 fn harness_options() -> Vec<HarnessOptionPayload> {
     Harness::ALL
         .iter()
@@ -419,9 +423,9 @@ fn harness_options() -> Vec<HarnessOptionPayload> {
         .collect()
 }
 
-/// The GUI-shaped counterpart of `GET /api/meta`: the same harness list,
+/// The GUI-shaped meta response: the same harness list,
 /// default harness, store path and counters, resolved language — without
-/// the web-only fields (profiles, capabilities, health, running jobs).
+/// the retired web-only fields (profiles, capabilities, health, running jobs).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetaPayload {
@@ -434,14 +438,14 @@ pub struct MetaPayload {
     pub project_count: i64,
     pub language: &'static str,
     /// Whether this GUI runs frozen: the apply IPC refuses while set. The
-    /// only field Slice 3b brings in from the web's session state (no
+    /// only field Slice 3b brings in from the shared session state (no
     /// briefing editing, no session tokens) — Task B reads it to disable the
     /// apply button before the backend ever refuses.
     pub frozen: bool,
 }
 
 /// The hermetic [`SessionEnv`] for the live roots — the same build site the
-/// CLI prologue and the web server use, so a `HOME`/XDG override behaves
+/// CLI prologue uses, so a `HOME`/XDG override behaves
 /// identically everywhere.
 fn session_env_of(roots: &EnvRoots) -> SessionEnv<'_> {
     SessionEnv {
@@ -453,7 +457,7 @@ fn session_env_of(roots: &EnvRoots) -> SessionEnv<'_> {
 
 /// Open the resolved store read-only when it exists; a missing store is the
 /// clean empty state — never an error, never a materialization. The GUI only
-/// reads, so the web's `store_not_found` guard (which prevents a switched
+/// reads, so the shared `config_db_for_harness` guard (which prevents a switched
 /// harness from materializing a surprising store under a configured `db`)
 /// has no write here to prevent.
 fn open_store_readonly(harness: &Harness, db_path: &Path) -> Result<Option<Store>, String> {
@@ -466,7 +470,7 @@ fn open_store_readonly(harness: &Harness, db_path: &Path) -> Result<Option<Store
     Ok(Some(store))
 }
 
-/// Assemble [`MetaPayload`] from the same parts as `GET /api/meta`, at the
+/// Assemble [`MetaPayload`] from the same parts as the CLI meta, at the
 /// caller's environment and locale vote (tests pass synthetic ones). `frozen`
 /// rides along untouched — the caller reads `GuiState.frozen`, so tests pin
 /// the field hermetically without touching shared state.
@@ -479,7 +483,7 @@ fn meta_payload(
         .map_err(|err| format_gui_error("resolve config", err))?;
     let harness = resolved.harness;
     // The config file's `db` names one harness's store file; a switched
-    // harness resolves its own default file, exactly as the web does.
+    // harness resolves its own default file, exactly as the CLI does.
     let config_db = config_db_for_harness(harness, harness, resolved.config_db.as_deref());
     let db_path = Session::resolve_frozen_path(&harness, None, config_db, env)
         .map_err(|err| format_gui_error("resolve store path", err))?;
@@ -509,7 +513,7 @@ fn meta_payload(
     })
 }
 
-/// The GUI-shaped view response: the web handlers' envelope fields around
+/// The GUI-shaped view response: the shared envelope fields around
 /// the exact payload `build_*_payload` assembles, serialized to JSON for
 /// the IPC bridge.
 #[derive(Debug, Clone, Serialize)]
@@ -530,9 +534,9 @@ fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
 }
 
 /// Build one view's payload JSON plus its `empty` flag, on the same builder
-/// calls the web handlers make. Doctor's emptiness is the session count
-/// (its payload is scope-shaped, not row-shaped), matching `handle_doctor`;
-/// every other arm mirrors its handler's `empty` expression, including
+/// calls the CLI views run. Doctor's emptiness is the session count
+/// (its payload is scope-shaped, not row-shaped); every other arm mirrors
+/// the CLI's `empty` expression, including
 /// prompts' harness-capability gate.
 fn build_view(
     view: ViewName,
@@ -596,8 +600,8 @@ fn build_view(
             )
         }
         ViewName::Sessions => {
-            // No sort rail yet (Task B): the web default, through the web's
-            // own `parse_sort` vocabulary.
+            // No sort rail yet (Task B): the CLI default, through the shared
+            // `parse_sort` vocabulary.
             let sort = parse_sort(None).map_err(|err| format_gui_error("parse sort", err))?;
             let payload = build_sessions_payload(store, sort, window)
                 .map_err(|err| format_gui_error("build view", err))?;
@@ -612,10 +616,10 @@ fn build_view(
     })
 }
 
-/// The store-less default payloads, mirroring each web handler's `None` arm:
+/// The store-less default payloads, mirroring each view's store-less arm:
 /// `store_exists: false` never invents rows, and the `window` object still
 /// reflects the requested window. Trend's arm takes the comparison pair, as
-/// `handle_trend` builds `empty_trend_payload` from it.
+/// the CLI builds `empty_trend_payload` from it.
 fn empty_view_json(
     view: ViewName,
     filter: &ScopeFilter,
@@ -688,8 +692,8 @@ fn empty_view_json(
     value.unwrap_or(serde_json::Value::Null)
 }
 
-/// Assemble one view response with or without a store — the web handlers'
-/// match shape, shipping JSON instead of a per-view typed envelope.
+/// Assemble one view response with or without a store, shipping JSON
+/// instead of a per-view typed envelope.
 fn view_payload(
     view: ViewName,
     harness: Harness,
@@ -776,8 +780,8 @@ fn analyze_outcome_busy(harness: Harness) -> AnalyzeOutcome {
     }
 }
 
-/// The store's recorded input root, best-effort — the same lookup the web
-/// worker makes, so a re-analyze reads the same transcripts the store was
+/// The store's recorded input root, best-effort — the same lookup the CLI
+/// makes, so a re-analyze reads the same transcripts the store was
 /// built from. `None` lets the harness fall back to its default root.
 fn projects_dir_best_effort(db_path: &Path) -> Option<PathBuf> {
     if !db_path.exists() {
@@ -845,7 +849,7 @@ async fn run_analyze(
         let sink = EmitProgress {
             app: emitter.clone(),
         };
-        // The same guard-then-analyze entry the Web jobs run, with the
+        // The same guard-then-analyze entry the CLI runs, with the
         // explicit picker override winning over the store's recorded root.
         // The slot releases on drop, so a panic in the library call cannot
         // strand the flag.
@@ -865,7 +869,7 @@ async fn run_analyze(
 }
 
 /// One view's payload, built on the blocking pool with the same parameter
-/// semantics as `/api/views/*`.
+/// semantics as the CLI views.
 #[tauri::command]
 async fn get_view(
     view: String,
@@ -908,7 +912,7 @@ async fn get_view(
     .map_err(|err| format_gui_error("load view", err))?
 }
 
-/// The GUI-shaped SQL schema response: the web handler's envelope fields
+/// The GUI-shaped SQL schema response: the shared envelope fields
 /// around the exact objects `Store::schema_objects` returns.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -920,7 +924,7 @@ pub struct SqlSchemaPayload {
     pub objects: Vec<SchemaObject>,
 }
 
-/// The GUI-shaped SQL result: the web handler's envelope fields around one
+/// The GUI-shaped SQL result: the shared envelope fields around one
 /// bounded read-only query.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -934,8 +938,8 @@ pub struct SqlRunPayload {
     pub elapsed_ms: u64,
 }
 
-/// Validate the SQL panel's request the way `POST /api/sql` does: a non-empty
-/// query and a limit inside 1..=MAX, with the endpoint's messages. Pure, so
+/// Validate the SQL panel's request: a non-empty
+/// query and a limit inside 1..=MAX, with the shared messages. Pure, so
 /// the refusals pin without Tauri.
 fn validate_sql_run(query: Option<&str>, limit: Option<usize>) -> Result<(String, usize), String> {
     let trimmed = query.unwrap_or_default().trim();
@@ -952,17 +956,17 @@ fn validate_sql_run(query: Option<&str>, limit: Option<usize>) -> Result<(String
     Ok((trimmed.to_string(), limit))
 }
 
-/// Scrub a SQL failure through the failures endpoint's server-side policy:
+/// Scrub a SQL failure before it reaches the window:
 /// home and store paths become placenames, so a shared screenshot never
-/// carries the local hierarchy. Same inputs as the web's sanitizer, so the
+/// carries the local hierarchy. Same inputs as the shared scrubber, so the
 /// same message comes out.
 fn sanitize_sql_error_for_gui(message: &str, db_path: &Path) -> String {
-    saniwalens::web::failure::redact_paths(message, Some(db_path), home_dir())
+    crate::redact::redact_paths(message, Some(db_path), home_dir())
 }
 
-/// Run one bounded read-only query against the harness store: the same
-/// `Store::query_json_readonly_bounded` chain `POST /api/sql` runs, so a
-/// write fails here exactly as it fails there. Takes the store mutably —
+/// Run one bounded read-only query against the harness store through the
+/// shared `Store::query_json_readonly_bounded` chain, so a
+/// write fails here exactly as it fails in the CLI. Takes the store mutably —
 /// the hook guard owns the exclusive borrow — and never materializes a
 /// missing store: without analysis there is nothing to query.
 fn execute_sql_query(
@@ -1052,7 +1056,7 @@ async fn get_sql_schema(harness: Option<String>) -> Result<SqlSchemaPayload, Str
 
 /// Execute one bounded read-only SQL query for the SQL panel. Writes are
 /// refused by the read-only chain (statement gate, authorizer, `readonly`
-/// check) with the web endpoint's sanitized wording; the query never runs
+/// check) with the shared sanitized wording; the query never runs
 /// without a limit or a timeout.
 #[tauri::command]
 async fn run_sql_query(
@@ -1106,7 +1110,7 @@ pub struct ConfigPayload {
 /// Pure mapping of the shared read into the window's payload — the same
 /// field vocabulary the CLI `--format json` and the retired web endpoint
 /// serve, so the window and the CLI agree on every field.
-fn config_payload(data: &saniwalens::web::api::ConfigResponse) -> ConfigPayload {
+fn config_payload(data: &saniwalens::cli::config::ConfigResponse) -> ConfigPayload {
     ConfigPayload {
         exists: data.exists,
         path: data.path.clone(),
@@ -1135,7 +1139,7 @@ fn config_payload(data: &saniwalens::web::api::ConfigResponse) -> ConfigPayload 
 /// the shared loader — the same `read_config_data` the CLI serves. Pure
 /// over the caller's env so tests pin it hermetically.
 fn read_config_payload(env: &SessionEnv) -> Result<ConfigPayload, String> {
-    let data = saniwalens::web::api::read_config_data(env)
+    let data = saniwalens::cli::config::read_config_data(env)
         .map_err(|err| format_gui_error("load config", err))?;
     Ok(config_payload(&data))
 }
@@ -1378,7 +1382,7 @@ fn reveal_store(path: String) -> Result<(), String> {
 // progress (S2c): everything here is a pure function over owned values, so
 // the pin tests run without a store, a window, or an advisor.
 
-/// One line of a plan change's diff, in the web's `ChangeView` vocabulary.
+/// One line of a plan change's diff, in the shared change vocabulary.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizeDiffPayload {
@@ -1386,7 +1390,7 @@ pub struct OptimizeDiffPayload {
     pub text: String,
 }
 
-/// One auto-applicable plan change, exactly the web's `ChangeView` shape.
+/// One auto-applicable plan change, in the shared change shape.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizeChangePayload {
@@ -1397,7 +1401,7 @@ pub struct OptimizeChangePayload {
     pub diff: Vec<OptimizeDiffPayload>,
 }
 
-/// One quarantined plan item, exactly the web's `ProposalView` shape.
+/// One quarantined plan item, in the shared proposal shape.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizeProposalPayload {
@@ -1417,8 +1421,8 @@ pub struct OptimizePlanPayload {
 }
 
 /// Pure mapping of the strict parse into the preview payload — the same
-/// field vocabulary `GET /api/optimize/plans/:job_id` serves, so the window
-/// and the browser agree on every field.
+/// field vocabulary the CLI briefing serves, so the window
+/// and the CLI agree on every field.
 fn optimize_plan_payload(plan_path: &Path, parsed: &ParsedPlan) -> OptimizePlanPayload {
     OptimizePlanPayload {
         plan_path: plan_path.display().to_string(),
@@ -1458,10 +1462,10 @@ fn optimize_plan_payload(plan_path: &Path, parsed: &ParsedPlan) -> OptimizePlanP
     }
 }
 
-// Mirror of src/web/optimize.rs:resolve_scope_request (web frozen; canonical until Phase 17 moves it to lib).
-/// Validate GUI-supplied directives with the web's own limits: at most
+/// Validate GUI-supplied directives against the shared [`core::optimize`]
+/// limits: at most
 /// [`DIRECTIVES_MAX_COUNT`] notes, each at most [`DIRECTIVE_MAX_CHARS`]
-/// characters. Blanks vanish (the web flow's rule); over-count and over-long
+/// characters. Blanks vanish (the shared rule); over-count and over-long
 /// notes fail loudly with the true limit named.
 fn validate_directives_gui(raw: &[String]) -> Result<Vec<String>, String> {
     if raw.len() > DIRECTIVES_MAX_COUNT {
@@ -1724,22 +1728,11 @@ async fn run_optimize_plan(
 // already public); the GUI only translates inputs, folds the dialog verdict,
 // and assembles the write boundary from already-owned values.
 
-// Mirror of src/web/optimize.rs:adopt_project_roots (web frozen; canonical until Phase 17 moves it to lib).
-/// Adopt store project roots that exist as absolute directories today.
-/// Store roots are transcript-sourced strings; the boundary's authority is
-/// the live environment, never the database's text.
-fn adopt_project_roots_gui(roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    roots
-        .into_iter()
-        .filter(|root| root.is_absolute() && root.is_dir())
-        .collect()
-}
-
-/// Pure assembly of the apply's write boundary from already-owned values —
-/// the same rule as the web's `allow_roots_for`: the harness's global root
-/// plus the adopted project roots, failing when nothing resolves (editing
-/// against an empty boundary would deny every path one by one instead of
-/// saying the roots are missing).
+// Pure assembly of the apply's write boundary from already-owned values —
+// the same rule as the CLI's: the harness's global root plus
+// the adopted project roots, failing when nothing resolves (editing
+// against an empty boundary would deny every path one by one instead of
+// saying the roots are missing).
 fn allow_roots_gui(
     harness: Harness,
     claude_config_dir: Option<PathBuf>,
@@ -1747,9 +1740,13 @@ fn allow_roots_gui(
     home: Option<&Path>,
     project_roots: Vec<PathBuf>,
 ) -> Result<AllowRoots, String> {
-    let global =
-        saniwalens::web::optimize::global_root_for(harness, claude_config_dir, config_home, home);
-    let mut projects = adopt_project_roots_gui(project_roots);
+    let global = saniwalens::cli::optimize_transact::global_root_for(
+        harness,
+        claude_config_dir,
+        config_home,
+        home,
+    );
+    let mut projects = saniwalens::cli::optimize_transact::adopt_project_roots(project_roots);
     projects.sort();
     projects.dedup();
     if global.is_none() && projects.is_empty() {
@@ -1765,7 +1762,7 @@ fn allow_roots_gui(
 }
 
 /// The production boundary gather: the explicit Claude dir from the process
-/// (mirroring the web handler — never read in unit tests, which call
+/// (never read in unit tests, which call
 /// [`allow_roots_gui`] directly) plus the analyzed store's project roots.
 fn allow_roots_live(
     harness: Harness,
@@ -1791,7 +1788,7 @@ fn allow_roots_live(
 }
 
 /// One IPC apply item: the preview-time hash plus the new bytes as text, or
-/// `None` to delete the file (the web's `ApplyItemRequest` shape).
+/// `None` to delete the file.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizeApplyItem {
@@ -1802,7 +1799,7 @@ pub struct OptimizeApplyItem {
 }
 
 /// Pure translation of the IPC items into the transaction's writes: every
-/// path must be absolute (the web handler's rule), and at least one item is
+/// path must be absolute (the shared transaction's rule), and at least one item is
 /// required. `None` bodies stay `None` — a deletion, never an empty write.
 fn build_pending_writes(items: &[OptimizeApplyItem]) -> Result<Vec<PendingWrite>, String> {
     if items.is_empty() {
@@ -1875,8 +1872,8 @@ fn apply_outcome_busy(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
     }
 }
 
-/// The frozen refusal: mutations are disabled, so nothing runs. The web's
-/// `frozen_mode` refusal as an outcome, so the window shows it where the
+/// The frozen refusal: mutations are disabled, so nothing runs. The shared
+/// frozen refusal as an outcome, so the window shows it where the
 /// apply button already went inert (Task B reads `MetaPayload.frozen`).
 fn apply_outcome_frozen(harness: Harness, dry_run: bool) -> OptimizeApplyOutcome {
     OptimizeApplyOutcome {
@@ -1911,7 +1908,7 @@ fn apply_outcome_aborted(harness: Harness, dry_run: bool) -> OptimizeApplyOutcom
 /// Map an apply refusal to the user-facing wording. The typed errors carry
 /// paths and hashes only — never file bodies — so the message is safe to
 /// show (pinned by `apply_errors_carry_paths_never_bodies`).
-fn map_apply_error_gui(err: saniwalens::web::optimize_transact::ApplyError) -> String {
+fn map_apply_error_gui(err: saniwalens::cli::optimize_transact::ApplyError) -> String {
     format_gui_error("apply optimize", err)
 }
 
@@ -1928,7 +1925,7 @@ fn apply_progress_event(applied: usize) -> ProgressEvent {
 }
 
 /// Apply (or validate only, with `dry_run`) the selected plan items on the
-/// blocking pool, through the web's own transaction. `confirmed` is the
+/// blocking pool, through the shared transaction. `confirmed` is the
 /// frontend dialog's verdict (Task B): `false` changes nothing and keeps the
 /// plan. Frozen wiring lands in S4; this step never consults it.
 #[tauri::command]
@@ -1962,7 +1959,7 @@ async fn apply_optimize(
         let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
             .map_err(|err| format_gui_error("resolve store path", err))?;
         // Frozen refuses before the slot: nothing runs, nothing changes.
-        // The same bit rides into the transaction below (the web's own
+        // The same bit rides into the transaction below (the shared
         // `frozen` argument) as defense in depth.
         let frozen = gui.frozen.load(Ordering::Relaxed);
         if frozen {
@@ -1993,7 +1990,7 @@ async fn apply_optimize(
             if dry_run {
                 // Validate-only: the real apply's own refusal ladder, without
                 // a generation or a target write.
-                saniwalens::web::optimize_transact::dry_run_apply(&allow_roots, &pending, frozen)
+                saniwalens::cli::optimize_transact::dry_run_apply(&allow_roots, &pending, frozen)
                     .map_err(map_apply_error_gui)?;
                 Ok(OptimizeApplyOutcome {
                     ok: true,
@@ -2008,7 +2005,7 @@ async fn apply_optimize(
                     error: None,
                 })
             } else {
-                let applied = saniwalens::web::optimize_transact::apply_selected(
+                let applied = saniwalens::cli::optimize_transact::apply_selected(
                     &backups,
                     &allow_roots,
                     &pending,
@@ -2137,8 +2134,8 @@ fn rollback_outcome_busy(harness: Harness, dry_run: bool) -> RollbackOutcome {
     }
 }
 
-/// The frozen refusal: mutations are disabled, so nothing runs. The web's
-/// `frozen_mode` refusal as an outcome, so the window shows it where the
+/// The frozen refusal: mutations are disabled, so nothing runs. The shared
+/// frozen refusal as an outcome, so the window shows it where the
 /// restore button already went inert (the cleanup panel reads
 /// `MetaPayload.frozen`).
 fn rollback_outcome_frozen(harness: Harness, dry_run: bool) -> RollbackOutcome {
@@ -2211,7 +2208,7 @@ fn rollback_progress_event(restored: usize) -> ProgressEvent {
 }
 
 /// Preview (with `dry_run`) or restore (on `confirmed`) one backup
-/// generation through the web's own transaction. Pure over the caller's env
+/// generation through the shared transaction. Pure over the caller's env
 /// so tests pin it hermetically; the command adds the optimize slot and the
 /// progress frames. Read-only until the real restore: a missing store
 /// refuses instead of materializing, like the apply side.
@@ -2241,7 +2238,7 @@ fn restore_generation_data(
     let db_path = Session::resolve_frozen_path(&target, None, config_db, env)
         .map_err(|err| format_gui_error("resolve store path", err))?;
     // Frozen refuses before anything runs: the same bit rides into the
-    // transaction below (the web's own `frozen` argument) as defense in
+    // transaction below (the shared `frozen` argument) as defense in
     // depth.
     if frozen {
         return Ok(rollback_outcome_frozen(target, dry_run));
@@ -2291,7 +2288,7 @@ fn restore_generation_data(
             error: None,
         });
     }
-    let restored = saniwalens::web::optimize_transact::rollback_generation(
+    let restored = saniwalens::cli::optimize_transact::rollback_generation(
         &generation,
         &allow_roots,
         confirm_external,
@@ -2313,7 +2310,7 @@ fn restore_generation_data(
 }
 
 /// Restore (or preview only, with `dry_run`) one backup generation on the
-/// blocking pool, through the web's own transaction. `confirmed` is the
+/// blocking pool, through the shared transaction. `confirmed` is the
 /// frontend dialog's verdict: `false` changes nothing and keeps the
 /// generation. The drift checkbox rides `confirm_external`: without it a
 /// file changed since the apply refuses instead of being overwritten.
@@ -2477,8 +2474,8 @@ fn sweep_outcome_busy(keep: usize) -> CleanupSweepOutcome {
     }
 }
 
-/// `frozen_mode` refusal as an outcome, mirroring the web's
-/// `POST /api/cleanup` 409 (`handle_cleanup_post`): while frozen, not even
+/// `frozen_mode` refusal as an outcome, mirroring the shared frozen
+/// refusal: while frozen, not even
 /// the plans/backups sweep runs. The window shows it where the sweep button
 /// already went inert.
 fn sweep_outcome_frozen(keep: usize) -> CleanupSweepOutcome {
@@ -2519,7 +2516,7 @@ async fn run_cleanup_keep(
         let backups_dir = saniwalens::cli::backups_dir(env.state_home, home)
             .map_err(|err| format_gui_error("sweep cleanup", err))?;
         // Frozen refuses before the slot: nothing runs, nothing is deleted.
-        // Mirrors the web's `POST /api/cleanup` 409 (`handle_cleanup_post`).
+        // Mirrors the shared frozen refusal.
         if gui.frozen.load(Ordering::Relaxed) {
             return Ok(sweep_outcome_frozen(keep));
         }
@@ -2618,18 +2615,18 @@ mod tests {
 
     /// Task 1's deliverable pinned from the consumer side: every seam the GUI
     /// backend calls is reachable from outside the library crate, with the
-    /// same parameter vocabulary the web API serves.
+    /// same parameter vocabulary the CLI serves.
     #[test]
     fn library_seams_are_reachable_from_outside_the_crate() {
         assert!(!saniwalens::version().is_empty());
         assert_ne!(saniwalens::version(), "0.0.0");
 
         let params =
-            saniwalens::web::query::parse_query("last=7d&scope=global").expect("query parses");
-        let window = saniwalens::web::query::parse_window_params_at(&params, 1_700_000_000)
+            saniwalens::cli::query::parse_query("last=7d&scope=global").expect("query parses");
+        let window = saniwalens::cli::query::parse_window_params_at(&params, 1_700_000_000)
             .expect("window parses");
         assert_eq!(window.end, Some(1_700_000_000));
-        let scope = saniwalens::web::query::parse_scope_param(&params).expect("scope parses");
+        let scope = saniwalens::cli::query::parse_scope_param(&params).expect("scope parses");
         assert_eq!(scope, saniwalens::core::scope::ScopeFilter::Global);
         assert_eq!(saniwalens::adapter::harness::Harness::ALL.len(), 3);
     }
@@ -2655,7 +2652,7 @@ mod tests {
                 .expect("known view passes parse_view_params");
             assert_eq!(parsed.view.label(), label);
         }
-        // Lowercase-only, exactly the web route segments.
+        // Lowercase-only, exactly the view vocabulary.
         assert!(ViewName::parse("Doctor").is_err());
         let err = ViewName::parse("settings").expect_err("unknown view fails");
         assert!(err.contains("unknown view 'settings'"), "was: {err}");
@@ -2982,12 +2979,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_view_json_mirrors_the_web_store_less_arms() {
-        // The trend arm needs the comparison pair the web handler resolves
+    fn empty_view_json_mirrors_the_shared_store_less_arms() {
+        // The trend arm needs the comparison pair the shared parser resolves
         // from the same query vocabulary; the default pair is what an
         // arg-less request carries on both sides.
         let pair =
-            saniwalens::web::query::parse_pair_window(&BTreeMap::new(), NOW).expect("pair parses");
+            saniwalens::cli::query::parse_pair_window(&BTreeMap::new(), NOW).expect("pair parses");
         let doctor = empty_view_json(ViewName::Doctor, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(doctor["projects"], serde_json::json!([]));
         assert!(
@@ -3014,9 +3011,9 @@ mod tests {
         assert_eq!(usage["tokens"]["main_out"], 0);
         assert_eq!(usage["tokens"]["sub_tokens"], 0);
 
-        // The six Slice 2 arms mirror each web handler's `None` (store-less)
+        // The six Slice 2 arms mirror each view's `None` (store-less)
         // response: the same empty payload shape, so the window's tables and
-        // the web rows agree before any store exists.
+        // the CLI rows agree before any store exists.
         let failures = empty_view_json(ViewName::Failures, &ScopeFilter::All, TimeRange::ALL, pair);
         assert_eq!(failures["total"], 0);
         assert_eq!(failures["failures"], serde_json::json!([]));
@@ -3076,7 +3073,7 @@ mod tests {
             "ALL carries no window object"
         );
 
-        // A bounded window still attaches the object, exactly like the web's
+        // A bounded window still attaches the object, exactly like the shared
         // `window_meta`: the absence above is the ALL shape, not a missing
         // field.
         let bounded = window_from_parts(Some("7d"), None, None, NOW).expect("last parses");
@@ -3232,7 +3229,7 @@ mod tests {
 
     #[test]
     fn optimize_plan_payload_maps_applicable_and_proposal_only() {
-        // The preview vocabulary matches the web's `PlanView` field for
+        // The preview vocabulary matches the shared plan field for
         // field: paths, hashes, before/after texts, line diffs, and the
         // quarantined items with their reasons.
         let text = "### change /tmp/plan-settings.json\nsha-before: 0000000000000000000000000000000000000000000000000000000000000000\n--- before\nold line\n--- after\nnew line\n--- end\n\n### Change /tmp/near-miss.md\n";
@@ -3358,7 +3355,7 @@ mod tests {
         let err = build_pending_writes(&[]).expect_err("an empty batch fails");
         assert!(err.contains("at least one"), "was: {err}");
 
-        // The web handler's rule, pinned with `.expect`: every path absolute.
+        // The shared transaction's rule, pinned with `.expect`: every path absolute.
         let err = build_pending_writes(&[apply_item(
             Path::new("relative/settings.json"),
             "abc",
@@ -3441,14 +3438,16 @@ mod tests {
     }
 
     #[test]
-    fn adopt_project_roots_gui_keeps_only_live_absolute_dirs() {
-        // The mirror's rule, pinned directly: absolute + existing adopts,
-        // everything else drops. The web side is frozen, so this table is
-        // the contract's second copy, not a guess.
+    fn shared_adopt_roots_keeps_only_live_absolute_dirs() {
+        // The shared rule, pinned directly: absolute + existing adopts,
+        // everything else drops.
         let live = temp_root("adopt-live");
         let gone = live.join("no-such-dir");
-        let adopted =
-            adopt_project_roots_gui(vec![live.clone(), PathBuf::from("relative/dir"), gone]);
+        let adopted = saniwalens::cli::optimize_transact::adopt_project_roots(vec![
+            live.clone(),
+            PathBuf::from("relative/dir"),
+            gone,
+        ]);
         assert_eq!(adopted, vec![live.clone()]);
         let _ = std::fs::remove_dir_all(&live);
     }
@@ -3497,7 +3496,7 @@ mod tests {
     fn apply_errors_carry_paths_never_bodies() {
         // The refusal wording names the path, never the bytes: bodies must
         // not leak into the IPC error strings the window shows.
-        use saniwalens::web::optimize_transact::ApplyError;
+        use saniwalens::cli::optimize_transact::ApplyError;
         let body = "SECRET_BODY_9f31-never-in-an-error";
         let path = PathBuf::from("/tmp/saniwalens-gui-test/settings.json");
         for err in [
@@ -3907,8 +3906,7 @@ mod tests {
 
     #[test]
     fn config_save_refuses_unknown_harness_with_the_cli_wording() {
-        // The CLI renders the same `Display` into stderr and the web endpoint
-        // maps it to `invalid_harness`; the GUI IPC pins the same text here.
+        // The CLI renders the same `Display` into stderr; the GUI IPC pins the same text here.
         let err = build_config_update(Some("borg"), None, None).expect_err("borg refuses");
         assert!(
             err.contains("unknown harness 'borg' (claude | opencode | kilocode)"),
@@ -3965,7 +3963,7 @@ mod tests {
             home: None,
             config_home: Some(&config),
         };
-        let data = saniwalens::web::api::read_config_data(&env).expect("shared read works");
+        let data = saniwalens::cli::config::read_config_data(&env).expect("shared read works");
         let payload = config_payload(&data);
         assert!(payload.exists);
         assert_eq!(payload.default_harness.as_deref(), Some("opencode"));
@@ -4038,7 +4036,7 @@ mod tests {
 
     #[test]
     fn rollback_generation_arg_rejects_blank_before_touching_the_disk() {
-        // The web's `invalid_generation` rule, pinned with the same text the
+        // The shared `invalid_generation` rule, pinned with the same text the
         // window will show: an empty arg is a bug, not a default — the
         // window always names the generation it previews.
         for input in [None, Some(""), Some("   ")] {
@@ -4167,13 +4165,13 @@ mod tests {
         };
         let backups = saniwalens::cli::backups_dir(Some(state_leak), Some(Path::new(home_leak)))
             .expect("backups resolve");
-        let pending = vec![saniwalens::web::optimize_transact::PendingWrite {
+        let pending = vec![saniwalens::cli::optimize_transact::PendingWrite {
             path: target.clone(),
             expected_sha256: saniwalens::core::optimize_apply::sha256_hex(b"before\n"),
             new_body: Some(b"after\n".to_vec()),
         }];
         let outcome =
-            saniwalens::web::optimize_transact::apply_selected(&backups, &roots, &pending, false)
+            saniwalens::cli::optimize_transact::apply_selected(&backups, &roots, &pending, false)
                 .expect("the fixture apply writes");
         assert_eq!(std::fs::read(&target).unwrap(), b"after\n");
         let cleanup = vec![

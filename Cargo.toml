@@ -28,7 +28,6 @@ exclude = [
   "AGENTS.md",
   "cliff.toml",
   "deny.toml",
-  "e2e/",
   "flake.lock",
   "flake.nix",
   "gui/",
@@ -50,9 +49,6 @@ rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "1"
-tiny_http = "0.12"
-getrandom = "0.4"
-ctrlc = { version = "3", features = ["termination"] }
 
 [dev-dependencies]
 # Property-based tests for the pure-core invariants (sanitize/truncate

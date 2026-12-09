@@ -2,12 +2,12 @@
 //! (`pbi/2026-12-05-12-feat-cli-briefing-edit.md`).
 //!
 //! `saniwalens apply` and `saniwalens rollback` are the scriptable,
-//! non-interactive counterparts to the `tui` guide and the web optimize
-//! workflow (`POST /api/optimize/apply`; the `POST /api/optimize/rollback`
-//! restore route retired with PBI 16, its wording now owned by this CLI):
+//! non-interactive counterparts to the `tui` guide and the native GUI's
+//! cleanup-screen restore (the retired web optimize workflow served the same
+//! transaction; its wording is now owned by this CLI):
 //! items arrive as JSON via an argument or stdin, and both commands run the
-//! very same transaction the endpoints run
-//! (`web::optimize_transact::{dry_run_apply, apply_selected,
+//! very same transaction the GUI runs
+//! (`cli::optimize_transact::{dry_run_apply, apply_selected,
 //! rollback_generation}`). Every fixture is synthetic (a scratch HOME the
 //! binary resolves its store, config root, and backups from); no harness
 //! binary is ever spawned.
@@ -22,7 +22,7 @@ use saniwalens::store::{OpenMode, Store};
 /// Spawn the built binary like `common::run_cli`, but additionally drop
 /// `CLAUDE_CONFIG_DIR` from the child's environment: the allowlist resolves
 /// the harness global root from that variable when it names a non-empty
-/// path (the same rule the web endpoint lives by), so an ambient setting on
+/// path (the same rule the shared transaction lives by), so an ambient setting on
 /// the developer's machine would otherwise leak the real config root into
 /// these hermetic fixtures.
 fn run_briefing(home: &Path, args: &[&str], locale: &[(&str, &str)]) -> std::process::Output {
@@ -56,7 +56,7 @@ fn sandbox(name: &str) -> ScratchDir {
 
 /// An empty but valid store file: schema without rows, so reads resolve
 /// project roots to nothing and the harness global root alone bounds the
-/// allowlist — exactly the web `roots_unresolved`-free shape with no
+/// allowlist — exactly the no-projects shape with no
 /// projects.
 fn seed_empty_db(path: &Path) {
     Store::open(path, OpenMode::ReadWrite).unwrap();
@@ -121,7 +121,7 @@ fn rollback_help_names_the_confirm_flag() {
     );
     assert!(
         help.contains("--confirm-external"),
-        "the drift-confirm flag mirrors the web endpoint: {help}"
+        "the drift-confirm flag mirrors the shared vocabulary: {help}"
     );
 }
 
@@ -253,7 +253,7 @@ fn apply_round_trips_items_on_stdin() {
 }
 
 #[test]
-fn apply_rejects_outside_paths_like_the_web_endpoint() {
+fn apply_rejects_outside_paths_like_the_shared_transaction() {
     let home = sandbox("apply-outside");
     let _root = claude_root(&home);
     let db = home.join("store.db");
@@ -277,7 +277,7 @@ fn apply_rejects_outside_paths_like_the_web_endpoint() {
 }
 
 #[test]
-fn apply_rejects_checksum_drift_like_the_web_endpoint() {
+fn apply_rejects_checksum_drift_like_the_shared_transaction() {
     let home = sandbox("apply-drift");
     let root = claude_root(&home);
     let db = home.join("store.db");
@@ -300,7 +300,7 @@ fn apply_rejects_checksum_drift_like_the_web_endpoint() {
 }
 
 #[test]
-fn apply_rejects_empty_items_like_the_web_endpoint() {
+fn apply_rejects_empty_items_like_the_shared_transaction() {
     let home = sandbox("apply-empty");
     let _root = claude_root(&home);
     let db = home.join("store.db");
@@ -325,7 +325,7 @@ fn apply_rejects_empty_items_like_the_web_endpoint() {
 }
 
 #[test]
-fn apply_rejects_relative_paths_like_the_web_endpoint() {
+fn apply_rejects_relative_paths_like_the_shared_transaction() {
     let home = sandbox("apply-relative");
     let _root = claude_root(&home);
     let db = home.join("store.db");
@@ -350,7 +350,7 @@ fn apply_rejects_relative_paths_like_the_web_endpoint() {
 }
 
 #[test]
-fn apply_rejects_duplicate_targets_like_the_web_endpoint() {
+fn apply_rejects_duplicate_targets_like_the_shared_transaction() {
     let home = sandbox("apply-duplicate");
     let root = claude_root(&home);
     let db = home.join("store.db");
@@ -436,7 +436,7 @@ fn rollback_without_yes_lists_and_writes_nothing() {
 }
 
 #[test]
-fn rollback_with_yes_restores_and_matches_the_web_shape() {
+fn rollback_with_yes_restores_and_matches_the_shared_shape() {
     let home = sandbox("rollback-exec");
     let root = claude_root(&home);
     let db = home.join("store.db");
@@ -495,7 +495,7 @@ fn rollback_with_yes_restores_and_matches_the_web_shape() {
 }
 
 #[test]
-fn rollback_rejects_unknown_generations_like_the_web_endpoint() {
+fn rollback_rejects_unknown_generations_like_the_shared_transaction() {
     let home = sandbox("rollback-missing");
     let _root = claude_root(&home);
     let db = home.join("store.db");
@@ -530,7 +530,7 @@ fn rollback_rejects_unknown_generations_like_the_web_endpoint() {
 }
 
 #[test]
-fn rollback_rejects_external_generations_like_the_web_endpoint() {
+fn rollback_rejects_external_generations_like_the_shared_transaction() {
     let home = sandbox("rollback-outside");
     let root = claude_root(&home);
     let db = home.join("store.db");
@@ -562,7 +562,7 @@ fn rollback_rejects_external_generations_like_the_web_endpoint() {
 }
 
 #[test]
-fn rollback_refuses_drift_without_confirm_like_the_web_endpoint() {
+fn rollback_refuses_drift_without_confirm_like_the_shared_transaction() {
     let home = sandbox("rollback-drift");
     let root = claude_root(&home);
     let db = home.join("store.db");

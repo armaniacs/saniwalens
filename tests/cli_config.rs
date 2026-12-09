@@ -3,8 +3,8 @@
 //!
 //! `saniwalens config` reads the tool's own `config.toml` (no flags) or
 //! rewrites it (`--default-harness` / `--language` / `--profile`), through
-//! the same validation and line-preserving upsert the web `POST
-//! /api/config` endpoint uses. Every fixture is synthetic (a scratch HOME
+//! the same validation and line-preserving upsert the retired web `POST
+//! /api/config` endpoint used. Every fixture is synthetic (a scratch HOME
 //! the binary resolves its config home from); no harness binary is ever
 //! spawned and no store is ever needed.
 
@@ -80,14 +80,14 @@ fn config_write_persists_and_read_shows_it() {
 }
 
 #[test]
-fn config_write_rejects_unknown_harness_like_the_web_endpoint() {
+fn config_write_rejects_unknown_harness_like_the_gui_ipc() {
     let home = sandbox("write-invalid");
     let out = run_cli(&home, &["config", "--set", "default_harness=borg"], &[]);
     assert!(!out.status.success(), "an unknown harness must fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("unknown harness 'borg'"),
-        "the CLI rejects with the web endpoint's wording: {stderr}"
+        "the CLI rejects with the shared wording: {stderr}"
     );
     assert!(
         !config_path(&home).exists(),

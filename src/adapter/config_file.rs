@@ -151,11 +151,11 @@ pub fn profile_name_is_valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// One validated config change: the fields `POST /api/config` and
-/// `saniwalens config --set` accept, and since PBI 15 the GUI `save_config`
+/// One validated config change: the fields `saniwalens config --set`
+/// accepts, and since PBI 15 the GUI `save_config`
 /// IPC too. Every field is optional; `None` leaves the file's value alone.
 /// `profiles` upserts each entry, so an empty map still counts as touched
-/// (the web endpoint's rule), while a `None` map leaves profiles alone.
+/// (the shared touched rule), while a `None` map leaves profiles alone.
 #[derive(Debug, Default)]
 pub struct ConfigUpdate {
     pub default_harness: Option<String>,
@@ -163,11 +163,11 @@ pub struct ConfigUpdate {
     pub profiles: Option<BTreeMap<String, String>>,
 }
 
-/// Why a config change was refused: the single wording source both the web
-/// endpoint's error codes and the CLI's stderr render from, and since PBI 15
-/// the GUI IPC's refusal text too, so the three surfaces can never drift
-/// apart. The messages stay byte-identical to what `POST /api/config` has
-/// always returned (the CLI and GUI tests pin them).
+/// Why a config change was refused: the single wording source both the
+/// retired web endpoint's error codes and the CLI's stderr render from, and since PBI 15
+/// the GUI IPC's refusal text too, so the remaining surfaces can never drift
+/// apart. The messages stay byte-identical to what `POST /api/config` returned
+/// (the CLI and GUI tests pin them).
 #[derive(Debug, PartialEq)]
 pub enum ConfigUpdateError {
     UnknownHarness {
@@ -225,7 +225,7 @@ impl std::fmt::Display for ConfigUpdateError {
 }
 
 /// Check every supplied value against the vocabulary the file parses: the
-/// single validation every save path (web, CLI, GUI) runs before touching
+/// single validation every save path (CLI, GUI) runs before touching
 /// the disk.
 pub fn validate_config_update(update: &ConfigUpdate) -> Result<(), ConfigUpdateError> {
     if let Some(harness) = &update.default_harness
@@ -260,10 +260,10 @@ pub fn validate_config_update(update: &ConfigUpdate) -> Result<(), ConfigUpdateE
 }
 
 /// Validate `update`, upsert each supplied field onto the bytes on disk, and
-/// atomically persist — the one save path the web endpoint, the CLI, and
+/// atomically persist — the one save path the CLI and
 /// since PBI 15 the GUI share, so no surface duplicates the validation
 /// wording nor the line-preserving upsert. Returns the re-loaded file. An untouched update
-/// writes nothing (the web endpoint's touched rule); comments, unknown keys,
+/// writes nothing (the shared touched rule); comments, unknown keys,
 /// line endings, and file permissions keep the `write_config_file_atomically`
 /// contract.
 pub fn apply_config_update(path: &Path, update: &ConfigUpdate) -> Result<Option<FileConfig>> {
@@ -318,7 +318,7 @@ pub(crate) enum InsertStrategy {
 }
 
 /// Line-based TOML upsert shared by every config save path (the guided TUI
-/// and `saniwalens web` use the same implementation): replace the
+/// and the CLI/GUI save paths use the same implementation): replace the
 /// first line matching `key_matches` inside the strategy's region with
 /// `line`, otherwise insert `line` at the strategy's position. Everything
 /// else — comments, blank lines, other sections, header spelling — is
@@ -519,7 +519,7 @@ pub(crate) fn render_default_harness(existing: Option<&str>, harness: &str) -> S
 
 /// New file text with top-level `language` set. Same line-preserving
 /// contract as `render_default_harness`: the guided TUI never wrote this
-/// key, but the Web GUI persists the header language toggle through it.
+/// key, but the native GUI persists the header language toggle through it.
 pub(crate) fn render_language(existing: Option<&str>, language: &str) -> String {
     let line = format!("language = \"{language}\"");
     upsert_toml_line(
@@ -1134,10 +1134,10 @@ db = "work.db"
     }
 
     #[test]
-    fn shared_validation_rejects_every_field_with_the_web_wording() {
-        // BDD: the web `POST /api/config` and `saniwalens config --set`
+    fn shared_validation_rejects_every_field_with_the_shared_wording() {
+        // BDD: the retired web `POST /api/config` and `saniwalens config --set`
         // refuse the same inputs with the same words — one `Display` both
-        // surfaces render. The web tests pin the codes; these pin the text.
+        // surfaces render. The CLI and GUI tests pin the text.
         for (update, code, message) in [
             (
                 update_with(Some("borg"), None, None),
@@ -1189,8 +1189,7 @@ db = "work.db"
 
     #[test]
     fn shared_apply_validates_before_touching_the_disk() {
-        // BDD: a refused write leaves no config file behind — the same
-        // guarantee the web test asserts for `POST /api/config`.
+        // BDD: a refused write leaves no config file behind.
         let fix = SaveFixture::new("apply-refused");
         let error =
             apply_config_update(&fix.path, &update_with(Some("borg"), None, None)).unwrap_err();
@@ -1249,8 +1248,8 @@ db = "work.db"
 
     #[test]
     fn shared_apply_leaves_an_untouched_update_unwritten() {
-        // BDD: a read-only pass writes nothing — the web endpoint's touched
-        // rule, so `GET`-equivalent traffic never churns the file.
+        // BDD: a read-only pass writes nothing — the shared touched
+        // rule, so read-equivalent traffic never churns the file.
         let fix = SaveFixture::new("apply-untouched");
         let reloaded = apply_config_update(&fix.path, &update_with(None, None, None)).unwrap();
         assert!(reloaded.is_none());

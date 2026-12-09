@@ -23,26 +23,13 @@ fmt:
 build:
     cargo build --release
 
-# zero-dependency JS gate (PBI 08): syntax-check every src/web/assets/*.js and
-# assert i18n en/ja key parity via node:test. No browser, no npm install, seconds.
-web-check:
-    npm --prefix e2e run web-check
-
-# browser e2e (Playwright, Chromium only, optional): full suite
-e2e:
-    npm --prefix e2e install
-    npm --prefix e2e run e2e
-
-# browser e2e smoke only (launch + overview + language toggle)
-e2e-smoke:
-    npm --prefix e2e install
-    npm --prefix e2e run e2e-smoke
-
-# aggregate junit e2e results (PBI 06): per-test retry counts and duration
-# p50/p95 from test-results/junit.xml (or paths given as args). Zero-dependency
-# Node stdlib. p95 is only comparable within the same environment.
-e2e-summary *args:
-    npm --prefix e2e run junit-summary -- {{args}}
+# zero-dependency GUI dictionary gates (PBI 17): the desktop GUI's ja
+# literals stay CP932-encodable with a pinned per-family floor
+# (scripts/cp932-gui.test.mjs over gui/dist/app.js) and its en/ja
+# dictionaries stay key-symmetric (scripts/gui-parity.test.mjs). No browser,
+# no npm install, seconds.
+gui-check:
+    node --test scripts/cp932-gui.test.mjs scripts/gui-parity.test.mjs
 
 # print a CHANGELOG section draft for a git range (PBI 26):
 # `just release-notes v0.5.4..HEAD`. Draft only — the maintainer pastes,

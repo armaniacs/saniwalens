@@ -135,7 +135,7 @@ impl HeadlessRun {
     /// Wait for the child and hand back its status. The child stays in the
     /// guard until the wait succeeds, so a failed wait still leaves it for
     /// `Drop` to kill and reap; only a waited child is taken out. With `stop`
-    /// set (the web server shutting down), the wait bails promptly so the
+    /// set (a shutdown was requested), the wait bails promptly so the
     /// guard drops — and kills — without waiting out the deadline.
     fn wait_for_status(
         &mut self,
@@ -323,7 +323,7 @@ pub(crate) fn raw_log_path(err: &anyhow::Error) -> Option<PathBuf> {
 }
 
 /// Best-effort removal of the raw run log named by a headless failure: for
-/// callers whose contract removes the log on every terminal (the web plan
+/// callers whose contract removes the log on every terminal (the GUI plan
 /// run, the `--apply` handoff), the `Err` path carries the path only in the
 /// chain — no `log_path` binding — and the typed error never references the
 /// file again, so leaving it would strand a secret-bearing log in the shared
@@ -378,36 +378,6 @@ pub(crate) fn run_headless(
 /// waiting out the deadline. The kill itself stays in `HeadlessRun`'s `Drop` —
 /// this only shortens the wait, so normal completion is byte-for-byte the
 /// same path.
-/// `run_headless_abortable_with_progress`: the server-owned run whose child
-/// wait also watches `stop`, plus a progress tap: every rendered progress line
-/// (the same short text the terminal shows) is handed to `emit` as it
-/// streams, so a server-owned run can forward advisor activity to SSE without
-/// touching the CLI's stderr rendering. The tap runs on the worker thread.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_headless_abortable_with_progress(
-    binary: &str,
-    leading: &[&str],
-    prompt: &str,
-    render_line: Option<RunLineRenderer>,
-    beat: Beat,
-    timeout: Option<Duration>,
-    keep_log: bool,
-    stop: &AtomicBool,
-    progress: Option<&dyn Fn(&str)>,
-) -> Result<(ExitStatus, PathBuf)> {
-    run_logged(
-        binary,
-        leading,
-        prompt,
-        RawSink::Render(render_line),
-        beat,
-        timeout,
-        keep_log,
-        Some(stop),
-        progress,
-    )
-}
-
 /// `run_headless` for `--verbose`: the same logged pipe — run log, heartbeat,
 /// and the kill/reap deadline — with the raw stream relayed verbatim to the
 /// user's stdout instead of rendered. No renderer rides this route: the raw
@@ -795,8 +765,8 @@ fn drive_stream(
 
 /// How often the reader wait re-checks the deadline and the server stop flag:
 /// a quiet child is noticed within one tick instead of only at the deadline.
-/// Mirrors the SSE `SSE_RECV_TIMEOUT` tick in `web::server` — the same
-/// shutdown-within-one-tick contract, one layer down.
+/// The same shutdown-within-one-tick contract the SSE stream once kept, one
+/// layer down.
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The next item from the reader, or `None` when the reader disconnected.
@@ -991,32 +961,6 @@ mod tests {
                 .any(|cause| cause.to_string().contains("timeout")),
             "the deadline still names itself: {err:#}"
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_shutdown_failure_is_typed() {
-        // A server shutdown during the run is the typed interruption — never
-        // a deadline failure by word or by accident.
-        let stop = AtomicBool::new(true);
-        let err = run_headless_abortable_with_progress(
-            "/bin/sh",
-            &["-c", "sleep 30"],
-            "ignored",
-            None,
-            fast_beat(),
-            Some(Duration::from_secs(30)),
-            false,
-            &stop,
-            None,
-        )
-        .expect_err("the shutdown flag ends the run");
-        assert!(
-            err.chain()
-                .any(|cause| cause.downcast_ref::<RunInterrupted>().is_some()),
-            "{err:#}"
-        );
-        assert!(!err.to_string().contains("timeout"), "{err}");
     }
 
     #[cfg(unix)]

@@ -1,21 +1,107 @@
 //! Read and rewrite the tool's own config file (`docs/specs/cli.md`).
 //!
 //! With no `--set` the command prints the file; with `--set` it validates
-//! and persists through the same path the web `POST /api/config` endpoint
-//! uses (`config_file::apply_config_update`), so the validation wording and
-//! the line-preserving upsert can never drift between the two surfaces.
-//! The JSON output is the web `GET /api/config` response struct serialized,
-//! so a CLI `--format json` and the endpoint body carry the same keys.
+//! and persists through `config_file::apply_config_update`, so the
+//! validation wording and the line-preserving upsert can never drift between
+//! the CLI and the native GUI, which reads through the same loader. The
+//! JSON output is the `ConfigResponse` struct serialized, so a CLI
+//! `--format json` and the GUI `get_config` IPC carry the same keys.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use crate::adapter::config_file::{ConfigUpdate, apply_config_update, validate_config_update};
+use crate::adapter::harness::Harness;
 use crate::session_env::{SessionEnv, config_file_path};
-use crate::web::api::{ConfigResponse, read_config_data};
 
 use super::{Align, Format, TableSpec, emit_json};
+
+/// One configured profile as exposed by the shared `ConfigResponse` (served
+/// by `saniwalens config` and the GUI `get_config` IPC).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConfigProfile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db: Option<String>,
+}
+
+/// Typed response returned by the shared `read_config_data`: the file's own
+/// values plus the resolved effective defaults. Served by `saniwalens
+/// config --format json` and the GUI `get_config` IPC — the same struct
+/// serialized twice, never two shapes paraphrasing each other.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConfigResponse {
+    pub exists: bool,
+    pub path: Option<String>,
+    pub default_harness: Option<String>,
+    pub language: Option<String>,
+    pub profiles: BTreeMap<String, ConfigProfile>,
+    pub resolved_default_harness: &'static str,
+    pub resolved_language: &'static str,
+    pub language_source: &'static str,
+}
+
+/// Read the live `config.toml` and resolve the effective defaults through
+/// the same precedence the CLI uses (flags aside: file, then builtins).
+/// One loader (`config_file::load`) serves every reader, so all surfaces
+/// share one parse policy.
+pub fn read_config_data(env: &SessionEnv) -> Result<ConfigResponse> {
+    let path = config_file_path(env.config_home, env.home);
+    let file = match &path {
+        Some(path) => crate::adapter::config_file::load(path)?,
+        None => None,
+    };
+    // Same resolver the CLI uses, without flag overrides or the process
+    // locale (deterministic for tests, so `resolved_*` answers what the
+    // file alone resolves to).
+    let resolved = crate::session_env::resolve_cli_with_language(None, None, None, None, env)?;
+    let exists = file.is_some();
+    let profiles = file
+        .as_ref()
+        .map(|file| {
+            file.profiles
+                .iter()
+                .map(|(name, profile)| {
+                    (
+                        name.clone(),
+                        ConfigProfile {
+                            harness: profile.harness.clone(),
+                            db: profile.db.as_ref().map(|db| db.display().to_string()),
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(ConfigResponse {
+        exists,
+        path: path.as_ref().map(|path| path.display().to_string()),
+        default_harness: file.as_ref().and_then(|file| file.default_harness.clone()),
+        language: file.as_ref().and_then(|file| file.language.clone()),
+        profiles,
+        resolved_default_harness: resolved.harness.label(),
+        resolved_language: resolved.language.label(),
+        language_source: resolved.language_source.label(),
+    })
+}
+
+/// Which `config.toml` `db` a harness's store resolution may apply: only the
+/// default harness's. A configured `db` names ONE harness's store file, so a
+/// switched harness must never resolve to it — its analyze would open (and
+/// `ReadWrite` materialize) the wrong store. Pure over its inputs, and the
+/// single gate every store-resolving route goes through; `--db` precedence
+/// is resolved by the caller, not here. `pub` so the GUI's harness switch
+/// applies the same rule.
+pub fn config_db_for_harness(
+    harness: Harness,
+    default_harness: Harness,
+    config_db: Option<&Path>,
+) -> Option<&Path> {
+    (harness == default_harness).then_some(config_db).flatten()
+}
 
 /// Fold `--set KEY=VALUE` pairs into an update. Keys are `default_harness`,
 /// `language`, or `profile.<name>` (each naming a harness); anything else is
@@ -79,9 +165,9 @@ pub(crate) fn config_rows(data: &ConfigResponse) -> Vec<Vec<String>> {
     rows
 }
 
-/// Run the `config` command: validate first (the web endpoint's order —
-/// values before the file location), persist when `--set` named anything,
-/// then print the resulting config.
+/// Run the `config` command: validate first (values before the file
+/// location), persist when `--set` named anything, then print the resulting
+/// config.
 pub(crate) fn run_config(env: &SessionEnv, sets: Vec<String>, format: Format) -> Result<()> {
     let update = build_update(&sets)?;
     validate_config_update(&update).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -144,9 +230,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_validation_keeps_the_web_endpoint_wording() {
-        // The CLI renders this `Display` into stderr; the web endpoint maps
-        // the same value to its error code. Both sides pin the other here.
+    fn shared_validation_keeps_the_ipc_wording() {
+        // The CLI renders this `Display` into stderr; the GUI maps
+        // the same value to its notification. Both sides pin the other here.
         let update = ConfigUpdate {
             default_harness: Some("borg".to_string()),
             ..ConfigUpdate::default()

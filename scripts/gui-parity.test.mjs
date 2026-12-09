@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 
 import { keyDiff } from "./keydiff.mjs";
 
-const appUrl = new URL("../../gui/dist/app.js", import.meta.url);
+const appUrl = new URL("../gui/dist/app.js", import.meta.url);
 
 // Scan a double-quoted string starting at the opening quote, honouring
 // backslash escapes; returns the index just past the closing quote.

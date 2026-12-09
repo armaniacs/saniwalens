@@ -4,7 +4,7 @@
 //! Pure: the pipeline reports through the [`ProgressSink`] trait, and the
 //! [`Digest`] takes the current time as a parameter, so the throttle and the
 //! heartbeat are deterministic under test. The shell that owns the clock and
-//! the transport lives in the web layer.
+//! the transport lives in the caller (the CLI run loop, the GUI progress event).
 //!
 //! An update carries a stage, counts, and at most a short `detail` label that
 //! the caller derives from a fixed vocabulary (an advisor tool name), never a

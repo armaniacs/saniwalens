@@ -343,7 +343,21 @@ pub type JsonQueryResult = (Vec<String>, Vec<Vec<serde_json::Value>>, bool);
 /// the wire size, and the cap absorbs that known factor.
 pub(crate) const JSON_ROW_BYTE_CAP: usize = 8 * 1024 * 1024;
 
-/// Typed failure returned by [`Store::query_json_readonly_bounded`] so Web/CLI
+/// Default row cap for the bounded read-only SQL entry point
+/// ([`Store::query_json_readonly_bounded`]): the GUI's SQL panel pages from
+/// here unless the caller names a tighter limit.
+pub const DEFAULT_SQL_LIMIT: usize = 200;
+
+/// Hard row ceiling for the bounded read-only SQL entry point: larger asks
+/// refuse instead of materializing unbounded rows.
+pub const MAX_SQL_LIMIT: usize = 5_000;
+
+/// Wall-clock budget for one bounded read-only SQL execution: the
+/// `progress_handler` aborts past this, so a runaway query fails instead of
+/// hanging the caller.
+pub const SQL_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Typed failure returned by [`Store::query_json_readonly_bounded`] so GUI/CLI
 /// callers can distinguish read-only violations and syntax failures (`400`)
 /// from query timeouts (`408`) without string-matching `anyhow::Error`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -659,6 +673,9 @@ impl Store {
     /// `PRAGMA query_only = ON`, installs a strict read-only SQLite authorizer
     /// allowlist, verifies `stmt.readonly()`, and aborts runaway execution via
     /// `progress_handler` once `timeout` elapses.
+    ///
+    /// The GUI's read-only SQL panel calls this through the shared bounds
+    /// below, so the panel and any future caller cap the same way.
     pub fn query_json_readonly_bounded(
         &mut self,
         sql: &str,

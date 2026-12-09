@@ -10,14 +10,18 @@
 //! tripwire does not grow the very file it guards.
 
 /// The measured size of `src/cli/mod.rs` at the latest budget change (the
-/// doctor-ja handoff of 2026-12-08 (PBI 03): 1,241 lines, for the `language`
+/// web final removal of 2026-12-09 (PBI 17): 1,228 lines, for deleting the
+/// `Web` variant and its dispatch arm (the shared transaction lives in
+/// `cli/optimize_transact.rs`, the shared query parsing in `cli/query.rs`,
+/// not in the shell). The doctor-ja handoff of 2026-12-08 (PBI 03): 1,241
+/// lines, for the `language`
 /// handoff into the `doctor` arm (all wording lives in
 /// `cli/views/doctor.rs`'s `DoctorText`, never the shell). The web-EOL note of 2026-12-08: 1,240 lines, one line over the PBI-12
 /// briefing-edit baseline for the two-line `Web` end-of-life doc comment.
 /// The briefing edit commands of 2026-12-08 (PBI 12): 1,239 lines, for the
 /// `Apply` and `Rollback` variants and their two dispatch arms (all
 /// validation, roots resolution, and rendering lives in `cli/briefing.rs`,
-/// beside the shared transaction in `web::optimize_transact`, not in the
+/// beside the shared transaction in `cli/optimize_transact.rs`, not in the
 /// shell). The export command of 2026-12-06 (PBI 11): 1,150 lines, for the `Export`
 /// variant and its one dispatch arm (all assembly and scrubbing lives in
 /// `cli/export.rs`, beside the shared builders in `cli/views/`, not in the
@@ -52,7 +56,7 @@
 /// landing measured 3,383), with no slack — raising this constant is a review
 /// point, done in the same PR as the spec update it forces
 /// (`docs/specs/architecture.md`).
-const MOD_RS_LINE_BUDGET: usize = 1241;
+const MOD_RS_LINE_BUDGET: usize = 1228;
 
 /// The remedy half of the tripwire's failure message, pinned here so its
 /// wording cannot drift away from what it prescribes.

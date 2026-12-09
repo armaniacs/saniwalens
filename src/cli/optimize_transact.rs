@@ -1,14 +1,14 @@
-//! Backup-backed selective apply & rollback for the `saniwalens web` optimize
-//! workflow (Slice 4, Task 2: step 3 of the PBI's implementation plan).
+//! Backup-backed selective apply & rollback shared by the CLI edit commands
+//! (`apply`, `rollback`) and the native GUI (`apply_optimize`,
+//! `rollback_optimize`).
 //!
-//! The browser reviews per-file diffs and applies single checked items; this
-//! module is the transaction underneath that button. It validates (frozen
+//! A reviewed plan applies single checked items; this module is the
+//! transaction underneath that decision. It validates (frozen
 //! gate, allowlist, preview checksums), snapshots the pre-apply bytes into a
 //! fresh generation under `$XDG_STATE_HOME/saniwalens/backups/`, mutates the
-//! targets atomically, and restores them on demand. The HTTP layer (Task 3)
-//! maps the typed errors to status codes (`403` for the allowlist refusals,
-//! `409` for the checksum/frozen refusals) and resolves the backups root via
-//! `cli::handoff::backups_dir`; nothing here knows HTTP.
+//! targets atomically, and restores them on demand. Nothing here knows HTTP
+//! or Tauri: the CLI maps the typed errors to stderr wording and exit codes,
+//! the GUI maps them to notification strings.
 //!
 //! All decisions reuse `core::optimize_apply` and never re-spell it, and all
 //! private paths/modes reuse the handoff/delivery helpers, so the safety and
@@ -19,20 +19,19 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::adapter::harness::Harness;
 use crate::cli::deliver::{create_private_dir_all, unique_temp_stem, write_private_file};
 use crate::cli::report::Style;
 use crate::core::optimize_apply as apply_core;
 
-// ---- Slice 4 Task 2: backup-backed selective apply & rollback ----
+// ---- Backup-backed selective apply & rollback ----
 //
-// The web optimize workflow lets a reviewed plan apply single file changes
-// and roll a whole applied generation back. This layer is that transaction:
+// A reviewed plan applies single file changes and rolls a whole applied
+// generation back. This layer is that transaction:
 // validate (frozen gate, allowlist, preview checksums), snapshot the
 // pre-apply bytes into a fresh backup generation, mutate the targets
-// atomically, and restore them on demand. The HTTP layer (a later task) maps
-// the typed errors below to status codes (`403` for [`ApplyError::NotAllowed`]
-// / [`RollbackError::NotAllowed`], `409` for the checksum/frozen refusals);
-// nothing here knows HTTP.
+// atomically, and restore them on demand. The CLI maps the typed errors
+// below to stderr wording; nothing here knows the surface.
 //
 // All decisions reuse `core::optimize_apply` — the allowlist predicate, the
 // TOCTOU comparison, the manifest round-trip with validation, the restore
@@ -80,9 +79,9 @@ pub struct ApplyOutcome {
 }
 
 /// Why an apply refused or failed. Paths and an OS detail at most — never
-/// file bodies. The HTTP layer maps `NotAllowed` to `403` and the checksum /
-/// frozen refusals to `409`; `WriteFailed` / `RollbackFailed` name the path
-/// that stopped the batch.
+/// file bodies. The CLI renders `NotAllowed` as a refusal naming the paths
+/// and the checksum / frozen refusals as precondition failures;
+/// `WriteFailed` / `RollbackFailed` name the path that stopped the batch.
 #[derive(Debug)]
 pub enum ApplyError {
     /// Mutations are disabled (the frozen gate): refusing before anything.
@@ -193,8 +192,8 @@ impl std::fmt::Display for ApplyError {
 impl std::error::Error for ApplyError {}
 
 /// Why a rollback refused or failed. Paths and a detail at most — never file
-/// bodies. `ExternallyModified` without the confirm flag maps to HTTP `409`;
-/// `NotAllowed` to `403`; `Frozen` to `409`.
+/// bodies. `ExternallyModified` without the confirm flag refuses as a
+/// precondition failure; `NotAllowed` and `Frozen` refuse outright.
 #[derive(Debug)]
 pub enum RollbackError {
     /// Mutations are disabled (the frozen gate): refusing before anything.
@@ -323,7 +322,6 @@ impl Drop for TempFile {
                 path.display()
             );
             eprintln!("{}", Style::stderr().warn(&message));
-            crate::web::failure::record_server_fault(&message);
         }
     }
 }
@@ -400,10 +398,9 @@ fn atomic_write_preserving_mode(path: &Path, bytes: &[u8]) -> std::io::Result<()
 /// `apply_selected` and `rollback_generation` serialize on this one lock, so
 /// two concurrent applies — or an apply racing a rollback — cannot interleave
 /// their read-validate-write steps and leave a generation whose record
-/// disagrees with the disk. One process is the whole scope by design: the
-/// web server is a single process, and file locking across processes is out
-/// of scope (each apply also names its own fresh generation dir, so two
-/// processes never share a generation to corrupt).
+/// disagrees with the disk. One process is the whole scope by design:
+/// cross-process file locking is out of scope (each apply also names its own
+/// fresh generation dir, so two processes never share a generation to corrupt).
 fn mutation_lock() -> &'static std::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
@@ -730,6 +727,48 @@ pub fn rollback_generation(
         restored.push(entry.path.clone());
     }
     Ok(restored)
+}
+
+// ---- Write-boundary roots (moved from the retired web optimize wiring) ----
+//
+// Both edit surfaces assemble the same boundary: the harness's global root
+// plus the store's adopted project roots. The predicate itself
+// (`is_allowed_path`) stays in `core::optimize_apply` and takes paths, never
+// a harness, so `core` keeps zero `adapter` imports.
+
+/// The global config root for `harness`, resolved from already-owned values
+/// (never read from the process here, so tests stay hermetic): the explicit
+/// Claude dir for `claude`, the XDG config home plus the home fallback for
+/// the other two — each through the same constructor the CLI uses, so the
+/// rule exists once.
+pub fn global_root_for(
+    harness: Harness,
+    claude_config_dir: Option<PathBuf>,
+    config_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    match harness {
+        Harness::Claude => Some(crate::adapter::config::claude_config_dir(
+            claude_config_dir.as_deref(),
+            home,
+        )?),
+        Harness::Opencode => Harness::opencode_config_dir(config_home, home),
+        Harness::Kilocode => Harness::kilocode_config_dir(config_home, home),
+    }
+}
+
+/// The project roots the boundary adopts: absolute paths that exist as
+/// directories **today**. Store roots are transcript-sourced strings (a
+/// `cwd` line, a storage DB's directory column), so any of them may be
+/// poisoned, stale (a moved-away or deleted project), or garbage; the
+/// boundary's authority is the user's actual environment, not the database's
+/// text. Store-free and env-free on purpose: the filter knows nothing about
+/// where the strings came from, only that adoption requires existence.
+pub fn adopt_project_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    roots
+        .into_iter()
+        .filter(|root| root.is_absolute() && root.is_dir())
+        .collect()
 }
 
 #[cfg(test)]
@@ -1757,5 +1796,73 @@ mod tests {
         );
         assert!(!path_is_symlink(&real));
         assert!(!path_is_symlink(&fix.global.join("missing.json")));
+    }
+
+    #[test]
+    fn global_roots_resolve_per_harness_without_env() {
+        // The finalized Harness → root mapping, pinned without touching the
+        // process env: opencode under XDG config, claude under its dir or the
+        // home fallback, kilo under its own XDG dir.
+        // Absolute on every platform: the XDG resolution requires absolute
+        // paths, and a literal `/tmp/...` is relative on Windows.
+        let config = std::env::temp_dir().join("saniwalens-synthetic-config");
+        let home = std::env::temp_dir().join("saniwalens-synthetic-home");
+        assert_eq!(
+            global_root_for(
+                Harness::Opencode,
+                None,
+                Some(config.as_path()),
+                Some(home.as_path())
+            ),
+            Some(config.join("opencode"))
+        );
+        assert_eq!(
+            global_root_for(Harness::Opencode, None, None, Some(home.as_path())),
+            Some(home.join(".config").join("opencode"))
+        );
+        assert_eq!(
+            global_root_for(
+                Harness::Claude,
+                Some(PathBuf::from("/tmp/synthetic-claude-dir")),
+                Some(config.as_path()),
+                Some(home.as_path())
+            ),
+            Some(PathBuf::from("/tmp/synthetic-claude-dir"))
+        );
+        assert_eq!(
+            global_root_for(Harness::Claude, None, None, Some(home.as_path())),
+            Some(home.join(".claude"))
+        );
+        assert_eq!(
+            global_root_for(
+                Harness::Kilocode,
+                None,
+                Some(config.as_path()),
+                Some(home.as_path())
+            ),
+            Some(config.join("kilo"))
+        );
+        assert_eq!(global_root_for(Harness::Opencode, None, None, None), None);
+    }
+
+    #[test]
+    fn adopt_project_roots_keeps_only_existing_directories() {
+        // The store's roots are transcript-sourced strings; the boundary only
+        // adopts the ones that name a real directory in this environment.
+        // A moved-away or deleted project root vanishes from the boundary —
+        // that is the intended behavior, pinned here too.
+        let scratch = ScratchDir::new("saniwalens-apply-transact", "adopt-roots");
+        let real = scratch.join("real-project");
+        std::fs::create_dir_all(&real).unwrap();
+        let file_root = scratch.join("a-file");
+        std::fs::write(&file_root, "not a directory").unwrap();
+        let adopted = adopt_project_roots(vec![
+            real.clone(),
+            scratch.join("missing-project"),
+            file_root,
+            PathBuf::new(),
+            PathBuf::from("saniwalens-synthetic-relative-root"),
+        ]);
+        assert_eq!(adopted, vec![real]);
     }
 }

@@ -35,7 +35,7 @@ pub struct PromptCandidatePayload {
     total_sources: usize,
 }
 
-/// Typed payload for `saniwalens prompts --format json` and `/api/views/prompts`.
+/// Typed payload for `saniwalens prompts --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PromptsPayload {
     pub total: i64,

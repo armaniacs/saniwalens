@@ -108,7 +108,8 @@ pub fn assemble_entry(parts: EntryParts, decision: Decision) -> AuditEntry {
     }
 }
 
-/// The `source` half of a machine-apply plan id: `cli` or `web` plus the
+/// The `source` half of a machine-apply plan id: `cli` (or the retired
+/// `web`, kept so old audit lines still parse) plus the
 /// first 12 hex characters of the items hash, so a plan-less apply still
 /// names a stable, short id (`cli-9f2ac401be77`).
 pub fn plan_id_for(source: &str, plan_sha256: &str) -> String {

@@ -23,12 +23,14 @@ use crate::store::{OpenMode, Store};
 
 pub(crate) mod briefing;
 pub(crate) mod cleanup;
-pub(crate) mod config;
+pub mod config; // `pub` so the GUI config IPC reuses the shared loader (PBI 17).
 pub(crate) mod deliver;
 pub mod export; // `pub` so the GUI export IPC reuses the CLI builder (PBI 14).
 pub(crate) mod handoff;
 pub(crate) mod headless;
 pub mod heartbeat;
+pub mod optimize_transact; // `pub` so the GUI apply/rollback IPCs reuse the shared transaction (PBI 17).
+pub mod query; // `pub` so the GUI view IPCs reuse the shared window parsing (PBI 17).
 pub(crate) mod report;
 pub mod views;
 pub mod window;
@@ -316,7 +318,7 @@ enum Command {
     },
     /// Read or rewrite the tool's own config file (`config.toml`): with no
     /// `--set` it prints the file, with `--set` it validates and persists
-    /// through the same path the web `POST /api/config` uses.
+    /// through the shared `config_file::apply_config_update`.
     /// See `docs/specs/cli.md`.
     Config {
         /// Write KEY=VALUE pairs: `default_harness`, `language`, or
@@ -339,14 +341,9 @@ enum Command {
         #[command(flatten)]
         format: FormatArgs,
     },
-    /// Interactive local Web dashboard (visual health check, overhead, and
-    /// catalog x usage explorer). Binds strictly to 127.0.0.1.
-    /// End-of-life: no new features; critical fixes only. New work goes to
-    /// the CLI and the native GUI (`saniwalens-gui`).
-    Web(crate::web::WebArgs),
     /// Apply reviewed briefing items non-interactively: the scriptable
-    /// counterpart to the `tui` guide and the web `POST
-    /// /api/optimize/apply` endpoint, running its very same transaction.
+    /// counterpart to the `tui` guide, running the shared
+    /// `optimize_transact` transaction the native GUI reuses.
     /// Items arrive as JSON (an argument, or stdin when omitted). Without
     /// `--yes` this only validates and writes nothing; with `--yes` it
     /// writes through a backup generation `rollback` restores.
@@ -368,8 +365,8 @@ enum Command {
         db: Option<PathBuf>,
     },
     /// Restore a backup generation `apply --yes` left behind: the
-    /// scriptable counterpart to the web `POST /api/optimize/rollback`
-    /// endpoint, running its very same transaction. Without `--yes` this
+    /// scriptable counterpart to the GUI restore, running the shared
+    /// `optimize_transact` transaction. Without `--yes` this
     /// only lists what the generation would restore.
     /// See `docs/specs/cli.md`.
     Rollback {
@@ -711,15 +708,6 @@ pub fn run() -> Result<()> {
                 yes,
             )
         }
-        Command::Web(args) => crate::web::run_web(
-            args,
-            harness,
-            config_db,
-            language,
-            resolved.language_source,
-            roots,
-            run_analyze,
-        ),
     }
 }
 
@@ -920,10 +908,9 @@ pub(crate) fn run_analyze(
     run_analyze_with_progress(harness, projects, db, &crate::core::progress::NoProgress)
 }
 
-/// [`run_analyze`] reporting its stages to `progress` (the Web worker's
-/// digest); the guard runs inside the prepare stage. `pub` so the GUI's
-/// analyze runs through the same guard-then-analyze entry as the Web jobs
-/// (`docs/specs/gui.md` seam table).
+/// [`run_analyze`] reporting its stages to `progress`; the guard runs
+/// inside the prepare stage. `pub` so the GUI's analyze runs through the
+/// same guard-then-analyze entry as the CLI (`docs/specs/gui.md` seam table).
 pub fn run_analyze_with_progress(
     harness: &Harness,
     projects: Option<PathBuf>,

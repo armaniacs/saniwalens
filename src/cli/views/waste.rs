@@ -84,7 +84,7 @@ pub struct UnknownLoadModesPayload {
     pub labels: Vec<String>,
 }
 
-/// Typed payload for `/api/views/waste` (and backing `saniwalens waste --format json`).
+/// Typed payload for `saniwalens waste --format json` (and the GUI `get_view` IPC).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct WastePayload {
     pub wedges: Vec<WasteRowPayload>,
@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn build_waste_payload_empty_store_matches_cli_and_web_contracts() {
+    fn build_waste_payload_empty_store_matches_cli_and_full_contracts() {
         let store = Store::in_memory().unwrap();
         let assembly = build_waste_payload(&store, &ScopeFilter::All, TimeRange::ALL).unwrap();
         assert!(assembly.payload.wedges.is_empty());
@@ -629,10 +629,10 @@ mod tests {
         assert!(warnings[0].contains("unknown load_mode (mystery_mode)"));
         assert!(warnings[1].contains("path globs too costly to evaluate (hostile-rule)"));
 
-        // Web payload serialization exposes unresolved_rules; CLI JSON omits it.
-        let web_json = serde_json::to_value(&assembly.payload).unwrap();
+        // Full payload serialization exposes unresolved_rules; CLI JSON omits it.
+        let full_json = serde_json::to_value(&assembly.payload).unwrap();
         assert_eq!(
-            web_json["unresolved_rules"],
+            full_json["unresolved_rules"],
             serde_json::json!(["hostile-rule"])
         );
         let cli_json = assembly.payload.cli_json().unwrap();

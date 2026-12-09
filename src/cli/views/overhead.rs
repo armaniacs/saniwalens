@@ -21,7 +21,7 @@ pub(crate) struct OverheadProjectRow {
     pub sessions: i64,
 }
 
-/// Typed payload for `saniwalens overhead --format json` and `/api/views/overhead`.
+/// Typed payload for `saniwalens overhead --format json` and the GUI `get_view` IPC.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct OverheadPayload {
     pub floor: Option<i64>,

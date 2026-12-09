@@ -333,10 +333,10 @@ fn diff_marks_added_removed_and_kept_lines() {
 mod symlink_write_safety {
     use std::path::{Path, PathBuf};
 
-    use saniwalens::core::optimize_apply::sha256_hex;
-    use saniwalens::web::optimize_transact::{
+    use saniwalens::cli::optimize_transact::{
         ApplyError, PendingWrite, apply_selected, dry_run_apply,
     };
+    use saniwalens::core::optimize_apply::sha256_hex;
 
     use crate::Fixture;
 

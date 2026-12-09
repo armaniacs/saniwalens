@@ -1,13 +1,15 @@
 // CP932 gate over the desktop GUI's ja literals (Tauri GUI Slice 1,
 // 2026-12-04). gui/dist/app.js is an ES module bound to window.__TAURI__, so
-// like web's boot.js it cannot be imported under Node: the gate reads its ja
+// it cannot be imported under Node: the gate reads its ja
 // literals out of the source text with the same double-quoted extraction
 // (guiSourceEntries in cp932-check.mjs, the tiny-fix t1 precedent), checks
 // them with the shared checker, and pins a per-family floor under the single
 // `gui` family so copy silently vanishing from the in-page dictionary fails
 // the gate instead of quietly shrinking it. The failure path is pinned
 // permanently by the violating fixture below, in the idiom of
-// cp932-fixture.test.mjs. Registered in web-check.mjs.
+// The failure path stays pinned permanently: a violating fixture replays
+// the failure instead of depending on a one-off manual edit.
+// Run via `just gui-check`.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -19,12 +21,11 @@ import {
   jaFamilyCounts,
 } from "./cp932-check.mjs";
 
-const appUrl = new URL("../../gui/dist/app.js", import.meta.url);
+const appUrl = new URL("../gui/dist/app.js", import.meta.url);
 const fixtureUrl = new URL("./fixtures/cp932-violating-gui.app.js", import.meta.url);
 
 // Per-family floor for the gui walk, pinned to the current count of ja
-// literals in gui/dist/app.js (same floors idiom as cp932.test.mjs's
-// JA_FAMILY_MINIMUMS). Adding ja copy only grows the family past the floor;
+// literals in gui/dist/app.js. Adding ja copy only grows the family past the floor;
 // lower it only in the same change that deliberately removes copy below it.
 const GUI_FAMILY_MINIMUMS = {
   gui: 241,
@@ -44,7 +45,7 @@ test("a planted U+2014 in a gui-shaped source fails the gate naming key and char
     { key: "gui.L8", char: "—", codePoint: "U+2014" },
   ]);
   // The failure output must name where the copy lives and which character
-  // broke the rule, exactly like the i18n walk's fixture pin.
+  // broke the rule.
   const failureMessage = rows.map(formatCp932Row).join(", ");
   assert.ok(failureMessage.includes("gui.L8"), failureMessage);
   assert.ok(failureMessage.includes("—"), failureMessage);
@@ -70,8 +71,8 @@ test("the real gui app.js ja literals are extracted and CP932-clean", async () =
 });
 
 test("a family below its floor or vanished fails the guard (reduced synthetic)", () => {
-  // Fixture idiom of cp932.test.mjs's reduced walk: a shrunken gui walk list
-  // must be reported against the floor, not pass as "still encodable".
+  // A shrunken gui walk list must be reported against the floor,
+  // not pass as "still encodable".
   const counts = jaFamilyCounts(guiSourceEntries('const a = "テスト";'));
   assert.deepEqual(counts, { gui: 1 });
   assert.deepEqual(guiFamilyShortfalls(counts), [`gui 1 < ${GUI_FAMILY_MINIMUMS.gui}`]);
