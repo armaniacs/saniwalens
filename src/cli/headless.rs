@@ -309,6 +309,32 @@ fn should_remove_run_log(success: bool, keep: bool) -> bool {
     success && !keep
 }
 
+/// The raw run log path carried by a headless failure's error chain
+/// (`run_logged` attaches it as `{RAW_LOG_CONTEXT}: <path>`). The outermost
+/// `to_string()` would lose it, so walk the whole chain. One function so the
+/// failure path and every reader of it cannot drift apart.
+pub(crate) fn raw_log_path(err: &anyhow::Error) -> Option<PathBuf> {
+    err.chain().find_map(|cause| {
+        let text = cause.to_string();
+        let rest = text.strip_prefix(RAW_LOG_CONTEXT)?;
+        let path = rest.strip_prefix(": ")?;
+        Some(PathBuf::from(path))
+    })
+}
+
+/// Best-effort removal of the raw run log named by a headless failure: for
+/// callers whose contract removes the log on every terminal (the web plan
+/// run, the `--apply` handoff), the `Err` path carries the path only in the
+/// chain — no `log_path` binding — and the typed error never references the
+/// file again, so leaving it would strand a secret-bearing log in the shared
+/// temp dir. Failures that keep their log deliberately (`deliver.rs`, for
+/// user diagnosis) never call this.
+pub(crate) fn remove_raw_log_from_error(err: &anyhow::Error) {
+    if let Some(path) = raw_log_path(err) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Run the headless advisor with its raw output logged: spawn with stdout
 /// piped, write every raw line (and the child's stderr) to a private log, and
 /// surface only what the agent says — text parts on stdout (so a pipe like
@@ -819,17 +845,9 @@ mod tests {
             .expect("the fast test beat is non-zero")
     }
 
-    /// The raw log path carried by the failure context. The outermost
-    /// `to_string()` would lose it, so walk the whole chain.
-    fn raw_log_path(err: &anyhow::Error) -> Option<PathBuf> {
-        err.chain().find_map(|cause| {
-            let text = cause.to_string();
-            let rest = text.strip_prefix(RAW_LOG_CONTEXT)?;
-            let path = rest.strip_prefix(": ")?;
-            Some(PathBuf::from(path))
-        })
-    }
-
+    /// The raw log path carried by the failure context is the production
+    /// helper now (`super::raw_log_path`), so the tests read through the
+    /// same function the cleanup callers use — no drift between them.
     #[test]
     fn the_raw_log_path_is_found_through_the_context_chain() {
         let err = anyhow::anyhow!("boom").context("raw output: /tmp/saniwalens-run-example.log");
@@ -843,6 +861,24 @@ mod tests {
     fn the_raw_log_path_is_absent_without_the_context() {
         let err = anyhow::anyhow!("boom");
         assert_eq!(raw_log_path(&err), None);
+    }
+
+    #[test]
+    fn remove_raw_log_from_error_deletes_the_named_log_and_ignores_a_bare_error() {
+        // The cleanup contract's half: a failure shaped like production's
+        // (`raw output: <path>` in the chain) removes that file, while an
+        // error naming no log is a silent no-op instead of a panic.
+        let log = std::env::temp_dir().join(format!(
+            "saniwalens-headless-cleanup-{}",
+            std::process::id()
+        ));
+        std::fs::write(&log, "secret-bearing output\n").unwrap();
+        let err = anyhow::anyhow!("boom").context(format!("raw output: {}", log.display()));
+        remove_raw_log_from_error(&err);
+        assert!(!log.exists(), "the named log survived the cleanup");
+
+        let bare = anyhow::anyhow!("boom");
+        remove_raw_log_from_error(&bare);
     }
 
     #[test]

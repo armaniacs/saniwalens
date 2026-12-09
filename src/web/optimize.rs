@@ -898,7 +898,15 @@ fn run_plan_once(
     let render = params.harness.run_line_renderer();
     let (status, log_path) = runner
         .headless(&binary, &leading, &prompt, render, params.timeout)
-        .map_err(classify_run_error)?;
+        .map_err(|err| {
+            // The `Err` path carries the log path only in the error chain —
+            // no `log_path` binding — and the typed error below never
+            // references the file again: remove it here, before the
+            // classifier drops the path, so a timeout or shutdown cannot
+            // strand a secret-bearing log in the shared temp dir.
+            headless::remove_raw_log_from_error(&err);
+            classify_run_error(err)
+        })?;
     if !status.success() {
         let _ = std::fs::remove_file(&log_path);
         return Err(PlanError::AdvisorFailed(status.to_string()));
@@ -1988,6 +1996,92 @@ mod tests {
         assert!(matches!(mapped, PlanError::Interrupted), "{mapped:?}");
         assert_eq!(mapped.sse_parts().0, "plan_interrupted");
         assert!(!mapped.sse_parts().1.contains("timeout"));
+    }
+
+    /// A headless failure double: returns the production-shaped error — the
+    /// cause with the raw log path riding the `raw output:` context the way
+    /// `run_logged` attaches it — so the `Err` path is exercised with a real
+    /// log file on disk.
+    struct FailingHeadlessAdvisor {
+        log: PathBuf,
+        interrupt: bool,
+    }
+
+    impl crate::cli::AdvisorLaunch for FailingHeadlessAdvisor {
+        fn direct(
+            &mut self,
+            _binary: &str,
+            _leading: &[&str],
+            _prompt: &str,
+        ) -> anyhow::Result<std::process::ExitStatus> {
+            Ok(success_status())
+        }
+
+        fn headless(
+            &mut self,
+            _binary: &str,
+            _leading: &[&str],
+            _prompt: &str,
+            _render: Option<crate::adapter::harness::RunLineRenderer>,
+            _timeout: Option<std::time::Duration>,
+        ) -> anyhow::Result<(std::process::ExitStatus, PathBuf)> {
+            let err = if self.interrupt {
+                anyhow::Error::new(headless::RunInterrupted)
+            } else {
+                anyhow::anyhow!("boom")
+            };
+            Err(err.context(format!("raw output: {}", self.log.display())))
+        }
+    }
+
+    #[test]
+    fn a_headless_error_removes_the_raw_log_instead_of_leaking_it() {
+        // The `Err`-path shape: the runner fails with the kept log's path in
+        // its chain, and the typed error never references the file again — so
+        // the run must remove it on the way out instead of stranding a
+        // secret-bearing log in the shared temp dir.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "err-log-leak");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let plans = scratch.join("plans");
+        let log = scratch.join("run.log");
+        std::fs::write(&log, "secret-bearing advisor output\n").unwrap();
+
+        let params = opencode_params(&scratch, &db, &plans);
+        let mut stub = FailingHeadlessAdvisor {
+            log: log.clone(),
+            interrupt: false,
+        };
+        let err = run_plan_once(&mut stub, &params).unwrap_err();
+        assert!(matches!(err, PlanError::RunFailed(_)), "{err:?}");
+        assert!(
+            !log.exists(),
+            "the raw log survived its failed run: {log:?}"
+        );
+    }
+
+    #[test]
+    fn a_shutdown_error_removes_the_raw_log_and_still_interrupts() {
+        // The shutdown-mid-run shape: the log goes, and the classification
+        // still says interrupted — the cleanup must not flatten the kind.
+        let scratch = ScratchDir::new("saniwalens-web-opt-unit", "interrupt-log-leak");
+        let db = scratch.join("store.db");
+        seed_store_with_session(&db);
+        let plans = scratch.join("plans");
+        let log = scratch.join("run.log");
+        std::fs::write(&log, "secret-bearing advisor output\n").unwrap();
+
+        let params = opencode_params(&scratch, &db, &plans);
+        let mut stub = FailingHeadlessAdvisor {
+            log: log.clone(),
+            interrupt: true,
+        };
+        let err = run_plan_once(&mut stub, &params).unwrap_err();
+        assert!(matches!(err, PlanError::Interrupted), "{err:?}");
+        assert!(
+            !log.exists(),
+            "the raw log survived its interrupted run: {log:?}"
+        );
     }
 
     #[test]

@@ -1056,7 +1056,11 @@ body).
   streamed"; counts alone cannot carry a path or a body, and every other
   error kind keeps the plain frame), `advisor_failed` (non-zero exit), `plan_failed`
   (briefing/save/spawn); the failure display carries no temp paths or
-  bodies (those ride server stderr);
+  bodies (those ride server stderr); the raw run log is removed on every
+  terminal ― success, non-zero exit, capped-read failure, and headless
+  error (timeout, shutdown interruption) alike ― because it may echo
+  secrets and no typed error references it afterwards, so a timed-out or
+  interrupted run never strands a log in the shared temp dir;
   user directives carry one limit, core's `DIRECTIVE_MAX_CHARS`, binding
   the whitespace-collapsed single-line form: over the limit is a `400`
   naming the true limit, accepted notes travel uncut and the response
