@@ -24,10 +24,10 @@ Scenario: 契約破壊は検出される
 ```
 
 ## 受け入れ基準
-- [ ] `docs/specs/`にexport契約 (version・フィールド・redact方針) が明記される
-- [ ] `export --format json`が契約通りの出力を返す (stdoutはJSONのみ、freshnessはstderrの既存規約維持)
-- [ ] 破壊的変更を検出する契約テストがある
-- [ ] 実transcript・実config由来の値はテスト・specに含めない
+- [x] `docs/specs/`にexport契約 (version・フィールド・redact方針) が明記される
+- [x] `export --format json`が契約通りの出力を返す (stdoutはJSONのみ、freshnessはstderrの既存規約維持)
+- [x] 破壊的変更を検出する契約テストがある
+- [x] 実transcript・実config由来の値はテスト・specに含めない
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -76,8 +76,8 @@ grep -rn "typed.*payload\|Serialize" src/cli/views/ | head -20
 - store schema変更ではなくexport契約の固定が目的 — 混同しない
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み
