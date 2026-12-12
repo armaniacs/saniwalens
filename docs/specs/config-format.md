@@ -247,7 +247,7 @@ baseline: the caller's retry, whose own fresh read includes the external
 change, merges and succeeds. The accepted gaps, both spec'd: a first save by
 this process has no baseline and cannot detect an edit that predates it, and
 an in-process save whose render was read before another in-process save's
-write still wins (the web handler is the only in-process writer and re-reads
-per request). A file deleted since the last save is recreated, not refused:
+write still wins (each in-process writer — the CLI `config` command and the
+GUI's `save_config` IPC — re-reads before writing). A file deleted since the last save is recreated, not refused:
 there is nothing on disk to clobber. Kill safety is unchanged (atomic rename
 until the end); power-loss guarantees (fsync) remain out of scope.

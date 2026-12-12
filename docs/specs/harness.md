@@ -273,7 +273,7 @@ variant is one `facts()` arm plus the data it carries. Six methods
 intentionally stay as per-harness matches because they carry behavior, paths,
 or structured capability flags rather than static copy: `capabilities`
 (returning `HarnessCapabilities` — measured v1 telemetry support and
-`gap_notes` surfaced by `GET /api/meta`), `launch_command`,
+`gap_notes`, carried on that struct), `launch_command`,
 `interactive_launch_command`, `run_line_renderer`, `inventory_preamble`, and
 `db_file_name` (plus `analyze`, `catalog_surfaces`, and `copy`, which are
 data/dispatch arms). `HarnessFacts` is adapter-local: the shell consumes the

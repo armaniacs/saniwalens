@@ -546,7 +546,7 @@ the `y`/`n`/`q` choice lines, the display-recovery line, and the headless
 proposal-only status line, so the `y`/`n`/`q` parse contract is
 language-independent. `optimize --verbose` names the deciding layer on stderr
 (`language: <en|ja> (decided by flag|config|locale|default)`), so prompt bytes
-are identical with or without the flag. The browser GUI keeps its own JS
+are identical with or without the flag. The native GUI keeps its own JS
 dictionary (`gui/dist/app.js`): the Rust CLI catalog and the JS
 dictionary share no source across runtimes (each layer owns its wording), so
 doctor's CLI `DoctorText` and the GUI dictionary are documented as separate —
