@@ -26,7 +26,7 @@ pub(crate) mod cleanup;
 pub mod config; // `pub` so the GUI config IPC reuses the shared loader (PBI 17).
 pub(crate) mod deliver;
 pub mod export; // `pub` so the GUI export IPC reuses the CLI builder (PBI 14).
-pub(crate) mod handoff;
+pub mod handoff; // `pub` so the GUI plan IPC reuses the plan seams (PBI 17).
 pub(crate) mod headless;
 pub mod heartbeat;
 pub mod optimize_transact; // `pub` so the GUI apply/rollback IPCs reuse the shared transaction (PBI 17).

@@ -184,6 +184,25 @@ names a harness: the same contract the analyze seam keeps
 renderer; kilo is an OpenCode fork and shares the event stream, so a headless
 kilo run is the same arm, still gated on `--auto` by its launch shape.
 
+**Advisor binary resolution and run budget.** The spawn uses the bare binary
+name, so PATH order wins exactly as before — except when PATH cannot see it
+at all. A GUI app launched from Finder/Dock inherits a minimal PATH, so a
+user-local install (`~/.bun/bin`, Homebrew, mise shims) that every terminal
+sees is invisible to it. In exactly that case the spawn resolves to the
+first hit from the user-install probe (`cli/headless.rs`: home-anchored
+dirs, then the two Homebrew prefixes); PATH keeps priority, and when nothing
+resolves the bare name rides through with the original "is it installed and
+on PATH?" wording. The GUI routes that wording to the CLI-copy notice, so
+the window always shows a runnable command instead of a raw spawn error.
+The run-output budget is 16× `PLAN_MAX_BYTES` (1 MiB): a 91-session /
+8-project store drove the advisor past the old 256 KiB stop at 266172 bytes
+of tool chatter before any plan text arrived, so the hard stop sits above
+the observed band while staying a backstop against a true firehose. The GUI
+plan seam keeps the run log even on success (`keep_log: true` via
+`headless_with_progress`) because it reads the plan text from that log
+after the child exits, then removes the file itself; the plain headless
+path lets the guard delete on success because its caller never reads it.
+
 **Heartbeat.** The quiet-stretch logic lives in one place (`heartbeat`,
 `cli/heartbeat.rs`), so the due decision is a pure function and the tests'
 beat model drives the same decision as the spawn.

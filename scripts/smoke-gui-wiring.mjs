@@ -124,6 +124,60 @@ check(
   "en-only: [" + enKeys.filter((k) => !jaKeys.includes(k)).join(", ") +
     "], ja-only: [" + jaKeys.filter((k) => !enKeys.includes(k)).join(", ") + "]",
 );
+for (const key of [
+  "progress.elapsed",
+  "optimize.notice.noAdvisor",
+  "optimize.notice.emptyPlan",
+  "optimize.timeout",
+  "optimize.timeoutPlaceholder",
+  "optimize.previewHow",
+  "optimize.previewApplicableNote",
+  "optimize.previewProposalNote",
+  "optimize.noChanges",
+  "optimize.diffShow",
+  "optimize.diffSummary",
+  "optimize.diffTruncated",
+  "inventory.clear",
+  "inventory.shown",
+  "inventory.noMatch",
+  "inventory.filterLabel",
+  "inventory.filterTextPlaceholder",
+  "inventory.filterNumberPlaceholder",
+  "inventory.sortHint",
+]) {
+  check(
+    "dictionaries carry " + key + " in en and ja",
+    enKeys.includes(key) && jaKeys.includes(key),
+    "en: " + enKeys.includes(key) + ", ja: " + jaKeys.includes(key),
+  );
+}
+
+// (4b) Live run indicator: the spinner + elapsed ids in index.html, driven
+// from the app.js busy counter on every long flow.
+check(
+  "progress panel carries the spinner and elapsed ids",
+  html.includes('id="progress-spinner"') && html.includes('id="progress-elapsed"'),
+  "the live indicator needs both ids in index.html",
+);
+check(
+  "optimize panel carries the timeout field",
+  html.includes('id="optimize-timeout"'),
+  "the optimize panel needs the timeout input in index.html",
+);
+check(
+  "optimize panel carries the inline progress feed",
+  html.includes('id="optimize-progress"') &&
+    html.includes('id="optimize-progress-log"') &&
+    html.includes('id="optimize-spinner"') &&
+    html.includes('id="optimize-elapsed"'),
+  "the optimize panel needs the inline progress ids in index.html",
+);
+check(
+  "busy counter brackets the long flows",
+  (js.match(/setBusy\(true\)/g) || []).length >= 5 &&
+    (js.match(/setBusy\(false\)/g) || []).length >= 5,
+  "analyze, plan, apply, sweep, and rollback must all bracket setBusy",
+);
 
 // (5) Trend chart path: renderTrend calls renderTrendChart, which builds
 // an inline SVG (.chart-svg) with createElementNS.
@@ -305,8 +359,35 @@ check(
 );
 check(
   "preview distinguishes applicable checkboxes from proposal-only rows",
-  js.includes('box.type = "checkbox"') && js.includes("proposal_only.map("),
+  js.includes('box.type = "checkbox"') && js.includes("proposalOnly.map("),
   "applicable must offer checkboxes while proposal-only never does",
+);
+check(
+  "plan payload fields are read in the backend's camelCase shape",
+  js.includes("plan.planPath") &&
+    js.includes("plan.proposalOnly") &&
+    js.includes("change.expectedSha256") &&
+    js.includes("change.afterText"),
+  "the frontend must read the camelCase OptimizePlanPayload fields",
+);
+check(
+  "applicable preview shows a diff and explanatory notes",
+  js.includes("renderDiffDetails(change)") &&
+    js.includes("change.diff") &&
+    js.includes("optimize.previewHow") &&
+    js.includes("optimize.previewApplicableNote"),
+  "the preview must show the diff and explain what applying means",
+);
+check(
+  "nothing is pre-selected after a plan is built",
+  js.includes("selectedPaths = new Set();"),
+  "the plan preview must start with zero checked boxes",
+);
+check(
+  "a no-change verdict renders the explanation note",
+  js.includes('t("optimize.noChanges")') &&
+    js.includes("plan.applicable.length === 0 && plan.proposalOnly.length === 0"),
+  "an empty plan must explain itself instead of showing empty tables",
 );
 // module scope, so it cannot load under Node — extract the
 // dependency-free functions out of the source text and run them instead.
@@ -493,6 +574,33 @@ check(
   "only the headless wording routes",
 );
 
+const isAdvisorMissing = loadPure("isAdvisorMissing");
+check(
+  "missing-advisor spawn failure routes to the CLI-copy notice",
+  isAdvisorMissing("run the headless advisor: launch `opencode run --format json` — is it installed and on PATH?: No such file or directory (os error 2)") === true,
+  "the backend spawn wording must match",
+);
+check(
+  "ordinary failures do not route to the missing-advisor notice",
+  isAdvisorMissing("run optimize plan: no analyzed store found") === false &&
+    isAdvisorMissing(null) === false &&
+    isAdvisorMissing("optimize: `optimize` needs a headless harness (opencode)") === false,
+  "only the spawn wording routes",
+);
+
+const isEmptyPlan = loadPure("isEmptyPlan");
+check(
+  "empty advisor output routes to the retry notice",
+  isEmptyPlan("run optimize plan: empty_plan: the advisor produced no readable text, so no plan file was written") === true,
+  "the backend empty_plan wording must match",
+);
+check(
+  "ordinary failures do not route to the empty-plan notice",
+  isEmptyPlan("run optimize plan: no analyzed store found") === false &&
+    isEmptyPlan(null) === false,
+  "only the empty_plan wording routes",
+);
+
 // (11) Slice 3b Task B apply side: the inline confirm dialog (never an OS
 // dialog), the dry-run → confirm ladder, the frozen pre-disable, and the
 // generation display.
@@ -597,13 +705,86 @@ check(
 
 // (12) The preview → IPC mapping, executed: only checked applicable rows
 // become items (proposal-only never does), and an empty after-text deletes.
+const applyInventoryView = loadPure("applyInventoryView");
+const invColumns = [
+  { key: "kind", label: "kind" },
+  { key: "id", label: "surface" },
+  { key: "static_tokens", label: "static", numeric: true },
+  { key: "uses", label: "uses", numeric: true },
+];
+const invRows = [
+  { kind: "skill", id: "Beta", static_tokens: 500, uses: 0 },
+  { kind: "skill", id: "alpha", static_tokens: 1500, uses: 3 },
+  { kind: "agent", id: "Gamma", static_tokens: null, uses: 1 },
+];
+check(
+  "inventory text filter matches substring, case-insensitively",
+  JSON.stringify(applyInventoryView(invRows, invColumns, { kind: "SKI" }, { column: null, dir: "asc" }).map((r) => r.id)) ===
+    JSON.stringify(["Beta", "alpha"]),
+  "text filter must be a case-insensitive substring match",
+);
+check(
+  "inventory numeric filter compares with >= and bare equality",
+  JSON.stringify(applyInventoryView(invRows, invColumns, { static_tokens: ">=1000" }, { column: null, dir: "asc" }).map((r) => r.id)) ===
+    JSON.stringify(["alpha"]) &&
+    JSON.stringify(applyInventoryView(invRows, invColumns, { uses: "1" }, { column: null, dir: "asc" }).map((r) => r.id)) ===
+    JSON.stringify(["Gamma"]),
+  "numeric filters must support >=1000 and =1",
+);
+check(
+  "inventory numeric filter rejects garbage and null values",
+  applyInventoryView(invRows, invColumns, { static_tokens: "abc" }, { column: null, dir: "asc" }).length === 0 &&
+    applyInventoryView(invRows, invColumns, { static_tokens: "<10000" }, { column: null, dir: "asc" }).map((r) => r.id).join(",") ===
+      "Beta,alpha",
+  "null numeric values must not match comparisons; garbage matches nothing",
+);
+check(
+  "inventory sorts numeric asc/desc with missing values last",
+  JSON.stringify(applyInventoryView(invRows, invColumns, {}, { column: "static_tokens", dir: "desc" }).map((r) => r.id)) ===
+    JSON.stringify(["alpha", "Beta", "Gamma"]) &&
+    JSON.stringify(applyInventoryView(invRows, invColumns, {}, { column: "static_tokens", dir: "asc" }).map((r) => r.id)) ===
+      JSON.stringify(["Beta", "alpha", "Gamma"]),
+  "missing values must stay last in both directions",
+);
+check(
+  "inventory sorts text columns case-insensitively and keeps input order on ties",
+  JSON.stringify(applyInventoryView(invRows, invColumns, {}, { column: "id", dir: "asc" }).map((r) => r.id)) ===
+    JSON.stringify(["alpha", "Beta", "Gamma"]) &&
+    JSON.stringify(applyInventoryView(invRows, invColumns, {}, { column: "kind", dir: "asc" }).map((r) => r.id)) ===
+      JSON.stringify(["Gamma", "Beta", "alpha"]),
+  "text sort must be case-insensitive and stable",
+);
+check(
+  "inventory combines filter and sort",
+  JSON.stringify(applyInventoryView(invRows, invColumns, { kind: "skill" }, { column: "static_tokens", dir: "desc" }).map((r) => r.id)) ===
+    JSON.stringify(["alpha", "Beta"]),
+  "filters apply before sorting",
+);
+
+const diffCounts = loadPure("diffCounts");
+check(
+  "diffCounts counts added and removed lines",
+  JSON.stringify(diffCounts([
+    { kind: "add", text: "a\n" },
+    { kind: "del", text: "b\n" },
+    { kind: "same", text: "c\n" },
+    { kind: "add", text: "d\n" },
+  ])) === JSON.stringify({ added: 2, removed: 1 }),
+  "got " + JSON.stringify(diffCounts([{ kind: "add" }, { kind: "del" }])),
+);
+check(
+  "diffCounts tolerates a missing diff",
+  JSON.stringify(diffCounts(undefined)) === JSON.stringify({ added: 0, removed: 0 }),
+  "got " + JSON.stringify(diffCounts(undefined)),
+);
+
 const buildApplyItems = loadPure("buildApplyItems");
 const fixturePlan = {
   applicable: [
-    { path: "/cfg/a", expected_sha256: "h1", before_text: "x", after_text: "y" },
-    { path: "/cfg/b", expected_sha256: "h2", before_text: "x", after_text: "" },
+    { path: "/cfg/a", expectedSha256: "h1", beforeText: "x", afterText: "y" },
+    { path: "/cfg/b", expectedSha256: "h2", beforeText: "x", afterText: "" },
   ],
-  proposal_only: [{ path: "/cfg/c", reason: "r", line: 1 }],
+  proposalOnly: [{ path: "/cfg/c", reason: "r", line: 1 }],
 };
 check(
   "checked applicable rows become IPC items",

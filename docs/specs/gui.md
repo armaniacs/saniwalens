@@ -148,8 +148,9 @@ event emission. Invariants:
 | `get_meta` | `() -> MetaPayload` | Harness options, default harness, store path, `store_exists`, `analyzed_at`, session/project counts, resolved language. GUI-shaped counterpart of the retired `GET /api/meta` (`archived/web.md`). |
 | `run_analyze` | `(harness, projects_root?) -> AnalyzeOutcome` | Blocking-work inside `spawn_blocking`; emits `saniwalens://progress`. `projects_root` (Slice 3a) is the Analyze-time one-shot transcript-root override: `Some` replaces the store's recorded root for this run through the same `Harness::validate_projects_dir` gate the CLI `--projects` inputs run (empty / missing / not-a-directory fail with `parse projects root: …` wording the window maps to en/ja notices); `None` (the arg omitted) keeps the recorded-or-default resolution. The backend holds no root state — the window keeps the picked root until the user clears it. A downstream CLI refusal under an override (for example `no opencode database at …`) rides the normal `outcome.error` notice path with the picked root kept. |
 | `get_view` | `(view, harness, scope, window…) -> ViewPayload` | `view` ∈ {doctor, waste, inventory, usage} in Slice 1, extended to all ten read views (plus failures, stuck, trend, models, sessions, prompts) in Slice 2 (landed); parameters follow the same semantics as the retired `/api/views/*` query parameters (`archived/web.md`). |
+| `list_projects` | `(harness) -> [{project, root, sessions}]` | Scope-picker candidates from the harness store's `project_list` (busiest `(project, root)` first; empty before the first Analyze). `project` is the normalized value `project:<project>` matches on (the session directory for opencode, the folded projects slug for Claude Code); `root` is the real directory project config is read from. Read-only, so allowed under `--frozen`. The rail scope `<select>` rebuilds from this on boot, harness switch, language switch (labels only), and after Analyze, preserving the current value when it survives. |
 | `reveal_store` | `(path) -> Result` | Finder/Explorer reveal, per the cfg rule above. |
-| `run_optimize_plan` | `(harness, scope?, directives?) -> OptimizePlanOutcome` | Slice 3b: builds the plan through the CLI's optimize path (library call, never a re-implementation); emits `optimize-plan` progress stages; takes the optimize guard slot. |
+| `run_optimize_plan` | `(harness, scope?, directives?, timeout?) -> OptimizePlanOutcome` | Slice 3b: builds the plan through the CLI's optimize path (library call, never a re-implementation); emits `optimize-plan` progress stages; takes the optimize guard slot. `timeout` is the optional advisor deadline in the CLI `--timeout` vocabulary (`30s`, `2m`, `500ms`, bare seconds; `0` disables the deadline; absent/empty means the default 15 minutes), parsed through the shared `resolve_optimize_timeout` choke point. |
 | `apply_optimize` | `(harness, items, confirmed, dry_run) -> OptimizeApplyOutcome` | Slice 3b: `dry_run` previews the would-apply list into the inline confirm dialog, the real apply runs only on confirm; refuses while `frozen` and while the optimize slot is held (RAII guard, analyze-style). |
 | `get_cleanup` | `() -> CleanupPayload` | Slice 3b: lists the CLI `--apply` handoff's saved plans and backup generations (newest first, with sizes) through the same `cli::cleanup` seam the CLI `cleanup` command lists. Read-only: no guard, no progress. |
 | `run_cleanup_keep` | `(keep) -> CleanupSweepOutcome` | Slice 3b: sweeps both areas down to the newest `keep` entries each through the CLI sweep. Takes the optimize slot (the sweep deletes under the same `plans/`/`backups/` an apply writes to); victims that vanished since the listing are ignored, never reported removed. |
@@ -230,16 +231,57 @@ command the root picker needs (`dialog:allow-open`, folder `open` only);
 PBI 14 adds exactly the one the export download needs (`dialog:allow-save`,
 file `save` only) — message/ask/confirm stay unwired — plus the
 window-level `tauri://drag-drop` path.
+- **Scope picker**: the rail scope control is a `<select>` fed by the
+  `list_projects` IPC (busiest project first with its session count; the
+  static `All` / `Global only` / `All projects` options always stay). Values
+  are the shared machine vocabulary (`""`, `global`, `project`,
+  `project:<project>`) so `get_view` and `run_optimize_plan` need no
+  translation; only the option labels are localized. The hint names what each
+  layer is: global is the machine-wide config, a project is one directory you
+  ran in.
+- **Inventory filters and sort (目録)**: the inventory table's column headers
+  are sort buttons (click asc/desc, missing values stay last in both
+  directions, ties keep input order) and a filter input sits under every
+  column. Text columns match a case-insensitive substring; numeric columns
+  take comparisons (`>=100`, `>0`, `<5`, `=0` or a bare number). A toolbar
+  shows `Showing X / Y` with a Clear filters button; the view keeps its
+  filter/sort state across re-renders (language switch, window change) for
+  the session. The pure transform is `applyInventoryView` in `app.js`,
+  pinned by the smoke script.
+- **Live run indicator**: a CSS-only spinner plus an elapsed-seconds counter
+  in the progress panel, driven by a frontend busy counter bracketing every
+  long flow (analyze, plan, apply, sweep, rollback) — no backend strings
+  involved. During the advisor phase each backend `Advisor` tally also ticks
+  the plan button's own label (`Planning... N`, counts-only, never bodies),
+  so a minutes-long run shows movement instead of a frozen line. File names
+  never ride the progress event (the counts-only contract): the count is the
+  liveness signal. The optimize panel also carries an inline feed of the
+  last four stage lines (with the same spinner/elapsed row): consecutive
+  frames of one stage update the last line in place, so a ticking count
+  never floods the list, and a failed run leaves the stage trace visible
+  above the error notice.
 - **Optimize workflow** (Slice 3b): a rail `Optimize...` button opens the
-  plan → review flow in a `[hidden]` panel — directives textarea, `Run plan`
+  plan → review flow in a `[hidden]` panel — directives textarea, an optional
+  advisor-timeout field (`15m` placeholder; empty means the default 15
+  minutes, `0` disables the deadline), `Run plan`
   through `run_optimize_plan` (harness/scope ride the shared rail controls),
-  an applicable / proposal-only preview split (applicable rows carry
-  checkboxes feeding `buildApplyItems`, proposal-only rows never do), an
-  inline confirm dialog (never an OS dialog; Escape cancels, focus lands on
-  cancel, cancel keeps the plan and changes nothing), and the result with the
-  per-generation backup display. A headless-harness refusal routes to a CLI
-  copy notice instead of the error panel. The apply button goes inert while
-  `frozen` (the backend refuses at its own entry too).
+  an applicable / proposal-only preview split, an inline confirm dialog
+  (never an OS dialog; Escape cancels, focus lands on cancel, cancel keeps
+  the plan and changes nothing), and the result with the per-generation
+  backup display. The preview opens with explanatory notes (what applying
+  does, the backup/restore path, and what each section means) and starts
+  with **no boxes checked**; each applicable change is a card with its
+  checkbox, path, added/removed line counts, and a collapsible colored diff
+  (`change.diff`, capped at 200 lines with a remainder note; the saved plan
+  keeps the rest). Checked applicable rows feed `buildApplyItems`;
+  proposal-only rows reuse the table with a reason and plan line number and
+  never offer a checkbox. Readable advisor text with no change blocks is a
+  valid empty plan (`applicable` and `proposalOnly` both empty), not a
+  `plan_format` failure: the preview shows a "no changes were proposed"
+  note pointing at the saved plan, and the run ends `done`. A
+  headless-harness refusal routes to a CLI copy notice instead of the error
+  panel. The apply button goes inert while `frozen` (the backend refuses at
+  its own entry too).
 - **Cleanup screen** (Slice 3b): a rail `Cleanup...` button opens a second
   `[hidden]` panel listing the saved plans and backup generations newest
   first with sizes (`get_cleanup`), plus a keep-count input (default 3,

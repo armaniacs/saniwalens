@@ -37,9 +37,8 @@
 
         <section class="rail-group">
           <label class="field-label" for="scope-input" data-i18n="rail.scope">Scope</label>
-          <input id="scope-input" class="text-input mono" type="text"
-                 placeholder="global | project:<slug>"
-                 autocomplete="off" spellcheck="false" />
+          <select id="scope-input" class="text-input mono"></select>
+          <p id="scope-hint" class="table-note" data-i18n="scope.hint"></p>
         </section>
 
         <section class="rail-group">
@@ -94,6 +93,10 @@
 
         <section id="progress-panel" class="rail-group" hidden>
           <span class="field-label" data-i18n="progress.title">Progress</span>
+          <div class="progress-live">
+            <span id="progress-spinner" class="spinner" hidden></span>
+            <span id="progress-elapsed" class="mono table-note" hidden></span>
+          </div>
           <ul id="progress-log" class="progress-log"></ul>
         </section>
 
@@ -148,6 +151,10 @@
           <textarea id="optimize-directives" class="text-input mono" rows="3"
                     data-i18n-placeholder="optimize.directivesPlaceholder" placeholder="e.g. keep skills enabled"
                     autocomplete="off" spellcheck="false"></textarea>
+          <label class="field-label" for="optimize-timeout" data-i18n="optimize.timeout">Advisor timeout</label>
+          <input id="optimize-timeout" class="text-input mono" type="text"
+                 data-i18n-placeholder="optimize.timeoutPlaceholder" placeholder="15m"
+                 autocomplete="off" spellcheck="false" />
           <div class="field-row optimize-actions">
             <button id="optimize-plan-button" class="analyze-button" type="button" data-i18n="optimize.plan">
               Run plan
@@ -158,6 +165,13 @@
             <button id="optimize-back-button" class="root-button" type="button" data-i18n="optimize.back">
               Back to views
             </button>
+          </div>
+          <div id="optimize-progress" class="optimize-progress" hidden>
+            <div class="progress-live">
+              <span id="optimize-spinner" class="spinner" hidden></span>
+              <span id="optimize-elapsed" class="mono table-note" hidden></span>
+            </div>
+            <ul id="optimize-progress-log" class="progress-log"></ul>
           </div>
           <div class="field-row">
             <button id="optimize-copy-cli-button" class="root-button" type="button" data-i18n="optimize.copyCli" hidden>

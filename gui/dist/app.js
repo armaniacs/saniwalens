@@ -29,6 +29,11 @@ const DICTIONARIES = {
     "window.sincePlaceholder": "e.g. 2026-01-01",
     "window.untilPlaceholder": "e.g. 2026-12-31",
     "rail.scope": "Scope",
+    "scope.hint": "Global is machine-wide config. Project is one directory you ran in.",
+    "scope.all": "All (global + projects)",
+    "scope.global": "Global only",
+    "scope.projects": "All projects",
+    "scope.noProjects": "No projects yet (run Analyze first)",
     "rail.language": "Language",
     "rail.analyze": "Analyze",
     "rail.analyzing": "Analyzing...",
@@ -47,6 +52,7 @@ const DICTIONARIES = {
     "rail.sessions": "Sessions",
     "rail.projects": "Projects",
     "progress.title": "Progress",
+    "progress.elapsed": "{count}s elapsed",
     "progress.busy": "Analyze is already running.",
     "progress.summary": "Analyzed {sessions} sessions ({skipped} skipped, {spans} source spans).",
     "progress.done": "Done",
@@ -204,6 +210,8 @@ const DICTIONARIES = {
     "optimize.title": "Optimize",
     "optimize.directives": "Directives (one per line)",
     "optimize.directivesPlaceholder": "e.g. keep skills enabled",
+    "optimize.timeout": "Advisor timeout",
+    "optimize.timeoutPlaceholder": "e.g. 15m (empty: default 15 min)",
     "optimize.plan": "Run plan",
     "optimize.planning": "Planning...",
     "optimize.back": "Back to views",
@@ -213,8 +221,17 @@ const DICTIONARIES = {
     "optimize.emptyPlan": "Run a plan to preview applicable changes and proposals here.",
     "optimize.planPath": "Plan",
     "optimize.none": "None",
+    "optimize.previewHow": "Check the changes you want to apply, then press Apply selected. A confirmation dialog lists the target files first; originals are backed up per generation and can be restored from Cleanup.",
+    "optimize.previewApplicableNote": "Exact rewrites whose current-file hash still matches. Open Show changes under each item to read the diff before selecting it.",
+    "optimize.previewProposalNote": "Not applied automatically. Review by hand; the line number points into the saved plan file.",
+    "optimize.noChanges": "No changes were proposed: the advisor reviewed the data and concluded nothing needs editing. The reasoning is saved in the plan file named above.",
+    "optimize.diffShow": "Show changes",
+    "optimize.diffSummary": "adds {added} lines, removes {removed} lines",
+    "optimize.diffTruncated": "... and {count} more lines",
     "optimize.notice.busy": "An optimize run is already running.",
     "optimize.notice.headless": "The {harness} session is interactive and cannot run headless plans here. Use opencode, or run the CLI instead.",
+    "optimize.notice.noAdvisor": "The {harness} command was not found, even in the usual install spots. Run the copied command in your terminal instead.",
+    "optimize.notice.emptyPlan": "The {harness} advisor finished but produced no readable text, so no plan was written. Try again, or run the copied command in your terminal to watch it work.",
     "optimize.stagePlan": "Running optimize plan...",
     "optimize.stageApply": "Applying optimize plan...",
     "optimize.stageRollback": "Restoring backup...",
@@ -265,6 +282,13 @@ const DICTIONARIES = {
     "export.noStore": "Nothing to export yet. Run Analyze first.",
     "head.size": "Size",
     "head.modified": "Modified",
+    "inventory.clear": "Clear filters",
+    "inventory.shown": "Showing {shown} / {total}",
+    "inventory.noMatch": "No items match the filters.",
+    "inventory.filterLabel": "Filter",
+    "inventory.filterTextPlaceholder": "contains",
+    "inventory.filterNumberPlaceholder": ">=100",
+    "inventory.sortHint": "Click to sort",
   },
   ja: {
     "rail.harness": "ハーネス",
@@ -273,6 +297,11 @@ const DICTIONARIES = {
     "window.sincePlaceholder": "例: 2026-01-01",
     "window.untilPlaceholder": "例: 2026-12-31",
     "rail.scope": "スコープ",
+    "scope.hint": "GlobalはPC全体の設定。Projectは作業した1つのフォルダです。",
+    "scope.all": "全体（Global + 全プロジェクト）",
+    "scope.global": "Globalのみ",
+    "scope.projects": "全プロジェクト",
+    "scope.noProjects": "プロジェクトはまだありません(先に解析してください)",
     "rail.language": "言語",
     "rail.analyze": "解析",
     "rail.analyzing": "解析中...",
@@ -291,6 +320,7 @@ const DICTIONARIES = {
     "rail.sessions": "セッション",
     "rail.projects": "プロジェクト",
     "progress.title": "進捗",
+    "progress.elapsed": "経過 {count} 秒",
     "progress.busy": "解析がすでに実行中です。",
     "progress.summary": "セッション {sessions} 件を解析しました（スキップ {skipped} 件、入力スパン {spans} 件）。",
     "progress.done": "完了",
@@ -448,6 +478,8 @@ const DICTIONARIES = {
     "optimize.title": "最適化",
     "optimize.directives": "追加指示（1行1件）",
     "optimize.directivesPlaceholder": "例: スキルは有効のままにする",
+    "optimize.timeout": "アドバイザーの制限時間",
+    "optimize.timeoutPlaceholder": "例: 15m（空欄で既定15分）",
     "optimize.plan": "プランを作る",
     "optimize.planning": "プラン作成中...",
     "optimize.back": "ビューに戻る",
@@ -457,8 +489,17 @@ const DICTIONARIES = {
     "optimize.emptyPlan": "プランを実行すると、適用可能な変更と提案がここに表示されます。",
     "optimize.planPath": "プラン",
     "optimize.none": "なし",
+    "optimize.previewHow": "適用したい変更にチェックを入れて「選択を適用する」を押します。適用前に確認ダイアログで対象ファイルを一覧表示します。変更前の内容は世代ごとにバックアップされ、「整理する」から復元できます。",
+    "optimize.previewApplicableNote": "現在のファイル内容と一致する（ハッシュが合う）正確な書き換え案です。各項目の「変更内容を見る」で差分を確認してからチェックしてください。",
+    "optimize.previewProposalNote": "自動では適用できない助言です。手で確認してください。行番号は保存されたプランファイル上の位置です。",
+    "optimize.noChanges": "変更の提案はありませんでした。アドバイザーがデータを確認し、書き換えは不要と判断しています。判断の理由は上に表示されたプランファイルに保存されています。",
+    "optimize.diffShow": "変更内容を見る",
+    "optimize.diffSummary": "追加 {added} 行・削除 {removed} 行",
+    "optimize.diffTruncated": "ほか {count} 行",
     "optimize.notice.busy": "最適化の実行がすでに進行中です。",
     "optimize.notice.headless": "このハーネス（{harness}）は対話式のため、ここでプランを実行できません。opencode を使うか、CLI で実行してください。",
+    "optimize.notice.noAdvisor": "{harness} コマンドが見つかりません。通常の場所も探しました。コピーしたコマンドをターミナルで実行してください。",
+    "optimize.notice.emptyPlan": "{harness} は終了しましたが、読み取れる文章がなく、プランを書きませんでした。再実行するか、コピーしたコマンドをターミナルで実行して様子を見てください。",
     "optimize.stagePlan": "最適化プラン実行中...",
     "optimize.stageApply": "最適化プラン適用中...",
     "optimize.stageRollback": "バックアップを復元中...",
@@ -509,6 +550,13 @@ const DICTIONARIES = {
     "export.noStore": "書き出すものがありません。先に解析してください。",
     "head.size": "サイズ",
     "head.modified": "更新日時",
+    "inventory.clear": "条件をクリア",
+    "inventory.shown": "{shown} / {total} 件を表示",
+    "inventory.noMatch": "条件に合う項目はありません。",
+    "inventory.filterLabel": "絞り込み",
+    "inventory.filterTextPlaceholder": "含む文字",
+    "inventory.filterNumberPlaceholder": ">=100",
+    "inventory.sortHint": "クリックで並び替え",
   },
 };
 
@@ -715,6 +763,9 @@ let committedRoot = null;
 // --- optimize panel state (Slice 3b Task B) ----------------------------------
 let showingOptimize = false;
 let optimizeRunning = false;
+// One progress-log line for the plan phase (the first `optimize-plan` frame
+// of a run); later frames only tick the button label in place.
+let optimizeProgressLogged = false;
 // The last good plan payload (OptimizePlanPayload camelCase); null until the
 // first successful plan run. The checked applicable paths (apply side).
 let currentPlan = null;
@@ -730,6 +781,44 @@ let lastApplyOutcome = null;
 let showingCleanup = false;
 let cleanupRunning = false;
 let lastCleanup = null;
+
+// --- live run indicator ------------------------------------------------------
+//
+// A busy counter (analyze / plan / apply / sweep / rollback overlap, so one
+// counter instead of per-flow flags) drives the CSS-only spinner, and a 1s
+// ticker drives the elapsed counter. DOM + clock only: no backend strings,
+// so nothing here needs pinning beyond the progress.elapsed dictionary key.
+let busyCount = 0;
+let busySince = 0;
+let elapsedTimer = null;
+
+function updateElapsed() {
+  const secs = Math.max(0, Math.round((Date.now() - busySince) / 1000));
+  for (const node of [dom.progressElapsed, dom.optimizeElapsed]) {
+    if (!node) continue;
+    node.textContent = t("progress.elapsed", { count: secs });
+    node.hidden = false;
+  }
+}
+
+function setBusy(on) {
+  busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+  const busy = busyCount > 0;
+  for (const node of [dom.progressSpinner, dom.optimizeSpinner]) {
+    if (node) node.hidden = !busy;
+  }
+  if (busy && elapsedTimer === null) {
+    busySince = Date.now();
+    updateElapsed();
+    elapsedTimer = setInterval(updateElapsed, 1000);
+  } else if (!busy && elapsedTimer !== null) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+    for (const node of [dom.progressElapsed, dom.optimizeElapsed]) {
+      if (node) node.hidden = true;
+    }
+  }
+}
 
 // --- panels ----------------------------------------------------------------
 
@@ -775,6 +864,8 @@ function setLang(next) {
   renderStoreStatus();
   renderRoot();
   renderExportNotice();
+  // Rebuild scope labels in the new language, keeping the current value.
+  if (dom.scopeInput && dom.scopeInput.options) loadScopeOptions();
 }
 
 function initHarnessSelect(meta) {
@@ -806,6 +897,69 @@ function setCounts(storeExists, sessions, projects) {
   dom.storeProjects.textContent = storeExists ? fmtInt(projects) : "-";
 }
 
+// --- scope picker ------------------------------------------------------------
+//
+// The scope is machine syntax ("global | project | project:<project>"), never
+// prose: option labels are localized, values are not. `project` here is the
+// store's normalized project value the ScopeFilter matches on — for opencode
+// the session directory itself, for Claude Code the folded projects slug —
+// while `root` is the real directory project config is read from. Candidates
+// come from the `list_projects` IPC (busiest first); the static three always
+// stay selectable even before the first Analyze.
+function currentScope() {
+  const raw = dom.scopeInput && typeof dom.scopeInput.value === "string" ? dom.scopeInput.value : "";
+  return raw.trim();
+}
+
+function scopeOptionLabel(entry) {
+  const count = " (" + entry.sessions + ")";
+  if (!entry.root || entry.root === entry.project) return entry.project + count;
+  return entry.project + " / " + entry.root + count;
+}
+
+function buildScopeOptions(entries) {
+  const kept = currentScope();
+  dom.scopeInput.replaceChildren();
+  const fixed = [
+    ["", t("scope.all")],
+    ["global", t("scope.global")],
+    ["project", t("scope.projects")],
+  ];
+  for (const [value, label] of fixed) {
+    const node = document.createElement("option");
+    node.value = value;
+    node.textContent = label;
+    dom.scopeInput.appendChild(node);
+  }
+  if (entries.length === 0) {
+    const node = document.createElement("option");
+    node.value = "";
+    node.textContent = t("scope.noProjects");
+    node.disabled = true;
+    dom.scopeInput.appendChild(node);
+  }
+  for (const entry of entries) {
+    const node = document.createElement("option");
+    node.value = "project:" + entry.project;
+    node.textContent = scopeOptionLabel(entry);
+    node.title = entry.root || entry.project;
+    dom.scopeInput.appendChild(node);
+  }
+  const values = new Set(Array.from(dom.scopeInput.options).map((o) => o.value));
+  dom.scopeInput.value = values.has(kept) ? kept : "";
+}
+
+async function loadScopeOptions() {
+  const harness = dom.harnessSelect && dom.harnessSelect.value ? dom.harnessSelect.value : undefined;
+  let entries = [];
+  try {
+    entries = await invoke("list_projects", { harness: harness || undefined }) || [];
+  } catch {
+    entries = [];
+  }
+  buildScopeOptions(Array.isArray(entries) ? entries : []);
+}
+
 // --- view loading (race-guarded) --------------------------------------------
 
 async function loadCurrentView() {
@@ -826,9 +980,10 @@ async function loadCurrentView() {
   const params = { view: activeView };
   const harness = dom.harnessSelect.value;
   if (harness) params.harness = harness;
-  // "global | project:<slug>" is machine syntax, never prose: it stays
-  // untranslated by decision (tiny-fix g13), so no data-i18n key exists.
-  const scope = dom.scopeInput.value.trim();
+  // Scope values ("", "global", "project", "project:<project>") are machine
+  // syntax, never prose: they stay untranslated by decision (tiny-fix g13),
+  // so only the option labels carry data-i18n keys.
+  const scope = currentScope();
   if (scope) params.scope = scope;
   const last = dom.windowLast.value.trim();
   if (last) params.last = last;
@@ -1018,37 +1173,229 @@ function renderWaste(payload) {
   return frag;
 }
 
+// --- inventory view (目録): client-side filter + sort ------------------------
+//
+// State lives at module scope so a re-render (language switch, window change)
+// keeps the user's filters and sort. The clear button resets both.
+let inventorySort = { column: null, dir: "asc" };
+let inventoryFilters = {};
+
+// Pure inventory view transform: per-column filters (text = case-insensitive
+// substring; numeric = comparison such as ">=100", "<5", "=0" or a bare
+// number) then sorting (missing values stay last in either direction; the
+// original order breaks ties). Pure so the smoke script can pin it under Node.
+function applyInventoryView(surfaces, columns, filters, sort) {
+  const numericKeys = new Set();
+  for (const column of columns) {
+    if (column.numeric) numericKeys.add(column.key);
+  }
+  const active = [];
+  for (const column of columns) {
+    const raw = filters[column.key];
+    if (typeof raw === "string" && raw.trim() !== "") active.push(column);
+  }
+  const kept = [];
+  for (let i = 0; i < surfaces.length; i += 1) {
+    const surface = surfaces[i];
+    let ok = true;
+    for (const column of active) {
+      const raw = filters[column.key].trim();
+      const value = surface[column.key];
+      if (numericKeys.has(column.key)) {
+        const match = /^(>=|<=|>|<|=)?\s*(-?\d+(?:\.\d+)?)$/.exec(raw);
+        if (!match || value === null || value === undefined || value === "") {
+          ok = false;
+          break;
+        }
+        const n = Number(value);
+        const target = Number(match[2]);
+        const op = match[1] || "=";
+        if (op === ">=") ok = n >= target;
+        else if (op === "<=") ok = n <= target;
+        else if (op === ">") ok = n > target;
+        else if (op === "<") ok = n < target;
+        else ok = n === target;
+        if (!ok) break;
+      } else {
+        const text = value === null || value === undefined ? "" : String(value);
+        if (!text.toLowerCase().includes(raw.toLowerCase())) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (ok) kept.push({ surface, index: i });
+  }
+  if (sort && sort.column) {
+    const key = sort.column;
+    const numeric = numericKeys.has(key);
+    const dir = sort.dir === "desc" ? -1 : 1;
+    kept.sort((left, right) => {
+      const a = left.surface[key];
+      const b = right.surface[key];
+      const aMissing = a === null || a === undefined || a === "";
+      const bMissing = b === null || b === undefined || b === "";
+      if (aMissing || bMissing) {
+        if (aMissing && bMissing) return left.index - right.index;
+        return aMissing ? 1 : -1;
+      }
+      let cmp;
+      if (numeric) {
+        cmp = Number(a) - Number(b);
+      } else {
+        const sa = String(a).toLowerCase();
+        const sb = String(b).toLowerCase();
+        cmp = sa < sb ? -1 : sa > sb ? 1 : 0;
+      }
+      if (cmp === 0) return left.index - right.index;
+      return cmp * dir;
+    });
+  }
+  return kept.map((entry) => entry.surface);
+}
+
+function inventoryColumns() {
+  return [
+    { key: "kind", label: t("head.kind") },
+    { key: "id", label: t("head.surface"), wrap: true },
+    { key: "scope", label: t("head.scope"), wrap: true },
+    { key: "project", label: t("head.project"), wrap: true },
+    { key: "static_tokens", label: t("head.staticTokens"), numeric: true },
+    { key: "startup_tokens", label: t("head.startupTokens"), numeric: true },
+    { key: "uses", label: t("head.uses"), numeric: true },
+    { key: "load_mode", label: t("head.loadMode") },
+    { key: "status", label: t("head.status") },
+  ];
+}
+
 function renderInventory(payload) {
+  const columns = inventoryColumns();
   const frag = document.createDocumentFragment();
   frag.appendChild(cardRow([
     [t("card.surfaces"), payload.surfaces.length],
     [t("card.staticTotal"), tokenSum(payload.surfaces, "static_tokens")],
     [t("card.startupTotal"), tokenSum(payload.surfaces, "startup_tokens")],
   ]));
-  frag.appendChild(dataTable(
-    [
-      { label: t("head.kind") },
-      { label: t("head.surface"), wrap: true },
-      { label: t("head.scope"), wrap: true },
-      { label: t("head.project"), wrap: true },
-      { label: t("head.staticTokens"), numeric: true },
-      { label: t("head.startupTokens"), numeric: true },
-      { label: t("head.uses"), numeric: true },
-      { label: t("head.loadMode") },
-      { label: t("head.status") },
-    ],
-    payload.surfaces.map((surface) => [
-      surface.kind,
-      surface.id,
-      surface.scope,
-      surface.project,
-      surface.static_tokens,
-      surface.startup_tokens,
-      surface.uses,
-      surface.load_mode,
-      surface.status,
-    ]),
-  ));
+
+  const toolbar = el("div", "field-row inventory-toolbar");
+  const shownNote = el("span", "table-note");
+  const clearButton = el("button", "root-button", t("inventory.clear"));
+  clearButton.type = "button";
+  toolbar.appendChild(shownNote);
+  toolbar.appendChild(clearButton);
+  frag.appendChild(toolbar);
+
+  const wrap = el("div", "table-wrap");
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const sortRow = document.createElement("tr");
+  const filterRow = el("tr", "inventory-filter-row");
+  const body = document.createElement("tbody");
+  const headerCells = new Map();
+  const filterInputs = new Map();
+
+  for (const column of columns) {
+    const th = document.createElement("th");
+    if (column.numeric) th.className = "num";
+    const button = el("button", "sort-button");
+    button.type = "button";
+    button.title = t("inventory.sortHint");
+    button.addEventListener("click", () => {
+      if (inventorySort.column === column.key) {
+        inventorySort = {
+          column: column.key,
+          dir: inventorySort.dir === "asc" ? "desc" : "asc",
+        };
+      } else {
+        inventorySort = { column: column.key, dir: "asc" };
+      }
+      update();
+    });
+    th.appendChild(button);
+    sortRow.appendChild(th);
+    headerCells.set(column.key, { th, button });
+
+    const filterTh = document.createElement("th");
+    if (column.numeric) filterTh.className = "num";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "text-input mono inventory-filter";
+    input.value = inventoryFilters[column.key] || "";
+    input.placeholder = column.numeric
+      ? t("inventory.filterNumberPlaceholder")
+      : t("inventory.filterTextPlaceholder");
+    input.setAttribute("aria-label", t("inventory.filterLabel") + ": " + column.label);
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.addEventListener("input", () => {
+      if (input.value.trim() === "") delete inventoryFilters[column.key];
+      else inventoryFilters[column.key] = input.value;
+      update();
+    });
+    filterTh.appendChild(input);
+    filterRow.appendChild(filterTh);
+    filterInputs.set(column.key, input);
+  }
+  thead.appendChild(sortRow);
+  thead.appendChild(filterRow);
+  table.appendChild(thead);
+  table.appendChild(body);
+  wrap.appendChild(table);
+  frag.appendChild(wrap);
+
+  const emptyNote = tableNote(t("inventory.noMatch"));
+  emptyNote.hidden = true;
+  frag.appendChild(emptyNote);
+
+  function update() {
+    const visible = applyInventoryView(
+      payload.surfaces,
+      columns,
+      inventoryFilters,
+      inventorySort,
+    );
+    body.replaceChildren();
+    for (const surface of visible) {
+      const tr = document.createElement("tr");
+      for (const column of columns) {
+        const value = surface[column.key];
+        const td = el("td", (column.numeric ? "num " : "") + (column.wrap ? "wrap" : ""));
+        if (value === null || value === undefined || value === "") {
+          td.textContent = "-";
+        } else if (column.numeric && typeof value === "number") {
+          td.textContent = fmtInt(value);
+        } else {
+          td.textContent = String(value);
+        }
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    }
+    shownNote.textContent = t("inventory.shown", {
+      shown: visible.length,
+      total: payload.surfaces.length,
+    });
+    emptyNote.hidden = visible.length !== 0;
+    for (const column of columns) {
+      const cell = headerCells.get(column.key);
+      const active = inventorySort.column === column.key;
+      const indicator = active ? (inventorySort.dir === "desc" ? " ▼" : " ▲") : "";
+      cell.button.textContent = column.label + indicator;
+      cell.th.setAttribute(
+        "aria-sort",
+        active ? (inventorySort.dir === "desc" ? "descending" : "ascending") : "none",
+      );
+    }
+  }
+
+  clearButton.addEventListener("click", () => {
+    inventoryFilters = {};
+    inventorySort = { column: null, dir: "asc" };
+    for (const input of filterInputs.values()) input.value = "";
+    update();
+  });
+
+  update();
   return frag;
 }
 
@@ -1916,7 +2263,50 @@ function stageLabel(stage) {
   return label === key ? String(stage) : label;
 }
 
+// One progress frame as a single text line, for the inline optimize feed.
+function progressFrameText(frame) {
+  let text = frame.stage === "busy" ? t("progress.busy") : stageLabel(frame.stage);
+  if (typeof frame.done === "number" && typeof frame.total === "number") {
+    text += " " + fmtInt(frame.done) + " / " + fmtInt(frame.total);
+  } else if (typeof frame.done === "number") {
+    text += " " + fmtInt(frame.done);
+  }
+  if (frame.message) text += " " + frame.message;
+  return text;
+}
+
+// The inline optimize-panel feed: keep the last four stage lines; frames of
+// the same stage update the last line in place, so a ticking count (read
+// 88/91, plan 15) never floods the list.
+function updateOptimizeProgress(frame) {
+  const list = dom.optimizeProgressLog;
+  if (!list) return;
+  const stage = String(frame.stage === undefined || frame.stage === null ? "" : frame.stage);
+  const last = list.lastElementChild;
+  if (last && last.dataset.stage === stage) {
+    last.textContent = progressFrameText(frame);
+  } else {
+    const item = el("li");
+    item.dataset.stage = stage;
+    item.textContent = progressFrameText(frame);
+    list.appendChild(item);
+    while (list.children.length > 4) list.removeChild(list.firstElementChild);
+  }
+  dom.optimizeProgress.hidden = false;
+}
+
 function onProgressFrame(frame) {
+  updateOptimizeProgress(frame);
+  // Advisor tallies ride the plan button's own label (in place, no log
+  // spam): the button already reads "planning" while the run holds it, so
+  // the count proves the run is moving. The first frame of a run also lands
+  // one line in the progress log, so a later failure has a visible plan
+  // phase instead of an empty gap.
+  if (frame.stage === "optimize-plan" && typeof frame.done === "number") {
+    dom.optimizePlanButton.textContent = t("optimize.planning") + " " + fmtInt(frame.done);
+    if (optimizeProgressLogged) return;
+    optimizeProgressLogged = true;
+  }
   const item = el("li");
   if (frame.stage === "done" || frame.stage === "failed") {
     item.classList.add("is-terminal-" + frame.stage);
@@ -2054,6 +2444,21 @@ function isHeadlessRefusal(message) {
   return String(message === null || message === undefined ? "" : message).includes("headless harness");
 }
 
+// The advisor binary itself is missing (headless.rs spawn context "is it
+// installed and on PATH?"): the window cannot run the plan, so like a
+// headless refusal it routes to the CLI-copy notice with an explanatory
+// message instead of the raw spawn error. Pure so the smoke pins it too.
+function isAdvisorMissing(message) {
+  return String(message === null || message === undefined ? "" : message).includes("installed and on PATH");
+}
+
+// The advisor finished but produced no readable text (`empty_plan` in
+// handoff.rs): a retry or a terminal run may succeed where this one found
+// nothing to write. Pure so the smoke pins it too.
+function isEmptyPlan(message) {
+  return String(message === null || message === undefined ? "" : message).includes("empty_plan");
+}
+
 function setOptimizeNotice(text) {
   dom.optimizeNotice.textContent = text === null || text === undefined ? "" : String(text);
   dom.optimizeNotice.hidden = text === null || text === undefined || text === "";
@@ -2067,6 +2472,10 @@ function showOptimize() {
   dom.viewStage.hidden = true;
   dom.cleanupPanel.hidden = true;
   dom.optimizePanel.hidden = false;
+  if (!optimizeRunning) {
+    dom.optimizeProgressLog.replaceChildren();
+    dom.optimizeProgress.hidden = true;
+  }
   for (const tab of dom.tabs.querySelectorAll("[data-view]")) {
     tab.classList.remove("is-active");
     tab.setAttribute("aria-selected", "false");
@@ -2092,35 +2501,83 @@ function returnToViews() {
 // plus the applicable / proposal-only counts the IPC payload carries.
 function renderOptimizeBriefing(plan) {
   return section("optimize.briefing", [
-    tableNote(t("optimize.planPath") + ": " + plan.plan_path),
+    tableNote(t("optimize.planPath") + ": " + plan.planPath),
     cardRow([
       [t("optimize.previewApplicable"), plan.applicable.length],
-      [t("optimize.previewProposal"), plan.proposal_only.length],
+      [t("optimize.previewProposal"), plan.proposalOnly.length],
     ]),
   ]);
 }
 
+// Added / removed line counts for one change's diff (pure so smoke can pin it).
+function diffCounts(diff) {
+  let added = 0;
+  let removed = 0;
+  for (const line of diff || []) {
+    if (line.kind === "add") added += 1;
+    else if (line.kind === "del") removed += 1;
+  }
+  return { added, removed };
+}
+
+// Long diffs are capped in the window (the saved plan file keeps the rest).
+const DIFF_DISPLAY_LIMIT = 200;
+
+// A collapsible diff for one applicable change: one block span per line so
+// the whole thing reaches the DOM through textContent, never innerHTML.
+function renderDiffDetails(change) {
+  const details = document.createElement("details");
+  details.className = "opt-diff";
+  const summary = document.createElement("summary");
+  summary.className = "opt-diff-summary";
+  summary.textContent = t("optimize.diffShow");
+  details.appendChild(summary);
+  const pre = el("pre", "opt-diff-pre");
+  const diff = Array.isArray(change.diff) ? change.diff : [];
+  if (diff.length === 0) {
+    pre.appendChild(el("span", "diff-line diff-same", t("optimize.none")));
+  } else {
+    for (const line of diff.slice(0, DIFF_DISPLAY_LIMIT)) {
+      const kind = line.kind === "add" || line.kind === "del" ? line.kind : "same";
+      const prefix = kind === "add" ? "+ " : kind === "del" ? "- " : "  ";
+      const text = String(line.text === null || line.text === undefined ? "" : line.text)
+        .replace(/\n$/, "");
+      pre.appendChild(el("span", "diff-line diff-" + kind, prefix + text));
+    }
+    if (diff.length > DIFF_DISPLAY_LIMIT) {
+      pre.appendChild(el("span", "diff-line diff-same",
+        t("optimize.diffTruncated", { count: diff.length - DIFF_DISPLAY_LIMIT })));
+    }
+  }
+  details.appendChild(pre);
+  return details;
+}
+
 // The preview split the PBI pins: applicable rows carry a checkbox (the
-// apply side reads the checked set), proposal-only rows reuse dataTable and
-// never offer one. Every backend string reaches the DOM via textContent.
+// apply side reads the checked set) plus a collapsible diff so the change
+// is readable before selecting it; proposal-only rows reuse dataTable and
+// never offer a checkbox. Nothing is pre-selected: apply is explicit.
+// Every backend string reaches the DOM via textContent.
 function renderOptimizePreview(plan) {
   const frag = document.createDocumentFragment();
+  if (plan.applicable.length === 0 && plan.proposalOnly.length === 0) {
+    // A valid "nothing to change" verdict from the advisor: show why there
+    // is nothing to apply instead of two empty tables.
+    frag.appendChild(tableNote(t("optimize.noChanges")));
+    return frag;
+  }
+  frag.appendChild(tableNote(t("optimize.previewHow")));
   const applicableBox = section("optimize.previewApplicable", []);
   if (plan.applicable.length === 0) {
     applicableBox.appendChild(tableNote(t("optimize.none")));
   } else {
-    const wrap = el("div", "table-wrap");
-    const table = el("table");
-    const head = el("thead");
-    const headRow = el("tr");
-    headRow.appendChild(el("th"));
-    headRow.appendChild(el("th", null, t("head.path")));
-    head.appendChild(headRow);
-    table.appendChild(head);
-    const body = el("tbody");
+    applicableBox.appendChild(tableNote(t("optimize.previewApplicableNote")));
+    const list = el("ul", "opt-change-list");
     for (const change of plan.applicable) {
-      const tr = el("tr");
-      const pick = el("td");
+      const item = el("li", "opt-change");
+      const head = el("div", "opt-change-head");
+      const label = document.createElement("label");
+      label.className = "opt-change-label";
       const box = document.createElement("input");
       box.type = "checkbox";
       box.checked = selectedPaths.has(change.path);
@@ -2134,28 +2591,31 @@ function renderOptimizePreview(plan) {
         }
         updateApplyState();
       });
-      pick.appendChild(box);
-      tr.appendChild(pick);
-      const pathCell = el("td", "wrap", change.path);
-      tr.appendChild(pathCell);
-      body.appendChild(tr);
+      label.appendChild(box);
+      label.appendChild(el("code", "mono opt-change-path", change.path));
+      head.appendChild(label);
+      const counts = diffCounts(change.diff);
+      head.appendChild(el("span", "table-note opt-change-counts",
+        t("optimize.diffSummary", { added: counts.added, removed: counts.removed })));
+      item.appendChild(head);
+      item.appendChild(renderDiffDetails(change));
+      list.appendChild(item);
     }
-    table.appendChild(body);
-    wrap.appendChild(table);
-    applicableBox.appendChild(wrap);
+    applicableBox.appendChild(list);
   }
   frag.appendChild(applicableBox);
   const proposalBox = section("optimize.previewProposal", []);
-  if (plan.proposal_only.length === 0) {
+  if (plan.proposalOnly.length === 0) {
     proposalBox.appendChild(tableNote(t("optimize.none")));
   } else {
+    proposalBox.appendChild(tableNote(t("optimize.previewProposalNote")));
     proposalBox.appendChild(dataTable(
       [
         { label: t("head.path"), wrap: true },
         { label: t("head.reason"), wrap: true },
         { label: t("head.line"), numeric: true },
       ],
-      plan.proposal_only.map((item) => [item.path, item.reason, item.line]),
+      plan.proposalOnly.map((item) => [item.path, item.reason, item.line]),
     ));
   }
   frag.appendChild(proposalBox);
@@ -2176,9 +2636,13 @@ function renderOptimizePanel() {
 async function onOptimizePlanClick() {
   if (optimizeRunning) return;
   optimizeRunning = true;
+  optimizeProgressLogged = false;
+  setBusy(true);
   dom.optimizePlanButton.disabled = true;
   dom.optimizePlanButton.textContent = t("optimize.planning");
   setOptimizeNotice(null);
+  dom.optimizeProgressLog.replaceChildren();
+  dom.optimizeProgress.hidden = true;
   dom.progressPanel.hidden = false;
   let unlisten = () => {};
   try {
@@ -2188,17 +2652,20 @@ async function onOptimizePlanClick() {
   }
   try {
     const harness = dom.harnessSelect.value;
-    const scope = dom.scopeInput.value.trim();
+    const scope = currentScope();
     const outcome = await invoke("run_optimize_plan", {
       harness: harness || undefined,
       scope: scope || undefined,
       directives: parseDirectives(dom.optimizeDirectives.value),
+      timeout: dom.optimizeTimeout.value.trim() || undefined,
     });
     if (outcome.alreadyRunning) {
       setOptimizeNotice(t("optimize.notice.busy"));
     } else if (outcome.ok && outcome.plan) {
       currentPlan = outcome.plan;
-      selectedPaths = new Set(outcome.plan.applicable.map((change) => change.path));
+      // Nothing is pre-selected: the user reads the diff and checks what to
+      // apply. Apply selected stays inert until at least one box is checked.
+      selectedPaths = new Set();
       lastApplyOutcome = null;
       dom.optimizeResult.replaceChildren();
       dom.optimizeResult.hidden = true;
@@ -2209,6 +2676,12 @@ async function onOptimizePlanClick() {
       if (isHeadlessRefusal(message)) {
         setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
         showCliCopy(scope);
+      } else if (isAdvisorMissing(message)) {
+        setOptimizeNotice(t("optimize.notice.noAdvisor", { harness: outcome.harness || harness }));
+        showCliCopy(scope);
+      } else if (isEmptyPlan(message)) {
+        setOptimizeNotice(t("optimize.notice.emptyPlan", { harness: outcome.harness || harness }));
+        showCliCopy(scope);
       } else {
         setOptimizeNotice(message);
       }
@@ -2218,6 +2691,7 @@ async function onOptimizePlanClick() {
   } finally {
     unlisten();
     optimizeRunning = false;
+    setBusy(false);
     dom.optimizePlanButton.disabled = false;
     dom.optimizePlanButton.textContent = t("optimize.plan");
     updateApplyState();
@@ -2228,15 +2702,16 @@ async function onOptimizePlanClick() {
 //
 // Preview-to-IPC 写像は純関数 (smoke が Node で実行して pin): checked 集合に
 // ある applicable だけが item になり、proposal-only は checkbox を持たない
-// ためここに来ない。空 after_text は削除 (null body) の意味。
+// ためここに来ない。空 afterText は削除 (null body) の意味。フィールド名は
+// Rust 側 DTO の camelCase に合わせる。
 function buildApplyItems(plan, selectedPaths) {
   const wanted = new Set(selectedPaths);
   return plan.applicable
     .filter((change) => wanted.has(change.path))
     .map((change) => ({
       path: change.path,
-      expectedSha256: change.expected_sha256,
-      newBody: change.after_text === "" ? null : change.after_text,
+      expectedSha256: change.expectedSha256,
+      newBody: change.afterText === "" ? null : change.afterText,
     }));
 }
 
@@ -2347,6 +2822,7 @@ async function onOptimizeApplyClick() {
     return;
   }
   optimizeRunning = true;
+  setBusy(true);
   dom.optimizeApplyButton.disabled = true;
   dom.optimizeApplyButton.textContent = t("optimize.applying");
   setOptimizeNotice(null);
@@ -2360,7 +2836,7 @@ async function onOptimizeApplyClick() {
   }
   try {
     const harness = dom.harnessSelect.value;
-    const scope = dom.scopeInput.value.trim();
+    const scope = currentScope();
     const preview = await invoke("apply_optimize", {
       harness: harness || undefined,
       items,
@@ -2385,6 +2861,7 @@ async function onOptimizeApplyClick() {
   } finally {
     unlisten();
     optimizeRunning = false;
+    setBusy(false);
     dom.optimizeApplyButton.textContent = t("optimize.apply");
     updateApplyState();
   }
@@ -2397,6 +2874,7 @@ async function onOptimizeDialogConfirm() {
   }
   const items = buildApplyItems(currentPlan, Array.from(selectedPaths));
   optimizeRunning = true;
+  setBusy(true);
   dom.optimizeApplyButton.disabled = true;
   dom.optimizeApplyButton.textContent = t("optimize.applying");
   closeOptimizeDialog();
@@ -2425,7 +2903,7 @@ async function onOptimizeDialogConfirm() {
       const message = outcome.error || t("error.unknown");
       if (isHeadlessRefusal(message)) {
         setOptimizeNotice(t("optimize.notice.headless", { harness: outcome.harness || harness }));
-        showCliCopy(dom.scopeInput.value.trim());
+        showCliCopy(currentScope());
       } else {
         setOptimizeNotice(message);
       }
@@ -2435,6 +2913,7 @@ async function onOptimizeDialogConfirm() {
   } finally {
     unlisten();
     optimizeRunning = false;
+    setBusy(false);
     dom.optimizeApplyButton.textContent = t("optimize.apply");
     updateApplyState();
   }
@@ -2565,6 +3044,7 @@ async function onCleanupSweepClick() {
     return;
   }
   cleanupRunning = true;
+  setBusy(true);
   dom.cleanupSweepButton.disabled = true;
   dom.cleanupSweepButton.textContent = t("cleanup.sweeping");
   setCleanupNotice(null);
@@ -2590,6 +3070,7 @@ async function onCleanupSweepClick() {
   } finally {
     unlisten();
     cleanupRunning = false;
+    setBusy(false);
     dom.cleanupSweepButton.textContent = t("cleanup.sweep");
     updateApplyState();
   }
@@ -2672,6 +3153,7 @@ async function onRollbackPreviewClick(generation) {
     return;
   }
   rollbackRunning = true;
+  setBusy(true);
   updateRollbackButtons();
   setCleanupNotice(null);
   dom.progressPanel.hidden = false;
@@ -2702,6 +3184,7 @@ async function onRollbackPreviewClick(generation) {
   } finally {
     unlisten();
     rollbackRunning = false;
+    setBusy(false);
     updateRollbackButtons();
   }
 }
@@ -2715,6 +3198,7 @@ async function onRollbackDialogConfirm() {
   const confirmExternal = dom.rollbackDialogExternal.checked === true;
   closeRollbackDialog();
   rollbackRunning = true;
+  setBusy(true);
   updateRollbackButtons();
   dom.progressPanel.hidden = false;
   let unlisten = () => {};
@@ -2746,6 +3230,7 @@ async function onRollbackDialogConfirm() {
   } finally {
     unlisten();
     rollbackRunning = false;
+    setBusy(false);
     updateRollbackButtons();
   }
 }
@@ -2854,6 +3339,7 @@ async function onExportClick() {
 async function onAnalyzeClick() {
   if (analyzeRunning) return;
   analyzeRunning = true;
+  setBusy(true);
   dom.analyzeButton.disabled = true;
   dom.analyzeButton.textContent = t("rail.analyzing");
   dom.progressPanel.hidden = false;
@@ -2883,6 +3369,7 @@ async function onAnalyzeClick() {
       if (outcome.stats) appendProgressSummary(outcome.stats);
       renderRoot();
       await refreshMeta();
+      await loadScopeOptions();
       await loadCurrentView();
     } else if (outcome.alreadyRunning) {
       onProgressFrame({ stage: "busy" });
@@ -2911,6 +3398,7 @@ async function onAnalyzeClick() {
   } finally {
     unlisten();
     analyzeRunning = false;
+    setBusy(false);
     dom.analyzeButton.disabled = false;
     dom.analyzeButton.textContent = t("rail.analyze");
   }
@@ -3012,12 +3500,17 @@ function bindEvents() {
   dom.rootPickButton.addEventListener("click", onPickRootClick);
   dom.rootResetButton.addEventListener("click", onResetRootClick);
   dom.revealButton.addEventListener("click", onRevealClick);
-  dom.harnessSelect.addEventListener("change", loadCurrentView);
+  dom.harnessSelect.addEventListener("change", async () => {
+    await loadScopeOptions();
+    loadCurrentView();
+  });
+  dom.scopeInput.addEventListener("change", loadCurrentView);
   // One commit path for the rail text inputs (tiny-fix g4): "change" alone
   // reloads. Enter only blurs so the pending edit commits through "change"
   // once, instead of firing a second load beside it. The view race guard
-  // (viewSeq) stays the arbiter when frames overlap.
-  for (const input of [dom.scopeInput, dom.windowLast, dom.windowSince, dom.windowUntil]) {
+  // (viewSeq) stays the arbiter when frames overlap. The scope picker is a
+  // <select>, so it only needs "change".
+  for (const input of [dom.windowLast, dom.windowSince, dom.windowUntil]) {
     input.addEventListener("change", loadCurrentView);
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -3043,7 +3536,13 @@ async function boot() {
   dom.rootDropzone = byId("root-dropzone");
   dom.rootRerunHint = byId("root-rerun-hint");
   dom.progressPanel = byId("progress-panel");
+  dom.progressSpinner = byId("progress-spinner");
+  dom.progressElapsed = byId("progress-elapsed");
   dom.progressLog = byId("progress-log");
+  dom.optimizeProgress = byId("optimize-progress");
+  dom.optimizeProgressLog = byId("optimize-progress-log");
+  dom.optimizeSpinner = byId("optimize-spinner");
+  dom.optimizeElapsed = byId("optimize-elapsed");
   dom.storePath = byId("store-path");
   dom.revealButton = byId("reveal-button");
   dom.storeAnalyzedAt = byId("store-analyzed-at");
@@ -3053,6 +3552,7 @@ async function boot() {
   dom.optimizePanel = byId("optimize-panel");
   dom.optimizeOpenButton = byId("optimize-open-button");
   dom.optimizeDirectives = byId("optimize-directives");
+  dom.optimizeTimeout = byId("optimize-timeout");
   dom.optimizePlanButton = byId("optimize-plan-button");
   dom.optimizeBackButton = byId("optimize-back-button");
   dom.optimizeNotice = byId("optimize-notice");
@@ -3121,6 +3621,7 @@ async function boot() {
   } catch {
     // leave the badge hidden
   }
+  await loadScopeOptions();
   loadCurrentView();
 }
 

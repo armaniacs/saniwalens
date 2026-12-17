@@ -199,8 +199,11 @@ impl Drop for HeadlessRun {
 
 /// The headless wait when `--timeout` is absent: a hung advisor is an error,
 /// not an indefinite wait. An explicit `--timeout 0` opts back into no
-/// deadline, with a warning on stderr.
-pub(crate) const DEFAULT_BRIEFING_TIMEOUT: Duration = Duration::from_secs(300);
+/// deadline, with a warning on stderr. Fifteen minutes: a real store (91
+/// sessions / 8 projects) timed out at the former 5-minute default (2026-12)
+/// while the advisor was still working, so the default leaves headroom for a
+/// slow model without becoming an indefinite wait.
+pub(crate) const DEFAULT_BRIEFING_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Parse `--timeout`: a positive number with an optional `ms`, `s`, or `m`
 /// suffix; a bare number is seconds. Zero (any unit) disables the deadline —
@@ -372,6 +375,35 @@ pub(crate) fn run_headless(
     )
 }
 
+/// `run_headless` with a per-tool progress tap: the same logged pipe, plus a
+/// callback per rendered advisor event (`→ tool` markers the quiet terminal
+/// run prints to stderr). The tap carries tool names only — never bodies —
+/// so a counts-only sink can show movement without opening a channel for
+/// file contents or tokens.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_headless_with_progress(
+    binary: &str,
+    leading: &[&str],
+    prompt: &str,
+    render_line: Option<RunLineRenderer>,
+    beat: Beat,
+    timeout: Option<Duration>,
+    keep_log: bool,
+    progress: Option<&dyn Fn(&str)>,
+) -> Result<(ExitStatus, PathBuf)> {
+    run_logged(
+        binary,
+        leading,
+        prompt,
+        RawSink::Render(render_line),
+        beat,
+        timeout,
+        keep_log,
+        None,
+        progress,
+    )
+}
+
 /// `run_headless` for a server-owned run: identical transport, except the
 /// child wait also watches `stop` (the shared server shutdown flag) and bails
 /// when it fires, so dropping the guard kills and reaps the child instead of
@@ -424,8 +456,12 @@ enum RawSink<'a> {
 /// than the `PLAN_MAX_BYTES` of plan material that gets read back (the
 /// capture's capped read and its truncation marker exist for exactly that
 /// band), so the hard stop sits above the supported band and is the typed
-/// backstop for runaway output, never a silent clip.
-const RUN_OUTPUT_BUDGET: usize = 4 * super::handoff::PLAN_MAX_BYTES;
+/// backstop for runaway output, never a silent clip. Sized from an observed
+/// legit run: a 91-session / 8-project store drove the advisor past the old
+/// 256 KiB stop at 266172 bytes of tool chatter before any plan text arrived
+/// (2026-12), so the band is 1 MiB — still a backstop against a true
+/// model-influenced firehose, which is gigabytes, not megabytes.
+const RUN_OUTPUT_BUDGET: usize = 16 * super::handoff::PLAN_MAX_BYTES;
 
 /// Why a run's output was refused: the current line or the whole output
 /// passed [`RUN_OUTPUT_BUDGET`]. Its own type — not a string signature — so
@@ -585,7 +621,13 @@ fn spawn_piped(
     leading: &[&str],
     prompt: &str,
 ) -> Result<ChildStdout> {
-    let mut launch = Command::new(binary);
+    // A GUI app launched from Finder/Dock inherits a minimal PATH, so a
+    // user-local advisor install (`~/.bun/bin`, Homebrew, mise shims) that
+    // every terminal sees is invisible to it. Resolve to an absolute path in
+    // exactly that case; PATH keeps priority, and the error below still names
+    // the bare binary when nothing resolves.
+    let program = advisor_program(binary, crate::session_env::home_dir().map(Path::new));
+    let mut launch = Command::new(&program);
     launch.args(leading).arg(prompt);
     launch.stdout(Stdio::piped());
     if let Some(child_err) = run.take_child_err() {
@@ -599,6 +641,54 @@ fn spawn_piped(
     })?;
     run.adopt(child);
     run.take_stdout().context("pipe the advisor's stdout")
+}
+
+/// The program to spawn for a bare advisor binary: the bare name when the
+/// process PATH already sees it (or when it names a path), else the first
+/// hit from the user-install probe. PATH keeps priority so a version manager
+/// on PATH never loses to a stale copy elsewhere.
+fn advisor_program(binary: &str, home: Option<&Path>) -> PathBuf {
+    if binary.contains('/') {
+        return PathBuf::from(binary);
+    }
+    if path_lookup(binary).is_some() {
+        return PathBuf::from(binary);
+    }
+    resolve_user_binary(binary, home).unwrap_or_else(|| PathBuf::from(binary))
+}
+
+/// A manual PATH scan for a bare binary name: what `Command` would find,
+/// without spawning. Existence-gated (`is_file`); executability stays the
+/// spawn's own verdict, exactly as before.
+fn path_lookup(binary: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|dir| dir.join(binary))
+        .find(|path| path.is_file())
+}
+
+/// Best-effort probe of the user-local install dirs a minimal GUI PATH
+/// misses, in preference order. Home-anchored first (bun, mise shims, local
+/// bins), then the two Homebrew prefixes. Pure over `home` so tests pin it
+/// without touching the process environment.
+fn resolve_user_binary(binary: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        for sub in [
+            ".bun/bin",
+            ".local/share/mise/shims",
+            ".local/bin",
+            ".volta/bin",
+            ".cargo/bin",
+        ] {
+            dirs.push(home.join(sub));
+        }
+    }
+    dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    dirs.push(PathBuf::from("/usr/local/bin"));
+    dirs.into_iter()
+        .map(|dir| dir.join(binary))
+        .find(|path| path.is_file())
 }
 
 /// The I/O half of the quiet run: spawn, adopt, stream, render, and wait.
@@ -857,6 +947,75 @@ mod tests {
         assert!(!should_remove_run_log(true, true));
         assert!(!should_remove_run_log(false, false));
         assert!(!should_remove_run_log(false, true));
+    }
+
+    /// A fake home with a bun-installed advisor: the shape a minimal GUI
+    /// PATH misses. Never a real home (`.claude/rules/session-data-privacy.md`).
+    fn probe_home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!(
+            "saniwalens-headless-probe-{}-{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".bun/bin")).unwrap();
+        home
+    }
+
+    #[test]
+    fn a_path_like_binary_is_never_probed() {
+        // An explicit path is the caller's own answer: no PATH scan, no home
+        // probe, even when a same-named file sits in the fake home.
+        let home = probe_home("slash");
+        std::fs::write(home.join(".bun/bin/probe-me"), "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            advisor_program("./probe-me", Some(&home)),
+            PathBuf::from("./probe-me")
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_binary_on_path_stays_bare() {
+        // `sh` is on every PATH including the minimal GUI one: PATH keeps
+        // priority, so the probe never shadows it, however full the home is.
+        let home = probe_home("pathwins");
+        std::fs::write(home.join(".bun/bin/sh"), "#!/bin/sh\n").unwrap();
+        assert_eq!(advisor_program("sh", Some(&home)), PathBuf::from("sh"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_binary_missing_from_path_resolves_into_the_home_probe() {
+        // The GUI case: no PATH entry under this unguessable name, but a
+        // bun-style install under the fake home — the absolute path wins so
+        // the spawn does not need the GUI's minimal PATH to see it.
+        let name = "saniwalens-no-such-advisor-xyz";
+        assert!(
+            path_lookup(name).is_none(),
+            "the probe name leaked onto PATH"
+        );
+        let home = probe_home("hit");
+        let installed = home.join(".bun/bin").join(name);
+        std::fs::write(&installed, "#!/bin/sh\n").unwrap();
+        assert_eq!(advisor_program(name, Some(&home)), installed);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_binary_missing_everywhere_stays_bare() {
+        // Nothing to resolve to: the bare name rides through, so the spawn
+        // fails with the original "is it installed and on PATH?" wording.
+        let name = "saniwalens-no-such-advisor-xyz";
+        assert!(
+            path_lookup(name).is_none(),
+            "the probe name leaked onto PATH"
+        );
+        assert_eq!(
+            advisor_program(name, None),
+            PathBuf::from(name),
+            "no home and no install must not invent a path"
+        );
     }
 
     #[test]

@@ -155,6 +155,23 @@ pub trait AdvisorLaunch {
         let _ = (binary, leading, prompt, timeout);
         unimplemented!("this advisor double does not implement the verbose headless route")
     }
+
+    /// Spawn headless with a per-tool progress tap: the same logged pipe,
+    /// plus a callback per rendered advisor event. The default ignores the
+    /// tap and runs the plain headless route, so doubles that never serve
+    /// progress keep compiling — only the real process side overrides it.
+    fn headless_with_progress(
+        &mut self,
+        binary: &str,
+        leading: &[&str],
+        prompt: &str,
+        render: Option<RunLineRenderer>,
+        timeout: Option<std::time::Duration>,
+        progress: Option<&dyn Fn(&str)>,
+    ) -> Result<(std::process::ExitStatus, PathBuf)> {
+        let _ = progress;
+        self.headless(binary, leading, prompt, render, timeout)
+    }
 }
 
 /// The real process side: an inherited-stdio spawn, or `run_headless`'s
@@ -207,6 +224,32 @@ impl AdvisorLaunch for ProcessAdvisor {
             headless::Beat::default(),
             timeout,
             headless::keep_run_log(),
+        )
+    }
+
+    fn headless_with_progress(
+        &mut self,
+        binary: &str,
+        leading: &[&str],
+        prompt: &str,
+        render: Option<RunLineRenderer>,
+        timeout: Option<std::time::Duration>,
+        progress: Option<&dyn Fn(&str)>,
+    ) -> Result<(std::process::ExitStatus, PathBuf)> {
+        // Keep the log even on success: the GUI plan seam reads the plan text
+        // out of this log after the child exits, and removes the file itself
+        // the moment the text is read (or when the run fails). The plain
+        // `headless` path above lets the guard delete on success because its
+        // caller never reads the file.
+        headless::run_headless_with_progress(
+            binary,
+            leading,
+            prompt,
+            render,
+            headless::Beat::default(),
+            timeout,
+            true,
+            progress,
         )
     }
 }

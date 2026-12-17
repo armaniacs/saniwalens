@@ -1692,6 +1692,31 @@ fn session_stats_count_sessions_and_distinct_projects() {
 }
 
 #[test]
+fn project_list_groups_by_project_and_root_busiest_first() {
+    let mut store = Store::in_memory().unwrap();
+    let mut a = session("a1");
+    a.project = "/repo/alpha".to_string();
+    a.root = "/repo/alpha".to_string();
+    let mut b = session("b1");
+    b.project = "/repo/alpha".to_string();
+    b.root = "/repo/alpha".to_string();
+    let mut c = session("c1");
+    c.project = "-Users-x-beta".to_string();
+    c.root = "/repo/beta".to_string();
+    store.ingest(IngestBatch::new(&a, &[], &[])).unwrap();
+    store.ingest(IngestBatch::new(&b, &[], &[])).unwrap();
+    store.ingest(IngestBatch::new(&c, &[], &[])).unwrap();
+
+    assert_eq!(
+        store.project_list().unwrap(),
+        vec![
+            ("/repo/alpha".to_string(), "/repo/alpha".to_string(), 2),
+            ("-Users-x-beta".to_string(), "/repo/beta".to_string(), 1),
+        ]
+    );
+}
+
+#[test]
 fn session_breakdown_reports_tokens_duration_and_friction() {
     // One session with a costed span plus a failed tool call; one quiet
     // session with nothing but its start. Friction-empty rows read 0,

@@ -385,6 +385,44 @@ fn read_capped(path: &Path, cap: usize) -> Result<(String, bool)> {
     Ok((text, truncated))
 }
 
+/// A short, single-line reason the advisor failed, lifted from its raw run
+/// log: the `message` of a `type: "error"` event when the stream carried one
+/// (provider refusals arrive this way — e.g. "This model is not available."),
+/// else the last non-JSON plain line (stderr echoes arrive raw). Empty when
+/// the log holds nothing usable. The caller removes the log right after the
+/// read (secrets hygiene); only this bounded message survives.
+fn advisor_failure_detail(log_text: &str) -> String {
+    let mut json_error = String::new();
+    let mut plain_line = String::new();
+    for line in log_text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(value) => {
+                if value.get("type").and_then(|t| t.as_str()) != Some("error") {
+                    continue;
+                }
+                let message = value
+                    .get("error")
+                    .and_then(|e| e.get("message"))
+                    .or_else(|| value.get("message"))
+                    .and_then(|m| m.as_str());
+                if let Some(message) = message.filter(|m| !m.trim().is_empty()) {
+                    json_error = message.to_string();
+                }
+            }
+            Err(_) => plain_line = line.to_string(),
+        }
+    }
+    if !json_error.is_empty() {
+        crate::adapter::transcript::clean_truncate(&json_error)
+    } else {
+        crate::adapter::transcript::clean_truncate(&plain_line)
+    }
+}
+
 /// Everything `complete_handoff` needs beyond the log text and the advisor.
 pub struct Handoff<'a> {
     /// The renderer the harness seam chose for the headless stream.
@@ -566,8 +604,9 @@ pub fn run_apply(
 // spawn, the capped log read, the plan extraction, the parse, and the save
 // are all the existing calls. The refresh (analyze) stays the caller's job,
 // like the retired web worker's: this seam never writes the store. Progress reports
-// are counts-only (`Prepare`, then `Advisor`): file bodies and advisor text
-// never ride the sink.
+// are counts-only (`Prepare`, then `Advisor` stage plus one `Advisor` tally
+// per advisor event): file bodies and advisor text never ride the sink, and
+// the tally markers stay local to the tap closure.
 
 /// What the GUI's plan IPC resolves before entering the blocking task: the
 /// same inputs the `--apply` handoff carries, minus the dialog (no prompt to
@@ -591,13 +630,41 @@ pub struct GuiHeadlessPlanOutput {
     pub parsed: apply_core::ParsedPlan,
 }
 
+/// Parse the GUI's timeout field through the same `--timeout` vocabulary the
+/// CLI flag uses (`30s`, `2m`, `500ms`, bare seconds; `0` disables the
+/// deadline; absent/empty means the default). One choke point
+/// (`headless::resolve_timeout`), so the window and the CLI never disagree on
+/// what a value means.
+pub fn resolve_optimize_timeout(value: Option<&str>) -> Result<Option<std::time::Duration>> {
+    super::headless::resolve_timeout(value)
+}
+
 /// Run one headless plan for the GUI: the briefing-to-validated-text
 /// pipeline through the shared headless route. Error wording mirrors the
-/// shared plan failures (`empty_plan`, `plan_format`,
-/// `plan_truncated_log`, `plan_over_budget`, `advisor_failed`), minus the
-/// run-event stats the GUI channel never carries.
+/// shared plan failures (`empty_plan`, `plan_truncated_log`,
+/// `plan_over_budget`, `advisor_failed`), minus the run-event stats the GUI
+/// channel never carries. Readable advice with no change blocks is a valid
+/// empty plan (both lists empty), not a format error. Uses the default
+/// advisor timeout; [`run_gui_headless_plan_with_timeout`] is the overloaded
+/// form.
 pub fn run_gui_headless_plan(
     inputs: &GuiHeadlessPlanInputs,
+    sink: &dyn crate::core::progress::ProgressSink,
+) -> Result<GuiHeadlessPlanOutput> {
+    run_gui_headless_plan_with_timeout(
+        inputs,
+        Some(super::headless::DEFAULT_BRIEFING_TIMEOUT),
+        sink,
+    )
+}
+
+/// [`run_gui_headless_plan`] with an explicit advisor deadline (`None` =
+/// no deadline, the CLI `--timeout 0` shape). The timeout rides beside the
+/// inputs rather than inside [`GuiHeadlessPlanInputs`] so the struct stays
+/// additive for existing literal constructors.
+pub fn run_gui_headless_plan_with_timeout(
+    inputs: &GuiHeadlessPlanInputs,
+    timeout: Option<std::time::Duration>,
     sink: &dyn crate::core::progress::ProgressSink,
 ) -> Result<GuiHeadlessPlanOutput> {
     use crate::core::progress::{ProgressUpdate, Stage};
@@ -632,13 +699,17 @@ pub fn run_gui_headless_plan(
     let (binary, leading, _) = inputs.harness.launch_command();
     sink.report(ProgressUpdate::stage(Stage::Advisor));
     let mut advisor = ProcessAdvisor;
+    // The per-tool tap reports counts only (the marker strings stay local):
+    // each advisor event becomes one `Advisor` tally, so a minutes-long run
+    // shows movement without opening a channel for bodies.
     let (status, log_path) = advisor
-        .headless(
+        .headless_with_progress(
             binary,
             leading,
             &prompt,
             render,
-            Some(super::headless::DEFAULT_BRIEFING_TIMEOUT),
+            timeout,
+            Some(&|_: &str| sink.report(ProgressUpdate::tally(Stage::Advisor, 0))),
         )
         .map_err(|err| {
             // Same contract as the non-zero path below: the `Err` chain
@@ -649,8 +720,19 @@ pub fn run_gui_headless_plan(
             err.context("run the headless advisor")
         })?;
     if !status.success() {
+        // Lift one short reason out of the raw run log before removing it:
+        // opencode reports provider errors as a JSON `type: "error"` event
+        // ("This model is not available."), and without it the window can
+        // only show the bare exit status. The log itself goes either way
+        // (secrets hygiene); only the bounded message survives.
+        let detail = read_capped(&log_path, PLAN_MAX_BYTES)
+            .map(|(text, _)| advisor_failure_detail(&text))
+            .unwrap_or_default();
         let _ = fs::remove_file(&log_path);
-        anyhow::bail!("advisor_failed: the advisor exited with {status}");
+        if detail.is_empty() {
+            anyhow::bail!("advisor_failed: the advisor exited with {status}");
+        }
+        anyhow::bail!("advisor_failed: the advisor exited with {status}: {detail}");
     }
     // The log may echo secrets: whatever went wrong reading it, it goes now
     // — a read failure never leaves it in temp.
@@ -688,17 +770,14 @@ pub fn run_gui_headless_plan(
             apply_core::PLAN_PARSE_MAX_BYTES
         );
     }
+    // Readable text with no change block is a legitimate "nothing to
+    // change" verdict: the advisor looked at the data and proposed no edits
+    // (observed 2026-12 for a scope with only pre-fixed friction). Return an
+    // empty plan — the text is still saved so the reasoning can be read —
+    // instead of calling this a `plan_format` failure. Near-miss headers
+    // already quarantine into `proposal_only`, so an empty parse here means
+    // the advisor wrote prose only.
     let parsed = apply_core::parse_plan(&plan).map_err(|err| anyhow::anyhow!("{err}"))?;
-    if parsed.applicable.is_empty() && parsed.proposal_only.is_empty() {
-        // Readable text, but no block anywhere: a format problem, stated as
-        // one — and the cut still outranks it as the possible cause.
-        if log_truncated {
-            anyhow::bail!(
-                "plan_truncated_log: the raw run log was cut at the plan read cap; no plan text arrived within it"
-            );
-        }
-        anyhow::bail!("plan_format: the advisor's final message carries no change blocks");
-    }
     // A log cut is always marked, so the saved plan never reads as complete
     // when the raw log was not.
     let plan = if log_truncated {
@@ -733,6 +812,31 @@ mod tests {
     #[cfg(unix)]
     fn opencode_copy() -> optimize_mod::HarnessCopy {
         Harness::Opencode.copy()
+    }
+
+    #[test]
+    fn a_provider_error_event_yields_its_message() {
+        // The observed GUI failure: opencode reports the provider refusal as
+        // a JSON error event and exits 1. The window shows the message.
+        let log = concat!(
+            r#"{"type":"step_start","part":{"type":"step-start"}}"#,
+            "\n",
+            r#"{"type":"error","error":{"type":"provider.invalid-request","message":"This model is not available.","status":400}}"#,
+            "\n",
+        );
+        assert_eq!(advisor_failure_detail(log), "This model is not available.");
+    }
+
+    #[test]
+    fn a_plain_stderr_line_is_the_fallback() {
+        let log = "warning: noise\nError: connect ECONNREFUSED\n";
+        assert_eq!(advisor_failure_detail(log), "Error: connect ECONNREFUSED");
+    }
+
+    #[test]
+    fn an_empty_or_unhelpful_log_yields_no_detail() {
+        assert_eq!(advisor_failure_detail(""), "");
+        assert_eq!(advisor_failure_detail(r#"{"type":"step_start"}"#), "");
     }
 
     #[test]

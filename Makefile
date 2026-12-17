@@ -28,7 +28,11 @@ CARGO   ?= cargo
 CARGOFLAGS ?=
 
 BIN         := saniwalens
-RELEASE_BIN := target/release/$(BIN)
+# Cargo may redirect its target directory (user-level build.target-dir or
+# CARGO_TARGET_DIR); resolve it through cargo metadata instead of assuming
+# ./target so `make install` works in both layouts.
+TARGET_DIR  := $(shell $(CARGO) metadata --format-version 1 --no-deps 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null)
+RELEASE_BIN := $(if $(TARGET_DIR),$(TARGET_DIR),target)/release/$(BIN)
 
 .DEFAULT_GOAL := help
 

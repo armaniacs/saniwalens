@@ -4,7 +4,8 @@
 # Slice 1 deliberately skips the Tauri bundler: the .app is only the release
 # binary plus the committed icns and a small Info.plist, so a plain script
 # keeps the assembly inspectable and needs nothing but cargo + git. Steps:
-#   1. cargo build --release -p saniwalens-gui  (target/release/saniwalens-gui)
+#   1. cargo build --release -p saniwalens-gui  (<target-dir>/release/saniwalens-gui,
+#      resolved through cargo metadata so a custom build.target-dir works)
 #   2. Contents/{MacOS,Resources}: binary -> MacOS/saniwalens, icon.icns ->
 #      Resources/icon.icns
 #   3. Info.plist with the real version: `git describe --tags` minus the
@@ -17,7 +18,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 APP="dist/saniwalens.app"
-BIN="target/release/saniwalens-gui"
 ICON="gui/src-tauri/icons/icon.icns"
 
 # Safety net only: the icons are committed (tauri::generate_context! reads
@@ -28,6 +28,18 @@ if [ ! -s "$ICON" ]; then
 fi
 
 cargo build --release -p saniwalens-gui
+
+# Cargo may put artifacts outside ./target when a user-level config sets
+# `build.target-dir` or CARGO_TARGET_DIR is exported. Ask cargo metadata for
+# the resolved directory instead of assuming the default, so the assembly
+# works for both layouts.
+TARGET_DIR="$(cargo metadata --format-version 1 --no-deps \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+BIN="$TARGET_DIR/release/saniwalens-gui"
+if [ ! -f "$BIN" ]; then
+  echo "error: GUI binary not found at $BIN (cargo target-dir: $TARGET_DIR)" >&2
+  exit 1
+fi
 
 # Reassemble from scratch so a previous run can never leave stale files.
 rm -rf "$APP"

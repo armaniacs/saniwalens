@@ -512,7 +512,7 @@ a whole run's output past the run budget (`RUN_OUTPUT_BUDGET`, derived from
 `PLAN_MAX_BYTES`) ends the run in a typed over-budget failure — never a
 timeout — and the log stops with it. The child and heartbeat thread are torn
 down on every exit path (`cli/headless.rs`). `--timeout <DURATION>` (e.g. `30s`, `2m`,
-`500ms`) bounds a headless run (default `5m` when the flag is absent): on expiry the child is killed and reaped and
+`500ms`) bounds a headless run (default `15m` when the flag is absent): on expiry the child is killed and reaped and
 the error names the raw log. The bound applies to the streamed quiet route and
 to the `--verbose` route alike; an explicit value is never silently discarded.
 The interactive direct route (which hands the terminal to the agent) carries no

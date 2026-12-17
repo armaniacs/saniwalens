@@ -1796,6 +1796,27 @@ impl Store {
         Ok(rows)
     }
 
+    /// One row per `(project, root)` pair with its session count, busiest
+    /// first — the scope picker's candidate list. `project` is the normalized
+    /// slug the `Scope::Project` surfaces join on (for opencode this is the
+    /// session directory itself; for Claude Code it is the folded
+    /// `~/.claude/projects` slug); `root` is the real directory project
+    /// config is read from (`<root>/.opencode` + `AGENTS.md`, or
+    /// `<root>/.claude` + `CLAUDE.md`). Rows with an empty root stay listed
+    /// (project only) so a session that carried no cwd never hides a scope.
+    pub fn project_list(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT project, root, COUNT(*) FROM sessions
+              WHERE project <> ''
+              GROUP BY project, root
+              ORDER BY COUNT(*) DESC, root ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Total startup config tokens for a session in `project`: the global
     /// figure plus that project's own startup cost.
     ///

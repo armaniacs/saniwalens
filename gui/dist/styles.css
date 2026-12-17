@@ -263,6 +263,41 @@ button:focus-visible {
   color: var(--ink-muted);
 }
 
+/* Inline run feed in the optimize panel: the last four stage lines (same
+   ink as the rail log) plus the shared spinner/elapsed row. */
+.optimize-progress {
+  margin: 0.4rem 0 0.2rem;
+}
+
+.optimize-progress .progress-log {
+  max-height: none;
+  overflow: visible;
+}
+
+/* Live run indicator: a CSS-only spinner plus the elapsed counter. Both are
+   toggled from the busy counter in app.js; no backend strings involved. */
+.progress-live {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1rem;
+}
+
+.spinner {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid var(--ink-muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .store-status .store-path {
   font-size: var(--text-xs);
   word-break: break-all;
@@ -381,6 +416,16 @@ button:focus-visible {
   flex-shrink: 0;
 }
 
+/* Panels (optimize / cleanup / error / empty) can outgrow the stage — the
+   plan preview with expanded diffs does. Let them shrink to the remaining
+   height and scroll internally instead of being clipped by the stage's
+   overflow: hidden (the rail already scrolls this way). */
+.stage > .panel {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .panel {
   margin: 1rem 1.25rem;
   padding: 1rem 1.25rem;
@@ -470,6 +515,53 @@ button:focus-visible {
   overflow-x: auto;
 }
 
+/* Inventory view: clickable sort headers + a filter input under each column. */
+.inventory-toolbar {
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 0.4rem;
+}
+
+.inventory-toolbar .table-note {
+  margin: 0;
+}
+
+.sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sort-button:hover,
+.sort-button:focus-visible {
+  color: var(--accent);
+}
+
+th[aria-sort="ascending"] .sort-button,
+th[aria-sort="descending"] .sort-button {
+  color: var(--accent);
+}
+
+.inventory-filter-row th {
+  padding-top: 0.2rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.inventory-filter {
+  width: 100%;
+  min-width: 4.5rem;
+  padding: 0.15rem 0.35rem;
+  font-size: var(--text-xs);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -511,6 +603,84 @@ td.wrap {
   margin: 0.4rem 0 0;
   font-size: var(--text-xs);
   color: var(--ink-subtle);
+}
+
+/* Optimize plan preview: one card per applicable change with a collapsible
+   diff, and per-line add/del colors. */
+.opt-change-list {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.opt-change {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.6rem;
+  background: var(--bg-elevated);
+}
+
+.opt-change-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.opt-change-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.opt-change-path {
+  word-break: break-all;
+}
+
+.opt-change-counts {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.opt-diff-summary {
+  margin-top: 0.3rem;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+
+.opt-diff-pre {
+  margin: 0.4rem 0 0;
+  padding: 0.5rem 0.6rem;
+  max-height: 18rem;
+  overflow-x: auto;
+  overflow-y: auto;
+  background: var(--bg-muted);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
+.diff-line {
+  display: block;
+}
+
+.diff-add {
+  color: var(--good);
+}
+
+.diff-del {
+  color: var(--danger);
+}
+
+.diff-same {
+  color: var(--ink-muted);
 }
 
 /* Optimize panel (Slice 3b Task B): rail導線 for the plan → review flow.

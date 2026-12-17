@@ -868,6 +868,54 @@ async fn run_analyze(
     .map_err(|err| format_gui_error("run analyze", err))?
 }
 
+/// One scope-picker candidate: the normalized `project` value the
+/// `--scope project:<project>` filter matches on, the real `root` directory
+/// project config is read from, and how many sessions were seen there.
+/// For opencode `project` is the session directory itself (so `project` and
+/// `root` agree); for Claude Code `project` is the folded
+/// `~/.claude/projects` slug while `root` is the session cwd.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEntry {
+    pub project: String,
+    pub root: String,
+    pub sessions: i64,
+}
+
+/// Scope-picker candidates for one harness store: busiest `(project, root)`
+/// first, empty when no store was analyzed yet. Read-only, so allowed under
+/// `--frozen` like every other read.
+#[tauri::command]
+async fn list_projects(harness: Option<String>) -> Result<Vec<ProjectEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = env_roots();
+        let env = session_env_of(&roots);
+        let resolved = resolve_cli_with_language(None, None, None, process_locale_language(), &env)
+            .map_err(|err| format_gui_error("resolve config", err))?;
+        let target = harness_from_parts(harness.as_deref(), resolved.harness)?;
+        let config_db =
+            config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
+        let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
+            .map_err(|err| format_gui_error("resolve store path", err))?;
+        let Some(store) = open_store_readonly(&target, &db_path)? else {
+            return Ok(Vec::new());
+        };
+        let rows = store
+            .project_list()
+            .map_err(|err| format_gui_error("read projects", err))?;
+        Ok(rows
+            .into_iter()
+            .map(|(project, root, sessions)| ProjectEntry {
+                project,
+                root,
+                sessions,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|err| format_gui_error("list projects", err))?
+}
+
 /// One view's payload, built on the blocking pool with the same parameter
 /// semantics as the CLI views.
 #[tauri::command]
@@ -1623,6 +1671,7 @@ async fn run_optimize_plan(
     harness: Option<String>,
     scope: Option<String>,
     directives: Option<Vec<String>>,
+    timeout: Option<String>,
 ) -> Result<OptimizePlanOutcome, String> {
     let gui = state.inner().clone();
     let emitter = app.clone();
@@ -1635,6 +1684,11 @@ async fn run_optimize_plan(
         require_headless_gui(&target)?;
         let filter = scope_from_parts(scope.as_deref())?;
         let directives = validate_directives_gui(directives.as_deref().unwrap_or(&[]))?;
+        // Absent/empty means the shared default (15m); "0" disables the
+        // deadline; anything else parses through the CLI's --timeout
+        // vocabulary, so the window cannot invent a different one.
+        let timeout = saniwalens::cli::handoff::resolve_optimize_timeout(timeout.as_deref())
+            .map_err(|err| format_gui_error("parse timeout", err))?;
         let config_db =
             config_db_for_harness(target, resolved.harness, resolved.config_db.as_deref());
         let db_path = Session::resolve_frozen_path(&target, None, config_db, &env)
@@ -1692,7 +1746,9 @@ async fn run_optimize_plan(
                     stage: OPTIMIZE_PLAN_STAGE,
                     seen: Cell::new(0),
                 };
-                match saniwalens::cli::run_gui_headless_plan(&inputs, &progress) {
+                match saniwalens::cli::handoff::run_gui_headless_plan_with_timeout(
+                    &inputs, timeout, &progress,
+                ) {
                     Ok(output) => OptimizePlanOutcome {
                         ok: true,
                         already_running: false,
@@ -2588,6 +2644,7 @@ pub fn run() {
             get_meta,
             run_analyze,
             get_view,
+            list_projects,
             get_sql_schema,
             run_sql_query,
             get_config,
@@ -3255,6 +3312,34 @@ mod tests {
         assert!(proposal.path.is_none());
         assert!(!proposal.reason.is_empty());
         assert!(proposal.line > 0);
+    }
+
+    #[test]
+    fn optimize_plan_payload_serializes_camel_case_for_the_window() {
+        // The frontend reads the payload over IPC in camelCase; a field
+        // drifting back to snake_case would make the preview render
+        // `undefined` (the 2026-12 regression: `plan.proposal_only.length`).
+        let text = "### change /tmp/plan-settings.json\nsha-before: 0000000000000000000000000000000000000000000000000000000000000000\n--- before\nold line\n--- after\nnew line\n--- end\n\n### Change /tmp/near-miss.md\n";
+        let parsed =
+            saniwalens::core::optimize_apply::parse_plan(text).expect("the fixture parses");
+        let payload = optimize_plan_payload(Path::new("/tmp/plan.md"), &parsed);
+        let value = serde_json::to_value(&payload).expect("payload serializes");
+        let obj = value.as_object().expect("payload is an object");
+        for key in ["planPath", "applicable", "proposalOnly"] {
+            assert!(
+                obj.contains_key(key),
+                "missing camelCase key {key}: {value}"
+            );
+        }
+        let change = obj["applicable"][0]
+            .as_object()
+            .expect("change is an object");
+        for key in ["expectedSha256", "beforeText", "afterText", "diff"] {
+            assert!(
+                change.contains_key(key),
+                "missing camelCase key {key}: {value}"
+            );
+        }
     }
 
     // ---- Slice 3b (PBI 2026-12-04-05, Task A, Subtask S2b): the plan IPC ----

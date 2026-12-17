@@ -551,12 +551,40 @@ pub fn parse_plan(text: &str) -> Result<ParsedPlan, PlanParseError> {
             continue;
         }
         i += 1;
-        plan.applicable.push(ChangeProposal {
+        let proposal = ChangeProposal {
             path,
             expected_sha256: hash,
             before_text: before,
             after_text: after,
-        });
+        };
+        // One applicable change per path: the advisor sometimes emits the
+        // exact same block twice in one message (observed 2026-12: 2 paths
+        // showed up as 4 rows). Collapse identical duplicates; a second,
+        // different block for the same path is quarantined instead of being
+        // handed to apply, which refuses duplicate targets wholesale.
+        if plan.applicable.iter().any(|existing| {
+            existing.path == proposal.path
+                && existing.expected_sha256 == proposal.expected_sha256
+                && existing.before_text == proposal.before_text
+                && existing.after_text == proposal.after_text
+        }) {
+            continue;
+        }
+        if plan
+            .applicable
+            .iter()
+            .any(|existing| existing.path == proposal.path)
+        {
+            plan.proposal_only.push(ProposalOnly {
+                path: Some(proposal.path),
+                reason: "a second, different change block targets the same path \
+                         (apply refuses duplicate targets): merge or pick one by hand"
+                    .to_string(),
+                line: line_no,
+            });
+            continue;
+        }
+        plan.applicable.push(proposal);
     }
     Ok(plan)
 }
@@ -847,6 +875,42 @@ mod tests {
         let parsed = parse_plan(&plan).unwrap();
         assert_eq!(parsed.applicable.len(), 1);
         assert_eq!(parsed.proposal_only.len(), 1);
+    }
+
+    #[test]
+    fn identical_duplicate_change_blocks_collapse_to_one() {
+        // Observed 2026-12: the advisor emitted the exact same block twice
+        // for one path; the preview showed 4 rows for 2 files and selecting
+        // both would fail apply's duplicate-target guard. Collapse them.
+        let hash = sha256_hex(b"old\n");
+        let block = format!(
+            "### change /tmp/example/repo/AGENTS.md\nsha-before: {hash}\n--- before\nold\n--- after\nnew\n--- end\n"
+        );
+        let plan = format!("{block}{block}");
+        let parsed = parse_plan(&plan).unwrap();
+        assert_eq!(parsed.applicable.len(), 1);
+        assert!(parsed.proposal_only.is_empty());
+    }
+
+    #[test]
+    fn a_second_different_block_for_the_same_path_is_quarantined() {
+        // Conflicting proposals for one path are not auto-applicable: the
+        // first stays applicable and the second quarantines loudly instead
+        // of reaching apply, which refuses duplicate targets wholesale.
+        let hash = sha256_hex(b"old\n");
+        let plan = format!(
+            "### change /tmp/example/repo/AGENTS.md\nsha-before: {hash}\n--- before\nold\n--- after\nfirst\n--- end\n### change /tmp/example/repo/AGENTS.md\nsha-before: {hash}\n--- before\nold\n--- after\nsecond\n--- end\n"
+        );
+        let parsed = parse_plan(&plan).unwrap();
+        assert_eq!(parsed.applicable.len(), 1);
+        assert_eq!(parsed.applicable[0].after_text, "first\n");
+        assert_eq!(parsed.proposal_only.len(), 1);
+        assert_eq!(parsed.proposal_only[0].line, 8);
+        assert!(
+            parsed.proposal_only[0].reason.contains("duplicate"),
+            "{:?}",
+            parsed.proposal_only[0].reason
+        );
     }
 
     #[test]
