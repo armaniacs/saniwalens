@@ -8,7 +8,7 @@
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 各節はタグ間差分単位で記録する（ブランチ差分単位ではない）。
 
-## [Unreleased]
+## [0.6.11] - 2026-12-17
 
 ### Removed
 
@@ -45,6 +45,104 @@
 - `doctor` レポートの日英対応：言語解決順（`--language` > config >
   locale > 既定 en）を適用し、見出し・説明を日本語化する。数値・scope
   名・コマンド・JSONキー・stderr は不変で、英語既定出力はバイト同一。
+- GUI の目録（inventory）ビューに列ソートと列フィルタを追加する。列見出し
+  クリックで昇順/降順を切り替え（欠損値は常に末尾、同値は入力順を維持）、
+  各列の下の入力欄で絞り込む。文字列列は大文字小文字を無視した部分一致、
+  数値列は `>=100`・`>0`・`<5`・`=0`・裸の数値（一致）に対応。「X / Y 件を
+  表示」と条件クリアボタンを表の上に置き、言語切替やウィンドウ変更の
+  再描画をまたいでセッション中は条件を保持する。
+- GUI の scope ピッカー：レールの scope 指定を手入力から `<select>` 化する。
+  新 IPC `list_projects` と `Store::project_list`（`(project, root)`＋
+  セッション数、busy 順）が候補を列挙し、全体 / Globalのみ /
+  全プロジェクト / 各プロジェクト（件数付き）から選ぶ。`global` は
+  PC全体の設定、`project:<project>` は作業した1つのフォルダ（opencode
+  は起動 cwd、Claude Code は folded slug）を指す。ハーネス切替・言語切替
+  （ラベルのみ）・解析実行後に候補を更新し、残存する選択は維持する。
+- アドバイザ起動の解決フォールバック：Finder/Dock 起動の GUI は最小
+  PATH しか継承しないため、bare binary が PATH に見えない場合に限り
+  ユーザーの通常の場所（`~/.bun/bin`・mise shims・`~/.local/bin`・
+  `/opt/homebrew/bin`・`/usr/local/bin`）を探索して絶対パスで起動する
+  （`cli/headless.rs`）。PATH 優先は維持し、何も解決しなければ従来の
+  "is it installed and on PATH?" のまま失敗する。
+- アドバイザ不在時の GUI 案内：起動失敗の文言を検出して日本語の通知と
+  CLI コマンドのコピー表示に振り分ける。ターミナル側は PATH が通って
+  いるため、コピーした `saniwalens optimize --apply --scope ...` で最適化
+  を実行できる。
+
+### Fixed
+
+- GUI の「プランを作る」が `opencode` 未検出（os error 2）で失敗する問題を、
+  上記の起動解決フォールバックで修正する。`~/.bun/bin` 等のユーザー領域
+  インストールが GUI からも見えるようになる。
+- GUI のプラン作成が、アドバイザー完走後にもかかわらず `empty_plan`
+  （読み取れる文章がない）で失敗する問題を修正する。原因は成功時の
+  run log 削除：GUI 経路（`ProcessAdvisor::headless_with_progress`）が
+  `keep_run_log()` を渡していたため、子プロセスの成功直後にログが消え、
+  後続の `read_capped` が ENOENT になっていた。GUI 経路はログを保持して
+  読み取り直後に自身で削除するよう変更（`keep_log: true`）。偽
+  `opencode` による回帰テスト `tests/gui_plan_reads_kept_log.rs` を追加。
+  欠落ログを空出力とみなす暫定回避は撤回する。
+- GUI のプラン・プレビュー描画が `undefined is not an object (evaluating
+  'plan.proposal_only.length')` で落ちる問題を修正する。Rust 側
+  `OptimizePlanPayload` は camelCase（`planPath` / `proposalOnly` /
+  `expectedSha256` / `afterText`）で直列化するのに、フロントが
+  snake_case を読んでいた。フロントを camelCase に合わせ、smoke の
+  フィクスチャと Rust の直列化フィールド名テストを追加。
+- GUI の最適化プレビューが分かりにくく、何が変わるか見えないまま
+  チェックを求めていた問題を改善する。適用可能な変更は1件ずつカード
+  表示にし、チェックボックス・パス・追加/削除行数・折りたたみ式の
+  色付き差分（`change.diff`、表示は先頭200行まで）を出す。冒頭と
+  各セクションに説明文（チェックしたものだけ適用、確認ダイアログ、
+  世代ごとのバックアップと「整理する」からの復元、提案のみは自動適用
+  しない）を追加し、プラン生成直後はチェックを空にする。
+- `core::optimize_apply::parse_plan` で同一パスへの変更ブロックを
+  重複排除する。 advisor が同一ブロックを二重出力した場合（実測:
+  2ファイルが4行に化けた）は完全一致の重複を1件に畳み、同一パスで
+  内容が異なる2件目は自動適用せず提案のみ（理由: duplicate target）に
+  隔離して、apply の `DuplicateTarget` 拒否で行き止まりになるのを防ぐ。
+- GUI の右側ステージ（最適化パネル等）に縦スクロールが無く、差分を
+  開くと下の内容が読めなかった問題を修正する。`.stage > .panel` を
+  残り高さに縮めて内部スクロール（`overflow-y: auto`）できるようにする。
+  左レールは従来通りスクロールする。
+- アドバイザーが正常完了して「変更不要」と答えた場合（変更ブロックなしの
+  文章のみ）に、GUI が `plan_format` 失敗として「失敗」表示にしていた
+  のを修正する。読み取れる文章がある空プランを正当な結果として扱い、
+  プランファイルは保存しつつプレビューに「変更の提案はありませんでした」
+  と理由の参照先を表示する（進捗も「完了」になる）。回帰テストを
+  `tests/gui_plan_reads_kept_log.rs` に追加。
+- アドバイザー実行の出力予算超過（`RUN_OUTPUT_BUDGET`）でプラン作成が
+  失敗する問題を修正する。予算を 4×`PLAN_MAX_BYTES`（256 KiB）から
+  16×（1 MiB）へ引き上げ、実測の正当な実行（266172 バイトのツール雑音）
+  を収める。真の暴走出力に対する歯止めは維持する。
+- GUI の長時間実行の無反応感を解消する。進捗パネルに CSS スピナーと
+  経過秒カウンタを追加し、analyze / plan / apply / sweep / rollback の
+  全フローで点灯させる。アドバイザー実行中は `Advisor` tally をプラン
+  ボタンのラベル（`プラン作成中... N`）に刻み、固まった表示にしない。
+  ファイル名は進捗イベントに載せない（counts-only 契約を維持）。
+- `make install-gui` / `scripts/build-macos-app.sh` が cargo の
+  target-dir を決め打ち（`target/release/`）していた問題を修正する。
+  ユーザー設定の `build.target-dir` や `CARGO_TARGET_DIR` で成果物が
+  別ディレクトリに出る環境では `cp: No such file or directory` で失敗
+  していたため、`cargo metadata` の `target_directory` を解決して使う。
+  `make install` の `RELEASE_BIN` も同様に解決する。
+- アドバイザーが非ゼロで終了した際、GUI が `advisor_failed: the advisor
+  exited with exit status: 1` とだけ表示して原因が見えなかった問題を修正
+  する。run log から `type: "error"` イベントの `message`（例:
+  `This model is not available.`）を拾って失敗理由に添え、ログ自体は
+  従来通り削除する（秘密保護）。
+- アドバイザーの既定タイムアウト（`DEFAULT_BRIEFING_TIMEOUT`）を 5 分から
+  15 分へ引き上げる。実測の 91 セッション / 8 プロジェクトのストアでは
+  5 分で足りずタイムアウトしたため。CLI `--timeout` の既定値も同じ。
+  GUI の最適化パネルに制限時間の入力欄（空欄=既定 15 分、`0`=無制限、
+  `30s`/`2m` 等）を追加し、`run_optimize_plan` の `timeout` 引数から共有の
+  `resolve_optimize_timeout`（CLI `--timeout` と同じ解釈）で処理する。
+  あわせて `optimize-plan` の進捗は実行開始の1件だけログに残し、以降は
+  プランボタンの件数表示へ集約する（失敗時も実行フェーズがログに残る）。
+- GUI の最適化パネルにインライン進捗フィードを追加する（ボタン列の直下）。
+  直近4行のステージを表示し、同一ステージの連続フレームは最終行を
+  インプレース更新する。スピナーと経過秒を共有表示する。
+  `.progress-live` / `.spinner` の CSS コメントが `//` になっていた
+  誤りもあわせて修正する。
 
 ## [0.6.10] - 2026-12-04
 
